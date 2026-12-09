@@ -1,0 +1,100 @@
+# `ankit-skills` — Adversarial AI Engineering Skills, Agents & Playbook
+
+A **skills-first**, security-audited plugin repository for **Claude Code**, **Google Antigravity**, **Codex**, and **Cursor**—built to kill AI-slop ideation, enforce Steve-Jobs zero-touch UX, stress-test real customer willingness-to-pay, and design solid, scalable, security-first (non-Next.js) SaaS architectures before writing production code.
+
+> **Why Skills-First (With Agents Preserved)?** Skills load progressively on demand without bloating context windows, while `agents/` preserves standalone specialist personas (`cfo`, `cto`, `steve-jobs-design-ux`, `market-analyst`, `skeptical-customer`, `business-judge`) for direct interactive boardroom sessions.
+
+---
+
+## The Complete End-to-End Ideation & Engineering Pipeline
+
+```text
+1. ideation-senate              -> 10 orthogonal Senators + batched Judge + Sudden-Death gate (>= 75/100)
+        │
+        ▼
+2. executive-board              -> 7-member Steve-Jobs AI Board + Business Judge auto-resend loop (>= 82/100)
+        │
+        ▼
+3. market-customer-audit        -> Real Reddit/G2/Capterra reviews + Skeptical Customer test (auto-reconvenes Board on FAIL)
+        │
+        ▼
+4. zero-touch-automation-audit  -> 5-gate audit killing manual chores, AI slop, API/licence walls & Next.js bloat
+        │
+        ▼
+5. founder-validation-gate      -> 48-hour Money Gate with real prospects BEFORE writing production backend code
+```
+
+---
+
+## Install
+
+### Option A: Claude Code Plugin (Direct from GitHub)
+Run inside Claude Code:
+```bash
+/plugin marketplace add Algo-Ankit/ankit-skills
+/plugin install ankit-skills@algo-ankit
+```
+
+### Option B: Google Antigravity (1-Command Local Installer)
+Clone the repo, inspect the files, and run the safe local-only installer:
+
+**Windows (PowerShell):**
+```powershell
+git clone https://github.com/Algo-Ankit/ankit-skills.git
+cd ankit-skills
+.\install.ps1
+# Or install into a single project's .agents/skills/ folder:
+.\install.ps1 -ProjectPath "C:\path\to\your-project"
+```
+
+**macOS / Linux:**
+```bash
+git clone https://github.com/Algo-Ankit/ankit-skills.git
+cd ankit-skills
+chmod +x ./install.sh
+./install.sh
+# Or install into a single project:
+./install.sh /path/to/your-project
+```
+
+### Option C: Codex / Cursor / Project Principles
+Copy [`AGENTS.md`](AGENTS.md) (and [`CLAUDE.md`](CLAUDE.md)) into any repository root.
+
+---
+
+## What's Included
+
+### 5 Installable Skills (`skills/`)
+| Skill | Purpose | Customizable? |
+| :--- | :--- | :--- |
+| [`ideation-senate`](skills/ideation-senate/SKILL.md) | 10-Senator orthogonal domain debate + batched zero-truncation Judge + `>= 75/100` Sudden-Death rework gate | Yes (`presets/india-zero-usd.md` + `custom-template.md`) |
+| [`executive-board`](skills/executive-board/SKILL.md) | 7-member Steve-Jobs AI-Automation Board + Business Judge automatic `< 82/100` resend loop | Yes (`presets/ai-engineer-zero-licence.md` + `custom-board-template.md`) |
+| [`market-customer-audit`](skills/market-customer-audit/SKILL.md) | Independent Market Analyst (real Reddit/G2/Capterra reviews) + Skeptical Customer audit with automatic Board reconvene | Yes (any SaaS/product spec) |
+| [`zero-touch-automation-audit`](skills/zero-touch-automation-audit/SKILL.md) | 5-gate audit killing manual PDF/CSV chores, thin AI slop, hidden API/licence traps, and bloated dashboards | Yes |
+| [`founder-validation-gate`](skills/founder-validation-gate/SKILL.md) | Strict 48-hour Money & Demand Gate (Figma prototype + 30-prospect outreach + hard Go/No-Go bar) before coding | Yes |
+
+### 6 Standalone Reusable Agent Personas (`agents/`)
+- [`cfo.md`](agents/cfo.md) — Brutal willingness-to-pay, existing buyer budgets & unit economics
+- [`cto.md`](agents/cto.md) — True zero-touch automation, API/platform walls & solid non-Next.js architecture
+- [`steve-jobs-design-ux.md`](agents/steve-jobs-design-ux.md) — Figma-first visual craft, 3–4 serene surfaces & zero manual chores
+- [`market-analyst.md`](agents/market-analyst.md) — Live web reviews (Reddit/G2/Capterra), native platform overlap & Month-1 churn
+- [`skeptical-customer.md`](agents/skeptical-customer.md) — Busy, price-sensitive target buyer testing trust & real need
+- [`business-judge.md`](agents/business-judge.md) — Independent 100-point rubric Judge with hard reject/resend authority
+
+### Ideation Archive (`ideation-archive/`)
+Full transparent trail of how this framework stress-tested and evolved ideas from raw ideation to market-audited architecture:
+- [`2026-12-08-india-zero-usd-senate.md`](ideation-archive/2026-12-08-india-zero-usd-senate.md)
+- [`2026-12-09-passed-bill-saas.md`](ideation-archive/2026-12-09-passed-bill-saas.md)
+- [`2026-12-09-board-resolution-pakkacheck.md`](ideation-archive/2026-12-09-board-resolution-pakkacheck.md)
+- [`2026-12-09-spendzero-blueprint.md`](ideation-archive/2026-12-09-spendzero-blueprint.md)
+- [`2026-12-09-netsignal-verdict.md`](ideation-archive/2026-12-09-netsignal-verdict.md)
+
+---
+
+## Security & Trust
+
+See [`SECURITY.md`](SECURITY.md). Every file is plain, human-auditable Markdown, JSON, or standard Python—zero hidden Unicode characters, zero `eval`/`exec`/shell injection, zero remote installer downloads, and strict untrusted-data boundaries on all web search inputs.
+
+## License
+
+[MIT](LICENSE)

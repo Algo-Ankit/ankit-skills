@@ -1,0 +1,24 @@
+{
+  "name": "algo-ankit",
+  "owner": {
+    "name": "Ankit (Algo-Ankit)",
+    "url": "https://github.com/Algo-Ankit"
+  },
+  "description": "Ankit's adversarial AI engineering skills, C-suite agent personas, and product playbook as an installable Claude Code plugin.",
+  "plugins": [
+    {
+      "name": "ankit-skills",
+      "source": "./",
+      "description": "Adversarial AI engineering skills, reusable C-suite agent personas, and product principles for real zero-slop automation SaaS.",
+      "category": "engineering",
+      "keywords": [
+        "engineering",
+        "skills",
+        "ai-engineering",
+        "saas-ideation",
+        "automation",
+        "validation"
+      ]
+    }
+  ]
+}
