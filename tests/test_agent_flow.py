@@ -123,6 +123,11 @@ class ProtectedTests(unittest.TestCase):
         problems = flow.protected(numstat)
         self.assertEqual([p.split(":")[0] for p in problems], paths)
 
+    def test_ignores_case(self):
+        paths = ["Claude.md", ".Claude/settings.json", "sub/Agents.md", ".GitHub/workflows/x.yml", ".Agent/Checks"]
+        numstat = "".join(f"0\t1\t{p}\0" for p in paths)
+        self.assertEqual(len(flow.protected(numstat)), 5)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -28,6 +28,8 @@ VERDICTS = {"ready for you": "ready", "needs changes": "changes", "blocked": "bl
 # settings, MCP servers, agent instructions) are the human's to change.
 PROTECTED_PREFIXES = (".github/", "scripts/agent/", ".claude/", ".mcp.json", ".gitattributes", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 PROTECTED_NAMES = ("/.gitattributes", "/CLAUDE.md", "/CLAUDE.local.md", "/AGENTS.md")
+PROTECTED_LOWER = tuple(p.lower() for p in PROTECTED_PREFIXES)
+NAMES_LOWER = tuple(n.lower() for n in PROTECTED_NAMES)
 NO_DELETIONS = (".agent/checks", ".agent/banned-patterns.tsv")
 
 
@@ -108,9 +110,11 @@ def protected(numstat: str) -> list[str]:
         if len(parts) != 3:
             continue
         _added, removed, path = parts
-        if path.startswith(PROTECTED_PREFIXES) or path.endswith(PROTECTED_NAMES) or "/.claude/" in path:
+        # Case-insensitive: on macOS and Windows .Claude/ and claude.md are the same files.
+        low = path.lower()
+        if low.startswith(PROTECTED_LOWER) or low.endswith(NAMES_LOWER) or "/.claude/" in low:
             problems.append(f"{path}: agent branches may not change CI, guards, hooks, skills or agent instructions; ask the human")
-        elif path in NO_DELETIONS and removed != "0":
+        elif low in NO_DELETIONS and removed != "0":
             problems.append(f"{path}: agent branches may add checks but not remove or weaken them")
     return problems
 
