@@ -98,7 +98,9 @@ refused() {
 remote_has() { git ls-remote --exit-code --heads origin "$1" >/dev/null; }
 tip() { git ls-remote origin "refs/heads/$1" | cut -f1; }
 
+git tag -a v9 -m tag main; git config push.followTags true   # a run must not push your tags
 run build-ok build 5 || fail "build should succeed"
+git ls-remote --exit-code --tags origin v9 >/dev/null && fail "a run pushed the user's tag"
 remote_has agent/add-file || fail "build did not push its branch"
 grep -q -- "pr create --draft" "$E2E_LOG" || fail "build did not open a draft PR"
 [ ! -f "$E2E_LOG.leak" ] || fail "build: $(cat "$E2E_LOG.leak")"

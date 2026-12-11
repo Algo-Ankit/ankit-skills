@@ -40,7 +40,7 @@ push_url="$(git remote get-url --push "$remote")"
 repo="$(printf '%s' "$url" | sed -E 's#(\.git)?/*$##; s#.*[:/]([^/:]+/[^/:]+)$#\1#')"
 # The GitHub host: AGENT_GH_HOST, else the remote's host after ~/.ssh/config
 # aliases, used only when gh is signed in there. Local-path remotes keep gh's own.
-host="$(printf '%s' "$url" | sed -nE 's#^[a-z+]+://([^@/]*@)?([^/:]+).*#\2#p; s#^[^@/:]+@([^:]+):.*#\1#p')"
+host="$(printf '%s' "$url" | sed -nE 's#^[a-z+]+://([^@/]*@)?([^/:]+).*#\2#p; s#^[^@/:]+@([^:]+):.*#\1#p; s#^([^@/:]+):[^/].*#\1#p')"
 case "$url" in
   http://*|https://*) ;;
   *) if [ -n "$host" ] && command -v ssh >/dev/null; then
@@ -91,7 +91,7 @@ track() {  # BRANCH: fetch it into $remote/BRANCH, even in a single-branch clone
 }
 
 freeze() {  # BASE
-  track "$1" || return 1
+  track "$1" || die "Could not fetch $1 from $remote."
   git show "$remote/$1:scripts/agent/agent_flow.py" > "$tmp/agent_flow.py" 2>/dev/null || return 1
   [ -s "$tmp/agent_flow.py" ] || return 1
   git show "$remote/$1:.agent/checks" > "$tmp/checks" 2>/dev/null || rm -f "$tmp/checks"
@@ -122,7 +122,7 @@ publish() {  # SHA BRANCH [EXPECTED_TIP]
     track "$2" || die "Could not fetch $2."
     git -C "$root" merge-base --is-ancestor "$remote/$2" "$1" || die "$2 moved while the agent ran; nothing pushed."
   fi
-  git -C "$root" -c core.hooksPath=/dev/null push -q "$push_url" "$1:refs/heads/$2"
+  git -C "$root" -c core.hooksPath=/dev/null push -q --no-follow-tags "$push_url" "$1:refs/heads/$2"
 }
 
 # Claude with no push credentials, no gh login, project settings only.
