@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # End to end test of the Claude Code hooks in an installed kit: the edit hook
 # blocks a banned pattern and lets clean files through, the stop gate blocks
-# red checks once and stays out of the way otherwise.
+# red checks once and stays out of the way otherwise; the comment check holds
+# under unusual git diff settings.
 set -euo pipefail
 kit="$(cd "$(dirname "$0")/.." && pwd)"
 t="$(mktemp -d)"
@@ -37,4 +38,11 @@ printf 'green: true\n' > .agent/checks
 [ "$(code stop false)" = 0 ] || fail "stop gate blocked green checks"
 git reset -q --hard
 [ "$(AGENT_BASE=HEAD code stop false)" = 0 ] || fail "stop gate ran with no changes"
+# The comment check sees a new hack comment whatever the user's diff settings.
+gc="$t/gitconfig"; printf '[diff]\n\tmnemonicPrefix = true\n\tnoprefix = true\n\texternal = true\n' > "$gc"
+printf 'x = 1\n# workaround hack\n' > hack.py
+[ "$(GIT_CONFIG_GLOBAL="$gc" AGENT_BASE=HEAD code bash scripts/agent/new-comments.sh)" != 0 ] || fail "comment check missed a hack under unusual diff settings"
+git add hack.py
+[ "$(GIT_CONFIG_GLOBAL="$gc" AGENT_BASE=HEAD code bash scripts/agent/new-comments.sh)" != 0 ] || fail "comment check missed a staged hack under unusual diff settings"
+rm -f hack.py; git reset -q --hard
 echo "e2e hooks: all cases passed"

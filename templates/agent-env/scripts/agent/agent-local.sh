@@ -13,8 +13,10 @@
 # people with write access (and the review bots) reaches the agent. It runs
 # with the base branch's checks frozen, and before anything is pushed the base
 # branch's agent_flow.py refuses changes to CI, guards, hooks, skills, agent
-# instructions or removed checks. Like any coding agent, it still runs your
-# repo's own tests on this machine.
+# instructions or removed checks. If the base branch has .agent/setup, this
+# script runs it in the workspace first (install dependencies there). Like any
+# coding agent, it still runs your repo's own tests on this machine: the lane
+# check catches mistakes, it is not a sandbox.
 # Models and turns: AGENT_REVIEW_MODEL, AGENT_BUILD_MODEL, AGENT_MAX_TURNS,
 # AGENT_FIX_TURNS, AGENT_EXTRA_TOOLS (same as cloud runs). AGENT_REMOTE picks
 # the remote (default origin).
@@ -28,13 +30,17 @@ case "$n" in ''|*[!0-9]*) usage ;; esac
 for tool in claude gh jq git python3; do command -v "$tool" >/dev/null || die "$tool is not installed."; done
 root="$(git rev-parse --show-toplevel)"
 cd "$root"
+[ "$(git rev-parse --is-shallow-repository)" = false ] || die "This clone is shallow; run git fetch --unshallow first."
+objects="$(cd "$(git rev-parse --git-common-dir)" && pwd)/objects"
 
 remote="${AGENT_REMOTE:-origin}"
 url="$(git remote get-url "$remote")" || die "No remote named $remote."
 push_url="$(git remote get-url --push "$remote")"
 # owner/repo from the remote's URL, so gh and git always mean the same repo.
 repo="$(printf '%s' "$url" | sed -E 's#(\.git)?/*$##; s#.*[:/]([^/:]+/[^/:]+)$#\1#')"
+host="$(printf '%s' "$url" | sed -nE 's#^[a-z+]+://([^@/]*@)?([^/:]+).*#\2#p; s#^[^@/:]+@([^:]+):.*#\1#p')"
 export GH_REPO="$repo"
+if [ -n "$host" ] && [ "$host" != github.com ]; then export GH_HOST="$host" GH_REPO="$host/$repo"; fi
 default="$(gh repo view "$repo" --json defaultBranchRef --jq .defaultBranchRef.name)"
 bots="${AGENT_BOT_LOGINS:-github-actions[bot],claude[bot]}"
 extra="${AGENT_EXTRA_TOOLS:+,$AGENT_EXTRA_TOOLS}"
@@ -53,10 +59,9 @@ writer() {  # LOGIN -> 0 if a review bot or someone with write access
 # A private clone: its own refs, the real remote's branches as origin/*, and
 # an origin it cannot push to.
 workspace() {  # START_REF (a remote-tracking ref in your repo)
-  git fetch -q "$remote" || return 1
   git init -q "$wt" || return 1
   # Borrow your repo's objects instead of copying them; take only the remote's branches.
-  echo "$(cd "$(git rev-parse --git-common-dir)" && pwd)/objects" > "$wt/.git/objects/info/alternates"
+  echo "$objects" > "$wt/.git/objects/info/alternates"
   git -C "$wt" fetch -q --no-tags "$root" "+refs/remotes/$remote/*:refs/remotes/origin/*" || return 1
   git -C "$wt" remote add origin "file:///nonexistent-agent-remote"
   git -C "$wt" config user.name "$(git config user.name || echo agent)"
@@ -65,17 +70,43 @@ workspace() {  # START_REF (a remote-tracking ref in your repo)
 }
 
 # Freezes the base branch's rules: agent_flow.py and .agent/checks.
+track() {  # BRANCH: fetch it into $remote/BRANCH, even in a single-branch clone
+  git fetch -q "$remote" "+refs/heads/$1:refs/remotes/$remote/$1"
+}
+
 freeze() {  # BASE
-  git fetch -q "$remote" "$1" || return 1
+  track "$1" || return 1
   git show "$remote/$1:scripts/agent/agent_flow.py" > "$tmp/agent_flow.py" 2>/dev/null || return 1
   [ -s "$tmp/agent_flow.py" ] || return 1
   git show "$remote/$1:.agent/checks" > "$tmp/checks" 2>/dev/null || rm -f "$tmp/checks"
+  git show "$remote/$1:.agent/setup" > "$tmp/setup" 2>/dev/null || rm -f "$tmp/setup"
 }
 
-lane() {  # BASE; run inside the workspace
+# The base branch's .agent/setup, run by this script before the agent starts.
+setup() {
+  [ -f "$tmp/setup" ] || return 0
+  (cd "$wt" && bash "$tmp/setup") >&2 || die "The setup step (.agent/setup) failed; nothing was run."
+}
+
+lane() {  # BASE SHA; run inside the workspace
   [ -s "$tmp/agent_flow.py" ] || return 1
-  git -c core.quotePath=false diff --text -z --numstat --no-renames "origin/$1...HEAD" \
-    | python3 "$tmp/agent_flow.py" protected
+  git -c core.quotePath=false diff --no-ext-diff --text -z --numstat --no-renames "origin/$1...$2" > "$tmp/lane.z" \
+    || { echo "Could not compare $2 with origin/$1." >&2; return 1; }
+  python3 "$tmp/agent_flow.py" protected < "$tmp/lane.z"
+}
+
+# Pushes SHA from a fresh repo, so nothing the agent wrote in the workspace's
+# .git (hooks, config) runs with your credentials.
+publish() {  # SHA BRANCH [EXPECTED_TIP]
+  local out="$tmp/out"
+  git init -q "$out"
+  echo "$objects" > "$out/.git/objects/info/alternates"
+  git -C "$out" fetch -q --no-tags "$wt" "$1" || die "Could not read the agent's commit."
+  if [ -n "${3:-}" ]; then
+    git -C "$out" fetch -q "$push_url" "refs/heads/$2" || die "Could not fetch $2."
+    git -C "$out" merge-base --is-ancestor FETCH_HEAD "$1" || die "$2 moved while the agent ran; nothing pushed."
+  fi
+  git -C "$out" -c core.hooksPath=/dev/null push -q "$push_url" "$1:refs/heads/$2"
 }
 
 # Claude with no push credentials, no gh login, project settings only.
@@ -98,6 +129,7 @@ case "$cmd" in
     author="$(gh issue view "$n" --json author --jq .author.login)"
     writer "$author" || die "Issue #$n was written by $author, who has no write access; refusing to build it."
     workspace "$default" || die "Could not prepare a workspace."
+    setup
     mkdir -p "$wt/.agent/review" "$wt/.agent/evidence"
     gh issue view "$n" --json number,title,body --jq '"# Issue #\(.number): \(.title)\n\n\(.body // "")"' > "$wt/.agent/review/spec.md"
     agent "$default" "${AGENT_BUILD_MODEL:-claude-sonnet-5-5}" "${AGENT_MAX_TURNS:-40}" \
@@ -107,9 +139,10 @@ case "$cmd" in
     branch="$(git rev-parse --abbrev-ref HEAD)"
     printf '%s' "$branch" | grep -Eq '^agent/[A-Za-z0-9._-][A-Za-z0-9._/-]{0,80}$' || die "The agent did not work on a new agent/ branch; nothing pushed."
     [ "$(git rev-list --count "origin/$default..HEAD")" -gt 0 ] || die "The agent made no commits; nothing pushed."
+    sha="$(git rev-parse HEAD)"
     if git ls-remote --exit-code --heads "$push_url" "$branch" >/dev/null; then die "$branch already exists on GitHub; nothing pushed."; fi
-    if ! lane "$default" >&2; then git log --stat --oneline "origin/$default..HEAD" >&2; die "The build changed protected files, so nothing was pushed."; fi
-    git push -q "$push_url" "HEAD:refs/heads/$branch"
+    if ! lane "$default" "$sha" >&2; then git log --stat --oneline "origin/$default..$sha" >&2; die "The build changed protected files, so nothing was pushed."; fi
+    publish "$sha" "$branch"
     title="$(head -n1 .agent/evidence/pr.md 2>/dev/null || true)"
     { tail -n +2 .agent/evidence/pr.md 2>/dev/null || true; printf '\n\nCloses #%s\n' "$n"; } > "$tmp/body.md"
     gh pr create --draft --base "$default" --head "$branch" --title "${title:-Agent: issue #$n}" --body-file "$tmp/body.md"
@@ -123,8 +156,8 @@ case "$cmd" in
     head="$(git -C "$wt" rev-parse FETCH_HEAD)"
     r="$wt/.agent/review"
     mkdir -p "$r"
-    git -C "$wt" diff --stat "origin/$base...$head" > "$r/stat.txt"
-    git -C "$wt" diff -U5 "origin/$base...$head" > "$tmp/full.patch"
+    git -C "$wt" diff --no-ext-diff --no-color --stat "origin/$base...$head" > "$r/stat.txt" || die "Could not diff PR #$n."
+    git -C "$wt" diff --no-ext-diff --no-color --no-textconv -U5 "origin/$base...$head" > "$tmp/full.patch" || die "Could not diff PR #$n."
     head -c 40000 "$tmp/full.patch" > "$r/diff.patch"
     if [ "$(wc -c < "$tmp/full.patch")" -gt 40000 ]; then
       printf '\n\nDIFF TRUNCATED at 40000 bytes. The verdict cannot be "ready for you".\n' >> "$r/diff.patch"
@@ -146,11 +179,12 @@ case "$cmd" in
     base="$(jq -r .baseRefName "$tmp/pr.json")"
     case "$branch" in agent/*) ;; *) die "PR #$n is not on an agent/ branch; fix it yourself." ;; esac
     freeze "$base" || die "The $base branch has no agent kit yet; merge the setup PR first."
-    git fetch -q "$remote" "$branch" || die "Could not fetch $branch."
+    track "$branch" || die "Could not fetch $branch."
     workspace "$remote/$branch" || die "Could not prepare a workspace."
+    setup
     cd "$wt"
-    lane "$base" >&2 || die "PR #$n is already out of its lane; only you can approve that."
     before="$(git rev-parse HEAD)"
+    lane "$base" "$before" >&2 || die "PR #$n is out of its lane (or could not be compared); only you can approve that."
     mkdir -p .agent/review
     {
       gh api --paginate "repos/$repo/issues/$n/comments?per_page=100" --jq '.[] | [.user.login, .body] | @json'
@@ -168,11 +202,10 @@ case "$cmd" in
     agent "$base" "${AGENT_BUILD_MODEL:-claude-sonnet-5-5}" "${AGENT_FIX_TURNS:-25}" \
       "Use the address-feedback skill. The feedback is in .agent/review/feedback.md. Commit your fixes on the current HEAD. Do not push." \
       "$edit_tools" || true
-    [ "$(git rev-parse HEAD)" != "$before" ] || die "The fix made no commit; nothing pushed."
-    if ! lane "$base" >&2; then die "The fix changed protected files, so nothing was pushed."; fi
-    git fetch -q "$push_url" "refs/heads/$branch"
-    git merge-base --is-ancestor FETCH_HEAD HEAD || die "$branch moved while the fix ran; nothing pushed."
-    git push -q "$push_url" "HEAD:refs/heads/$branch"
+    sha="$(git rev-parse HEAD)"
+    [ "$sha" != "$before" ] || die "The fix made no commit; nothing pushed."
+    if ! lane "$base" "$sha" >&2; then die "The fix changed protected files, so nothing was pushed."; fi
+    publish "$sha" "$branch" "$before"
     echo "Pushed the fix to PR #$n."
     ;;
   *) usage ;;

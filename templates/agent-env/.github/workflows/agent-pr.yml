@@ -27,7 +27,7 @@ on:
   issue_comment:
     types: [created]
   push:
-    branches: [main]
+    branches: [main]   # your default branch, if it is not main
 
 permissions:
   contents: read
@@ -284,7 +284,7 @@ jobs:
 
   fix:
     needs: fix-prep
-    if: "!cancelled() && needs.fix-prep.outputs.go == 'true'"
+    if: "!cancelled() && needs.fix-prep.result == 'success' && needs.fix-prep.outputs.go == 'true'"
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Read-only token and no push secret: whatever the agent or the branch's

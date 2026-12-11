@@ -20,9 +20,11 @@ if [ -z "$base" ]; then
 fi
 
 merge_base="$(git merge-base HEAD "$base")"
+# Fixed prefixes and no external diff tool, whatever the user's git config says.
+plain=(--no-ext-diff --no-color --no-textconv --src-prefix=a/ --dst-prefix=b/)
 {
-  git diff -U0 "$merge_base"
+  git diff "${plain[@]}" -U0 "$merge_base"
   git ls-files --others --exclude-standard -z | while IFS= read -r -d '' file; do
-    git diff --no-index -U0 /dev/null "$file" || true
+    git diff "${plain[@]}" --no-index -U0 /dev/null "$file" || true
   done
 } | python3 scripts/agent/agent_guard.py comments "$@"
