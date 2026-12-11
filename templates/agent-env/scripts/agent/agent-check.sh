@@ -11,7 +11,11 @@ cd "$ROOT" || exit 1
 EVIDENCE_DIR="${AGENT_EVIDENCE_DIR:-.agent/evidence}"
 TAIL_LINES="${AGENT_TAIL:-30}"
 FAIL_FAST="${AGENT_FAIL_FAST:-0}"
-export AGENT_BASE="${AGENT_BASE:-origin/main}"
+# Unset AGENT_BASE lets new-comments.sh find the default branch itself.
+[ -n "${AGENT_BASE:-}" ] && export AGENT_BASE
+# Agent runs pass a frozen copy of the checks, so check lines an agent adds
+# mid-run do not execute until a human-reviewed run picks them up.
+CHECKS_FILE="${AGENT_CHECKS_FILE:-.agent/checks}"
 
 mkdir -p "$EVIDENCE_DIR/logs"
 SUMMARY="$EVIDENCE_DIR/checks.md"
@@ -40,20 +44,20 @@ step() {
 has() { command -v "$1" >/dev/null 2>&1; }
 npm_script() { [ -f package.json ] && node -e "process.exit((require('./package.json').scripts||{})['$1']?0:1)" 2>/dev/null; }
 
-if [ -f .agent/checks ]; then
+if [ -f "$CHECKS_FILE" ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in ''|'#'*) continue ;; esac
     case "$line" in
       *:*) step "${line%%:*}" "${line#*:}" ;;
       *) echo "FAIL .agent/checks: line has no 'name:' prefix: $line"; failed=1 ;;
     esac
-  done < .agent/checks
+  done < "$CHECKS_FILE"
 else
   [ -f .agent/banned-patterns.tsv ] && step banned-patterns "python3 scripts/agent/agent_guard.py banned"
   if [ -f pyproject.toml ] || [ -f setup.py ] || [ -f requirements.txt ]; then
     has ruff && step py-lint "ruff check --quiet ."
     has mypy && { [ -f mypy.ini ] || grep -q '\[tool.mypy\]' pyproject.toml 2>/dev/null; } && step py-types "mypy ."
-    has pytest && step py-tests "pytest -q -x --no-header -p no:cacheprovider"
+    has pytest && step py-tests "pytest -q -x --no-header -p no:cacheprovider || [ \$? -eq 5 ]"
   fi
   if [ -f package.json ]; then
     npm_script lint && step js-lint "npm run -s lint"

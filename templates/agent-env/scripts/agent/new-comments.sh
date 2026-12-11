@@ -5,7 +5,10 @@
 set -euo pipefail
 
 base=""
-for candidate in "${AGENT_BASE:-}" origin/HEAD origin/main origin/master; do
+# A base you set is used as given: a wrong one fails instead of falling back.
+candidates="origin/HEAD origin/main origin/master"
+[ -n "${AGENT_BASE:-}" ] && candidates="$AGENT_BASE"
+for candidate in $candidates; do
   if [ -n "$candidate" ] && git rev-parse --verify -q "${candidate}^{commit}" >/dev/null; then
     base="$candidate"
     break

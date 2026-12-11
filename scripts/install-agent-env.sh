@@ -31,7 +31,7 @@ copy_one() {
 
 while IFS= read -r -d '' file; do
   copy_one "$file" "$TARGET/${file#"$SRC"/}"
-done < <(find "$SRC" -type f -print0)
+done < <(find "$SRC" -type f -not -path '*/__pycache__/*' -not -name '*.pyc' -print0)
 
 for skill in $SKILLS; do
   copy_one "$REPO_ROOT/skills/$skill/SKILL.md" "$TARGET/.claude/skills/$skill/SKILL.md"

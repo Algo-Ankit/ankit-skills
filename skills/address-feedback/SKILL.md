@@ -8,7 +8,7 @@ description: Fix an agent PR from its feedback (red checks, a "needs changes" re
 The human should only ever see finished evidence. This skill closes the gap between a review and a green PR without them.
 
 ## Read
-1. `.agent/review/feedback.md`: the red check tails, the review verdict, and any changes a reviewer requested, collected by the workflow. In a local session, read the PR's latest "Verdict:" comment and requested changes instead.
+1. `.agent/review/feedback.md`: the red check tails, the review verdict, and any changes a reviewer requested, collected by the workflow or by `agent-local.sh fix`, from people with write access only. In a hand-run session without that file, read the PR's latest "Verdict:" comment and the requested changes from people you know have write access.
 2. `bash scripts/agent/agent-check.sh` to see what is red now.
 3. The spec, only if a finding is about intent: the issue the PR closes, or HANDOFF.md.
 

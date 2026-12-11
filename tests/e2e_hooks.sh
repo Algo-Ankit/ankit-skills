@@ -30,6 +30,8 @@ printf 'red: false\n' > .agent/checks
 export AGENT_STOP_GATE=1 AGENT_BASE=main
 [ "$(code stop false)" = 2 ] || fail "stop gate let red checks through"
 [ "$(code stop true)" = 0 ] || fail "stop gate looped on a second stop"
+printf 'green: true\n' > "$t/frozen"
+[ "$(AGENT_CHECKS_FILE="$t/frozen" code stop false)" = 0 ] || fail "stop gate ignored the frozen checks file"
 git add -A && git commit -qm wip && git branch -q -f base
 printf 'green: true\n' > .agent/checks
 [ "$(code stop false)" = 0 ] || fail "stop gate blocked green checks"

@@ -15,4 +15,5 @@ printf 'x = 1\n# workaround\n' > bad.py && git add bad.py
 if AGENT_BASE=HEAD~1 bash scripts/agent/agent-check.sh >/dev/null; then echo "guard missed a new comment"; exit 1; fi
 test -f .claude/skills/address-feedback/SKILL.md && test -f .claude/skills/shape-idea/SKILL.md || { echo "address-feedback skill not installed"; exit 1; }
 test -f .github/workflows/agent-pr.yml && test -x scripts/agent/can-write.sh && test -x scripts/agent/agent-local.sh || { echo "agent-pr workflow or its scripts not installed"; exit 1; }
+[ -z "$(find . -name '*.pyc' -o -name __pycache__ -type d | grep -v "^./.git/" | head -1)" ] || { echo "installer copied Python caches"; exit 1; }
 echo "smoke: installed kit is green and its guards fire"

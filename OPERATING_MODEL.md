@@ -33,8 +33,8 @@ Lauren Tan (Grok Bot, author of pstack) ships thousands of agent PRs a month. Sh
 0. **No idea yet (optional):** `shape-idea` finds one, sharpens it and splits it into ordered tickets.
 1. **Evening:** I pick 1 to 3 tasks and run `write-intent`. Each becomes an issue labeled `agent-ready` with checkable "done" lines.
 2. **Night:** `agent-local.sh build N` on my machine (or, with cloud runs on, `agent-nightly`) builds one task, proves it and opens a draft PR. The edit hook and stop gate keep it honest, and in the workflow a clean job does the push, so the agent never holds a write token.
-3. **Review and fix:** `agent-local.sh review N` and `fix N` with my own login (or, with cloud runs on, `agent-pr`) review green PRs on a cheap model. Red checks or "needs changes" go to a fix run, up to 2 rounds, without me. My own "request changes" or `/agent fix ...` comment gets 2 more.
-4. **Morning:** I read the evidence of PRs that are green and reviewed. Merge, or comment `/agent fix ...`, which starts another fix run. Each correction goes through `correction-to-check`.
+3. **Review and fix:** `agent-local.sh review N` and `fix N` with my own login (or, with cloud runs on, `agent-pr`) review green PRs on a cheap model. Locally I start each fix with `fix N`. With cloud runs on, red checks or "needs changes" go to a fix run, up to 2 rounds, without me, and my own "request changes" or `/agent fix ...` comment gets 2 more.
+4. **Morning:** I read the evidence of PRs that are green and reviewed. Merge, or send it back: `agent-local.sh fix N` after my comment, or `/agent fix ...` with cloud runs on. Each correction goes through `correction-to-check`.
 5. **Weekly:** `loop-retro` (or the `agent-retro` workflow, which files it as an issue) tells me which checks to add, which steps are slow or flaky, and whether the loop is ready for more automation.
 
 ## Why it is cheap on tokens

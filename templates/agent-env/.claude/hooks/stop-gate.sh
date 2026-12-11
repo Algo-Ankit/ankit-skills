@@ -8,7 +8,11 @@ set -uo pipefail
 active="$(python3 -c 'import json,sys; print(json.load(sys.stdin).get("stop_hook_active", False))' 2>/dev/null)"
 [ "$active" = "True" ] && exit 0
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
-[ -z "$(git status --porcelain 2>/dev/null)" ] && [ -z "$(git log --oneline "${AGENT_BASE:-origin/main}..HEAD" 2>/dev/null)" ] && exit 0
+base="${AGENT_BASE:-}"
+if [ -z "$base" ]; then
+  for c in origin/HEAD origin/main origin/master; do git rev-parse -q --verify "$c" >/dev/null && { base="$c"; break; }; done
+fi
+if [ -z "$(git status --porcelain 2>/dev/null)" ] && { [ -z "$base" ] || [ -z "$(git log --oneline "$base..HEAD" 2>/dev/null)" ]; }; then exit 0; fi
 
 if ! out="$(AGENT_FAIL_FAST=1 bash scripts/agent/agent-check.sh 2>&1)"; then
   printf 'Checks are red. Fix the cause, then stop.\n%s\n' "$(printf '%s' "$out" | tail -n 30)" >&2

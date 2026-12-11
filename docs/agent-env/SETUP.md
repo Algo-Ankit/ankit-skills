@@ -11,7 +11,7 @@ Other tools: clone this repo and run `./install.sh`.
 git clone https://github.com/Algo-Ankit/ankit-skills.git
 ./ankit-skills/scripts/install-agent-env.sh /path/to/your-repo
 ```
-Then open Claude Code in your repo and say "run the agent-env-setup skill". It fills `.agent/checks` for your stack, wires CI, seeds the feature map and opens a draft PR. Merge it yourself once checks are green.
+Then open Claude Code in your repo and say "run the agent-env-setup skill". Checks compare against your default branch on GitHub, so push it first (or set `AGENT_BASE`, for example `HEAD~1`). It fills `.agent/checks` for your stack, wires CI, seeds the feature map and opens a draft PR. Merge it yourself once checks are green.
 
 The installer also copies the eleven agent skills into `.claude/skills/`, so cloud sessions and CI runs (which do not see your personal plugins) can use them.
 
@@ -21,7 +21,7 @@ Everything runs with your own Claude Code login: no tokens to create, no GitHub 
 - `bash scripts/agent/agent-local.sh review 34` posts a cheap evidence review on PR #34 (Haiku by default).
 - `bash scripts/agent/agent-local.sh fix 34` fixes PR #34 from its review and checks, then pushes.
 
-Before anything is pushed, the script refuses changes to `.github/`, `scripts/agent/`, `.claude/`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md` or removed checks, judged by your base branch's rules. The same environment variables as the cloud runs pick models and turns (`AGENT_REVIEW_MODEL`, `AGENT_BUILD_MODEL`, `AGENT_MAX_TURNS`, `AGENT_FIX_TURNS`, `AGENT_EXTRA_TOOLS`). Inside Claude Code you can also just say "review PR 34" or "address the feedback on PR 34". The `checks` job in `agent-pr` runs on every PR either way and needs no secret.
+Each run works in a throwaway git worktree, so your own checkout and untracked files are never touched. Only issues and comments from people with write access (and the review bots) reach the agent, and it runs with your base branch's checks frozen. Before anything is pushed, the script refuses changes to `.github/`, `scripts/agent/`, `.claude/`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md` or removed checks, judged by your base branch's rules. The same environment variables as the cloud runs pick models and turns (`AGENT_REVIEW_MODEL`, `AGENT_BUILD_MODEL`, `AGENT_MAX_TURNS`, `AGENT_FIX_TURNS`, `AGENT_EXTRA_TOOLS`). Inside Claude Code you can also just say "review PR 34" or "address the feedback on PR 34". The `checks` job in `agent-pr` runs on every PR either way and needs no secret.
 
 ## 3b. Cloud runs (optional, for anyone who wants them)
 The `agent-pr` review and fix jobs, `agent-nightly` and `agent-retro` skip unless you opt in:
@@ -42,7 +42,7 @@ Install Matt Pocock's skills (`/plugin marketplace add mattpocock/skills`). Agen
 - **Evening:** finish a local session with "write the handoff" (`night-handoff`), or label issues `agent-ready`.
 - **Night:** `agent-local.sh build N`, a cloud Claude Code session ("run overnight-run on HANDOFF.md") or the nightly workflow builds one task into a draft PR. `AGENT_STOP_GATE=1` sends it back once to fix red checks; if they are still red it stops and says so in the PR. In the workflow the agent never holds a push token: a separate clean job pushes its branch and opens the PR, and refuses the same out-of-lane changes as fix runs.
 - **Review and fix:** locally, `agent-local.sh review N` then `fix N`. With cloud runs on, `agent-pr` runs the checks, then a cheap evidence review on green PRs. On an agent PR, red checks or "needs changes" start a fix run, at most 2 rounds, and your "request changes", or a comment starting `/agent fix` with what to change, starts one too, with its own 2 rounds. GitHub hides "request changes" on PRs that carry your own name, which is what a PR opened with your `AGENT_GH_TOKEN` does, so there the comment is the way. Only people with write access can start a fix, and one fix runs per PR at a time (label `agent-fixing`). The fix agent sees only the feedback the workflow collected, and its push is refused if it touches `.github/`, `scripts/agent/`, `.claude/`, `.mcp.json`, `CLAUDE.md`, `AGENTS.md`, or removes a check. The reviewer runs from your base branch, so a PR cannot rewrite its own review. A PR the loop cannot finish gets the `agent-needs-human` label; a nightly issue it could not build gets `agent-failed`.
-- **Morning:** read the evidence of PRs that are green and reviewed, merge, or ask for changes with `/agent fix ...`. When you correct something, say "make this a check" (`correction-to-check`).
+- **Morning:** read the evidence of PRs that are green and reviewed, merge, or comment what to change and run `agent-local.sh fix N` (or `/agent fix ...` with cloud runs on). When you correct something, say "make this a check" (`correction-to-check`).
 
 ## 6. Your own pattern
 Fill in the "My principles" section of `ENGINEERING_PRINCIPLES.md`. Anything there that a tool can check should become a check.
