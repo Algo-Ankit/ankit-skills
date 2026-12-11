@@ -26,8 +26,8 @@ LIST_ITEM = re.compile(r"^\s*[-*+]\s")
 VERDICTS = {"ready for you": "ready", "needs changes": "changes", "blocked": "blocked"}
 # CI, the kit's scripts, and anything that steers an agent (skills, hooks,
 # settings, MCP servers, agent instructions) are the human's to change.
-PROTECTED_PREFIXES = (".github/", "scripts/agent/", ".claude/", ".mcp.json", ".gitattributes", "CLAUDE.md", "AGENTS.md")
-PROTECTED_NAMES = ("/.gitattributes", "/CLAUDE.md", "/AGENTS.md")
+PROTECTED_PREFIXES = (".github/", "scripts/agent/", ".claude/", ".mcp.json", ".gitattributes", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
+PROTECTED_NAMES = ("/.gitattributes", "/CLAUDE.md", "/CLAUDE.local.md", "/AGENTS.md")
 NO_DELETIONS = (".agent/checks", ".agent/banned-patterns.tsv")
 
 
@@ -108,7 +108,7 @@ def protected(numstat: str) -> list[str]:
         if len(parts) != 3:
             continue
         _added, removed, path = parts
-        if path.startswith(PROTECTED_PREFIXES) or path.endswith(PROTECTED_NAMES):
+        if path.startswith(PROTECTED_PREFIXES) or path.endswith(PROTECTED_NAMES) or "/.claude/" in path:
             problems.append(f"{path}: agent branches may not change CI, guards, hooks, skills or agent instructions; ask the human")
         elif path in NO_DELETIONS and removed != "0":
             problems.append(f"{path}: agent branches may add checks but not remove or weaken them")

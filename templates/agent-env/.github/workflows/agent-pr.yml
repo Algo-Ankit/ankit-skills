@@ -102,15 +102,21 @@ jobs:
           path: .agent/evidence
       - name: Build the review packet
         id: packet
+        env:
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           if [ ! -f scripts/agent/agent_flow.py ] || [ ! -d .claude/skills/evidence-review ]; then
             echo "The base branch has no agent kit yet, so no review ran." >> "$GITHUB_STEP_SUMMARY"
             echo "ok=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
           mkdir -p .agent/review
-          git fetch -q origin "refs/pull/$PR/head"
-          git diff --stat "HEAD...FETCH_HEAD" > .agent/review/stat.txt
-          git diff -U5 "HEAD...FETCH_HEAD" | head -c 40000 > .agent/review/diff.patch
+          git fetch -q origin "$HEAD_SHA"
+          git diff --stat "HEAD...$HEAD_SHA" > .agent/review/stat.txt
+          git diff -U5 "HEAD...$HEAD_SHA" > "$RUNNER_TEMP/full.patch"
+          head -c 40000 "$RUNNER_TEMP/full.patch" > .agent/review/diff.patch
+          if [ "$(wc -c < "$RUNNER_TEMP/full.patch")" -gt 40000 ]; then
+            printf '\n\nDIFF TRUNCATED at 40000 bytes. The verdict cannot be "ready for you".\n' >> .agent/review/diff.patch
+          fi
           echo "since=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
           echo "ok=true" >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@v1
@@ -166,6 +172,10 @@ jobs:
         startsWith(github.event.comment.body, '/agent fix')))
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    # One prep per PR at a time, so the lock check and the lock label are atomic.
+    concurrency:
+      group: agent-fix-prep-${{ github.event.pull_request.number || github.event.issue.number }}
+      cancel-in-progress: false
     permissions:
       contents: read
       pull-requests: write
@@ -234,6 +244,7 @@ jobs:
           gh label create agent-fixing --force --repo "$REPO" >/dev/null
           gh label create "$PREFIX-$((r + 1))" --force --repo "$REPO" >/dev/null
           gh api -X POST "repos/$REPO/issues/$PR/labels" -f "labels[]=$PREFIX-$((r + 1))" -f "labels[]=agent-fixing" >/dev/null
+          echo "locked=true" >> "$GITHUB_OUTPUT"
           mkdir -p "$RUNNER_TEMP/out"
           {
             echo "# Feedback collected by the workflow"
@@ -244,7 +255,7 @@ jobs:
             fi
             if [ -n "$COMMENT_ID" ]; then
               echo "## Asked for in a comment"
-              gh api "repos/$REPO/issues/comments/$COMMENT_ID" --jq '.body | sub("^/agent fix[[:space:]]*"; "")'
+              gh api "repos/$REPO/issues/comments/$COMMENT_ID" --jq '.body | sub("^/agent fix[[:space:]]*"; ""; "i")'
             fi
             if [ -f "$RUNNER_TEMP/evidence/checks.md" ]; then echo "## Check results"; cat "$RUNNER_TEMP/evidence/checks.md"; fi
             if [ -f "$RUNNER_TEMP/review/verdict.md" ]; then echo "## Review"; cat "$RUNNER_TEMP/review/verdict.md"; fi
@@ -255,12 +266,14 @@ jobs:
         with:
           name: agent-feedback
           path: ${{ runner.temp }}/out/feedback.md
+      - name: Release the lock after a failed prep
+        if: (failure() || cancelled()) && steps.prep.outputs.locked == 'true'
+        run: gh api -X DELETE "repos/$REPO/issues/$PR/labels/agent-fixing" >/dev/null 2>&1 || true
       - name: Report a failed prep
         if: failure()
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          gh api -X DELETE "repos/$REPO/issues/$PR/labels/agent-fixing" >/dev/null 2>&1 || true
           bash scripts/agent/needs-human.sh "Collecting feedback for a fix run failed: $RUN_URL"
 
   fix:

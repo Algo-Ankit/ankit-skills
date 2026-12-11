@@ -117,7 +117,8 @@ class ProtectedTests(unittest.TestCase):
         self.assertFalse(any(p.startswith(".agent/checks") for p in problems))
 
     def test_flags_files_that_steer_agents(self):
-        paths = [".claude/skills/evidence-review/SKILL.md", ".mcp.json", "CLAUDE.md", "AGENTS.md", "pkg/CLAUDE.md"]
+        paths = [".claude/skills/evidence-review/SKILL.md", ".mcp.json", "CLAUDE.md", "AGENTS.md", "pkg/CLAUDE.md",
+                 "CLAUDE.local.md", "pkg/.claude/skills/x/SKILL.md"]
         numstat = "".join(f"1\t0\t{p}\0" for p in paths + ["docs/CLAUDE-notes.md", "src/agents.py"])
         problems = flow.protected(numstat)
         self.assertEqual([p.split(":")[0] for p in problems], paths)
