@@ -26,7 +26,7 @@ LIST_ITEM = re.compile(r"^\s*[-*+]\s")
 VERDICTS = {"ready for you": "ready", "needs changes": "changes", "blocked": "blocked"}
 # CI, the kit's scripts, and anything that steers an agent (skills, hooks,
 # settings, MCP servers, agent instructions) are the human's to change.
-PROTECTED_PREFIXES = (".github/", "scripts/agent/", ".claude/", ".mcp.json", ".gitattributes", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
+PROTECTED_PREFIXES = (".github/", "scripts/agent/", ".claude/", ".agent/setup", ".mcp.json", ".gitattributes", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md")
 PROTECTED_NAMES = ("/.gitattributes", "/CLAUDE.md", "/CLAUDE.local.md", "/AGENTS.md")
 PROTECTED_LOWER = tuple(p.lower() for p in PROTECTED_PREFIXES)
 NAMES_LOWER = tuple(n.lower() for n in PROTECTED_NAMES)

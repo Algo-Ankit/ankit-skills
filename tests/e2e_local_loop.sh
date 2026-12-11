@@ -33,7 +33,9 @@ mkdir -p "$t/bin"
 cat > "$t/bin/gh" <<'GH'
 #!/usr/bin/env bash
 a="$*"
+echo "host=${GH_HOST:-}" >> "$E2E_LOG.host"
 case "$a" in
+  "auth status"*) exit 1 ;;
   "repo view "*"--json defaultBranchRef"*) echo main ;;
   "issue view"*"--json author"*) [ "$3" = 6 ] && echo stranger || echo me ;;
   "issue view"*) echo "# Issue #$3: add a file" ;;
@@ -77,7 +79,13 @@ case "$E2E_MODE" in
   review-none) : ;;
 esac
 CL
-chmod +x "$t/bin/gh" "$t/bin/claude"
+# ssh -G resolves ~/.ssh/config aliases; github-work is one for github.com.
+cat > "$t/bin/ssh" <<'SSH'
+#!/usr/bin/env bash
+[ "$1" = -G ] || exit 1
+case "$2" in github-work) echo "hostname github.com" ;; *) echo "hostname $2" ;; esac
+SSH
+chmod +x "$t/bin/gh" "$t/bin/claude" "$t/bin/ssh"
 export PATH="$t/bin:$PATH" E2E_LOG="$t/log" GH_TOKEN=secret-token
 git config credential.helper store
 : > "$E2E_LOG"; : > "$t/why"
@@ -126,6 +134,16 @@ refused review-none review 7 "wrote no verdict"
 if grep -qx "$t/repo" "$E2E_LOG.cwd"; then fail "an agent ran in the user's checkout"; fi
 [ "$(git worktree list | wc -l)" = 1 ] || fail "a worktree was left behind"
 [ "$(git branch --list 'agent/*')" = "" ] || fail "a run left a branch in the user's repo"
+[ -z "$(git for-each-ref refs/agent-local)" ] || fail "a run left a temporary ref in the user's repo"
+
+# An ssh alias for github.com still talks to github.com; an unknown host
+# without a gh login is refused before anything runs.
+git remote add work git@github-work:me/repo.git
+: > "$E2E_LOG.host"
+AGENT_REMOTE=work E2E_MODE=review-ok bash scripts/agent/agent-local.sh review 7 >/dev/null 2>&1 || true
+grep -qx "host=github.com" "$E2E_LOG.host" || fail "an ssh alias did not resolve to github.com"
+git remote add corp git@ghe.corp:me/repo.git
+AGENT_REMOTE=corp refused build-ok build 5 "not signed in to ghe.corp"
 
 # A shallow clone is refused up front; a single-branch clone works.
 git clone -q --depth 1 "file://$t/origin.git" "$t/shallow"

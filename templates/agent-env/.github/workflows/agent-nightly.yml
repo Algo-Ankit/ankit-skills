@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
       - name: Pick the issue
         id: pick
         env:
@@ -87,11 +87,11 @@ jobs:
     permissions:
       contents: read
     env:
-      BASE: ${{ github.event.repository.default_branch }}
+      BASE: ${{ github.event.repository.default_branch || github.ref_name }}
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/download-artifact@v4
@@ -107,7 +107,7 @@ jobs:
         uses: anthropics/claude-code-action@v1
         env:
           AGENT_STOP_GATE: "1"
-          AGENT_BASE: origin/${{ github.event.repository.default_branch }}
+          AGENT_BASE: origin/${{ github.event.repository.default_branch || github.ref_name }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
@@ -163,7 +163,7 @@ jobs:
       # work arrives as git objects, hooks are off for the push.
       - uses: actions/checkout@v4
         with:
-          ref: ${{ github.event.repository.default_branch }}
+          ref: ${{ github.event.repository.default_branch || github.ref_name }}
           fetch-depth: 0
       - uses: actions/download-artifact@v4
         continue-on-error: true
@@ -174,7 +174,7 @@ jobs:
         env:
           PAT: ${{ secrets.AGENT_GH_TOKEN }}
           SERVER: ${{ github.server_url }}
-          BASE: ${{ github.event.repository.default_branch }}
+          BASE: ${{ github.event.repository.default_branch || github.ref_name }}
         run: |
           fail() {
             gh label create agent-failed --force --repo "$REPO" >/dev/null

@@ -38,9 +38,24 @@ url="$(git remote get-url "$remote")" || die "No remote named $remote."
 push_url="$(git remote get-url --push "$remote")"
 # owner/repo from the remote's URL, so gh and git always mean the same repo.
 repo="$(printf '%s' "$url" | sed -E 's#(\.git)?/*$##; s#.*[:/]([^/:]+/[^/:]+)$#\1#')"
+# The GitHub host: AGENT_GH_HOST, else the remote's host after ~/.ssh/config
+# aliases, used only when gh is signed in there. Local-path remotes keep gh's own.
 host="$(printf '%s' "$url" | sed -nE 's#^[a-z+]+://([^@/]*@)?([^/:]+).*#\2#p; s#^[^@/:]+@([^:]+):.*#\1#p')"
+case "$url" in
+  http://*|https://*) ;;
+  *) if [ -n "$host" ] && command -v ssh >/dev/null; then
+       real="$(ssh -G "$host" 2>/dev/null | awk '$1=="hostname"{print $2; exit}')"
+       host="${real:-$host}"
+     fi ;;
+esac
+host="${AGENT_GH_HOST:-$host}"
 export GH_REPO="$repo"
-if [ -n "$host" ] && [ "$host" != github.com ]; then export GH_HOST="$host" GH_REPO="$host/$repo"; fi
+case "$host" in
+  '') ;;
+  github.com|ssh.github.com) export GH_HOST=github.com ;;
+  *) if gh auth status --hostname "$host" >/dev/null 2>&1; then export GH_HOST="$host" GH_REPO="$host/$repo"
+     else die "gh is not signed in to $host. Run gh auth login --hostname $host, or set AGENT_GH_HOST."; fi ;;
+esac
 default="$(gh repo view "$repo" --json defaultBranchRef --jq .defaultBranchRef.name)"
 bots="${AGENT_BOT_LOGINS:-github-actions[bot],claude[bot]}"
 extra="${AGENT_EXTRA_TOOLS:+,$AGENT_EXTRA_TOOLS}"
@@ -49,7 +64,8 @@ edit_tools="Read,Edit,Write,Glob,Grep,Task,Bash(git status:*),Bash(git diff:*),B
 deny="Edit(.github/**),Edit(scripts/agent/**),Edit(.claude/**),Edit(.mcp.json),Edit(CLAUDE.md),Edit(CLAUDE.local.md),Edit(AGENTS.md),Edit(**/CLAUDE.md),Edit(**/AGENTS.md)"
 tmp="$(mktemp -d)"
 wt="$tmp/work"
-trap 'cd / && rm -rf -- "${tmp:?}"' EXIT
+hold="refs/agent-local/run-$$"   # a temporary ref in your repo, removed on exit
+trap 'cd / && git -C "$root" update-ref -d "$hold" 2>/dev/null; rm -rf -- "${tmp:?}"' EXIT
 
 writer() {  # LOGIN -> 0 if a review bot or someone with write access
   case ",$bots," in *",$1,"*) return 0 ;; esac
@@ -71,7 +87,7 @@ workspace() {  # START_REF (a remote-tracking ref in your repo)
 
 # Freezes the base branch's rules: agent_flow.py and .agent/checks.
 track() {  # BRANCH: fetch it into $remote/BRANCH, even in a single-branch clone
-  git fetch -q "$remote" "+refs/heads/$1:refs/remotes/$remote/$1"
+  git -C "$root" fetch -q "$remote" "+refs/heads/$1:refs/remotes/$remote/$1"
 }
 
 freeze() {  # BASE
@@ -82,10 +98,12 @@ freeze() {  # BASE
   git show "$remote/$1:.agent/setup" > "$tmp/setup" 2>/dev/null || rm -f "$tmp/setup"
 }
 
-# The base branch's .agent/setup, run by this script before the agent starts.
+# The base branch's .agent/setup, run by this script before the agent starts,
+# without your GitHub token or SSH agent.
 setup() {
   [ -f "$tmp/setup" ] || return 0
-  (cd "$wt" && bash "$tmp/setup") >&2 || die "The setup step (.agent/setup) failed; nothing was run."
+  (cd "$wt" && env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u SSH_AUTH_SOCK bash "$tmp/setup") >&2 \
+    || die "The setup step (.agent/setup) failed; nothing was run."
 }
 
 lane() {  # BASE SHA; run inside the workspace
@@ -95,18 +113,16 @@ lane() {  # BASE SHA; run inside the workspace
   python3 "$tmp/agent_flow.py" protected < "$tmp/lane.z"
 }
 
-# Pushes SHA from a fresh repo, so nothing the agent wrote in the workspace's
-# .git (hooks, config) runs with your credentials.
+# Pushes SHA from your repo, with your repo's git settings and hooks off, so
+# nothing the agent wrote in the workspace's .git runs with your credentials.
 publish() {  # SHA BRANCH [EXPECTED_TIP]
-  local out="$tmp/out"
-  git init -q "$out"
-  echo "$objects" > "$out/.git/objects/info/alternates"
-  git -C "$out" fetch -q --no-tags "$wt" "$1" || die "Could not read the agent's commit."
+  git -C "$root" fetch -q --no-tags "$wt" "+HEAD:$hold" || die "Could not read the agent's commit."
+  [ "$(git -C "$root" rev-parse "$hold")" = "$1" ] || die "The workspace moved; nothing pushed."
   if [ -n "${3:-}" ]; then
-    git -C "$out" fetch -q "$push_url" "refs/heads/$2" || die "Could not fetch $2."
-    git -C "$out" merge-base --is-ancestor FETCH_HEAD "$1" || die "$2 moved while the agent ran; nothing pushed."
+    track "$2" || die "Could not fetch $2."
+    git -C "$root" merge-base --is-ancestor "$remote/$2" "$1" || die "$2 moved while the agent ran; nothing pushed."
   fi
-  git -C "$out" -c core.hooksPath=/dev/null push -q "$push_url" "$1:refs/heads/$2"
+  git -C "$root" -c core.hooksPath=/dev/null push -q "$push_url" "$1:refs/heads/$2"
 }
 
 # Claude with no push credentials, no gh login, project settings only.
@@ -140,7 +156,7 @@ case "$cmd" in
     printf '%s' "$branch" | grep -Eq '^agent/[A-Za-z0-9._-][A-Za-z0-9._/-]{0,80}$' || die "The agent did not work on a new agent/ branch; nothing pushed."
     [ "$(git rev-list --count "origin/$default..HEAD")" -gt 0 ] || die "The agent made no commits; nothing pushed."
     sha="$(git rev-parse HEAD)"
-    if git ls-remote --exit-code --heads "$push_url" "$branch" >/dev/null; then die "$branch already exists on GitHub; nothing pushed."; fi
+    if git -C "$root" ls-remote --exit-code --heads "$push_url" "$branch" >/dev/null; then die "$branch already exists on GitHub; nothing pushed."; fi
     if ! lane "$default" "$sha" >&2; then git log --stat --oneline "origin/$default..$sha" >&2; die "The build changed protected files, so nothing was pushed."; fi
     publish "$sha" "$branch"
     title="$(head -n1 .agent/evidence/pr.md 2>/dev/null || true)"
@@ -152,8 +168,9 @@ case "$cmd" in
     base="$(gh pr view "$n" --json baseRefName --jq .baseRefName)"
     freeze "$base" || die "The $base branch has no agent kit yet; merge the setup PR first."
     workspace "$base" || die "Could not prepare a workspace."
-    git -C "$wt" fetch -q "$push_url" "refs/pull/$n/head" || die "Could not fetch PR #$n."
-    head="$(git -C "$wt" rev-parse FETCH_HEAD)"
+    git fetch -q "$push_url" "+refs/pull/$n/head:$hold" || die "Could not fetch PR #$n."
+    git -C "$wt" fetch -q --no-tags "$root" "+$hold:refs/remotes/origin/pr-$n" || die "Could not fetch PR #$n."
+    head="$(git -C "$wt" rev-parse "origin/pr-$n")"
     r="$wt/.agent/review"
     mkdir -p "$r"
     git -C "$wt" diff --no-ext-diff --no-color --stat "origin/$base...$head" > "$r/stat.txt" || die "Could not diff PR #$n."
@@ -181,10 +198,10 @@ case "$cmd" in
     freeze "$base" || die "The $base branch has no agent kit yet; merge the setup PR first."
     track "$branch" || die "Could not fetch $branch."
     workspace "$remote/$branch" || die "Could not prepare a workspace."
-    setup
     cd "$wt"
     before="$(git rev-parse HEAD)"
     lane "$base" "$before" >&2 || die "PR #$n is out of its lane (or could not be compared); only you can approve that."
+    setup
     mkdir -p .agent/review
     {
       gh api --paginate "repos/$repo/issues/$n/comments?per_page=100" --jq '.[] | [.user.login, .body] | @json'

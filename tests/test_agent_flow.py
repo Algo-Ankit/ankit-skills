@@ -128,6 +128,10 @@ class ProtectedTests(unittest.TestCase):
         numstat = "".join(f"0\t1\t{p}\0" for p in paths)
         self.assertEqual(len(flow.protected(numstat)), 5)
 
+    def test_setup_step_is_protected(self):
+        # .agent/setup runs before the agent with your environment.
+        self.assertEqual(len(flow.protected("1\t0\t.agent/setup\0")), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
