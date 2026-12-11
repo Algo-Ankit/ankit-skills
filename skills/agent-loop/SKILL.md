@@ -10,7 +10,7 @@ Load only the skill the request needs. Do not load the others. Skills marked `/`
 | Request | Skill | Pair with |
 | --- | --- | --- |
 | No idea or no project yet, or only a vague one (optional) | `shape-idea` | `/grill-me`, `/to-spec`, `/to-tickets` |
-| A startup idea to generate or test | `ideation-senate`, then `founder-validation-gate`, `market-customer-audit`, `executive-board`, `zero-touch-automation-audit` | ask first: they spend many tokens |
+| A startup idea to generate or test | `ideation-senate`, then `founder-validation-gate`, `market-customer-audit`, `executive-board`, `zero-touch-automation-audit` | only if the ankit-skills plugin is installed; ask first: they spend many tokens |
 | Repo has no `scripts/agent/agent-check.sh` | `agent-env-setup` | `git-guardrails-claude-code`, `setup-pre-commit` |
 | A clear idea must become work an agent can do alone | `write-intent` | `/grill-me` to sharpen, `/to-tickets` to split |
 | Build a feature now | small units, then `prove-it` | `tdd`, `codebase-design` |

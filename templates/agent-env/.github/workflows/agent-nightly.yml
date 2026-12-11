@@ -44,8 +44,8 @@ jobs:
         id: pick
         env:
           INPUT_ISSUE: ${{ inputs.issue }}
-        # Only issues written by people with write access: anyone else could
-        # plant instructions in a spec. Issues with an open "Blocked by: #n"
+        # Only issues written by people with write access (checked against the
+        # repo's permissions): anyone else could plant instructions in a spec. Issues with an open "Blocked by: #n"
         # wait. The label moves to agent-running so the issue is not rebuilt.
         run: |
           gh api --paginate "repos/$REPO/issues?state=open&per_page=100" --jq '.[].number' | jq -s . > "$RUNNER_TEMP/open.json"
@@ -54,7 +54,11 @@ jobs:
             *[!0-9]*) echo '[]' > "$RUNNER_TEMP/cands.json" ;;
             *) gh api "repos/$REPO/issues/$INPUT_ISSUE" --jq '[.]' > "$RUNNER_TEMP/cands.json" ;;
           esac
-          n="$(jq -n --slurpfile c "$RUNNER_TEMP/cands.json" --slurpfile o "$RUNNER_TEMP/open.json" '{candidates: $c[0], open: $o[0]}' | python3 scripts/agent/agent_flow.py pick)"
+          n=""
+          for c in $(jq -n --slurpfile c "$RUNNER_TEMP/cands.json" --slurpfile o "$RUNNER_TEMP/open.json" '{candidates: $c[0], open: $o[0]}' | python3 scripts/agent/agent_flow.py pick); do
+            author="$(jq -r --argjson n "$c" '.[] | select(.number == $n) | .user.login' "$RUNNER_TEMP/cands.json")"
+            if bash scripts/agent/can-write.sh "$author"; then n="$c"; break; fi
+          done
           if [ -n "$n" ]; then
             gh label create agent-running --force --repo "$REPO" >/dev/null
             gh issue edit "$n" --repo "$REPO" --remove-label agent-ready --add-label agent-running
@@ -175,12 +179,15 @@ jobs:
           [ -f "$w/work.bundle" ] || fail "The agent run made no commits."
           branch="$(head -n1 "$w/branch.txt" 2>/dev/null || true)"
           printf '%s' "$branch" | grep -Eq '^agent/[A-Za-z0-9._-][A-Za-z0-9._/-]{0,80}$' || fail "The agent did not work on an agent/ branch."
+          if git ls-remote --exit-code --heads origin "$branch" >/dev/null; then
+            fail "The agent reused the existing branch $branch, so nothing was pushed."
+          fi
           git bundle verify -q "$w/work.bundle" || fail "The agent's work could not be read."
           git fetch -q "$w/work.bundle" HEAD
           work="$(git rev-parse FETCH_HEAD)"
           if ! git -c core.quotePath=false diff --text -z --numstat --no-renames "origin/$BASE...$work" \
               | python3 scripts/agent/agent_flow.py protected > "$RUNNER_TEMP/lane.txt"; then
-            fail "The agent changed CI, guards, hooks or removed a check, so nothing was pushed."
+            fail "The agent changed CI, guards, hooks, skills, agent instructions or removed a check, so nothing was pushed."
           fi
           git -c core.hooksPath=/dev/null -c "http.$SERVER/.extraheader=" \
             push -q "https://x-access-token:${PAT:-$GH_TOKEN}@${SERVER#https://}/${REPO}.git" "$work:refs/heads/$branch"

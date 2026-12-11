@@ -92,6 +92,12 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(flow.rounds(["agent-hfix-1", "agent-fix-1"], "agent-hfix"), 1)
 
 
+class EligibleTests(unittest.TestCase):
+    def test_lists_all_buildable_oldest_first(self):
+        cands = [issue(9), issue(3, assoc="NONE"), issue(5), issue(6, "Blocked by #1")]
+        self.assertEqual(flow.eligible(cands, {1}), [5, 9])
+
+
 class ProtectedTests(unittest.TestCase):
     def test_flags_ci_guards_and_weakened_checks(self):
         numstat = "\0".join([
@@ -109,6 +115,12 @@ class ProtectedTests(unittest.TestCase):
         problems = flow.protected(numstat)
         self.assertEqual(len(problems), 8)
         self.assertFalse(any(p.startswith(".agent/checks") for p in problems))
+
+    def test_flags_files_that_steer_agents(self):
+        paths = [".claude/skills/evidence-review/SKILL.md", ".mcp.json", "CLAUDE.md", "AGENTS.md", "pkg/CLAUDE.md"]
+        numstat = "".join(f"1\t0\t{p}\0" for p in paths + ["docs/CLAUDE-notes.md", "src/agents.py"])
+        problems = flow.protected(numstat)
+        self.assertEqual([p.split(":")[0] for p in problems], paths)
 
 
 if __name__ == "__main__":

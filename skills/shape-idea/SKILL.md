@@ -11,7 +11,7 @@ Matt Pocock's `/grill-me`, `/to-spec` and `/to-tickets` run only when the person
 
 ## 1. Find (only when there is no idea at all)
 Ask at most 3 questions, one at a time: what the person wants from it (learn, portfolio, startup, fix their own pain), what they build with, and how many hours a week they have. Then offer 3 ideas grounded in what they already have: their repos, their notes, a chore they repeat. One line each: who it helps, the smallest useful version, why it fits them. They pick one.
-For a startup idea, offer the heavier skills in this repo instead, and say they spend more tokens: `ideation-senate` to generate and fight over ideas, then `founder-validation-gate`, `market-customer-audit`, `executive-board` or `zero-touch-automation-audit` to test the winner.
+For a startup idea, offer the heavier skills from the ankit-skills plugin instead, if it is installed, and say they spend more tokens: `ideation-senate` to generate and fight over ideas, then `founder-validation-gate`, `market-customer-audit`, `executive-board` or `zero-touch-automation-audit` to test the winner.
 
 ## 2. Grill
 Offer `/grill-me`. Otherwise ask, one at a time, until each has an answer or an explicit assumption: who uses it first, the one job it does, what "working" looks like as something you can check, what is out of v1, and the riskiest unknown. Answer from the code or the web yourself when you can instead of asking.

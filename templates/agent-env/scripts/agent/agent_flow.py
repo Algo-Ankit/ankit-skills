@@ -1,7 +1,8 @@
 """Decisions the agent workflows make, kept out of YAML so they are tested.
 CI runs this file from the base branch, so a PR cannot change its own rules.
 
-pick:      stdin {"candidates": [issue...], "open": [number...]} -> issue to build
+pick:      stdin {"candidates": [issue...], "open": [number...]} -> buildable issues,
+           oldest first, one per line (the workflow confirms the author can write)
 verdict:   stdin [comment...], argv SINCE [BODY_OUT] -> ready | changes | blocked | none;
            writes the matched comment to BODY_OUT
 rounds:    stdin [label...], argv PREFIX -> number of PREFIX-N labels on the PR
@@ -23,7 +24,10 @@ HEADING = re.compile(r"^\s*#{1,6}\s")
 ISSUE_REF = re.compile(r"(?<![\w/.-])#(\d+)")
 LIST_ITEM = re.compile(r"^\s*[-*+]\s")
 VERDICTS = {"ready for you": "ready", "needs changes": "changes", "blocked": "blocked"}
-PROTECTED_PREFIXES = (".github/", "scripts/agent/", ".claude/hooks/", ".claude/settings", ".gitattributes")
+# CI, the kit's scripts, and anything that steers an agent (skills, hooks,
+# settings, MCP servers, agent instructions) are the human's to change.
+PROTECTED_PREFIXES = (".github/", "scripts/agent/", ".claude/", ".mcp.json", ".gitattributes", "CLAUDE.md", "AGENTS.md")
+PROTECTED_NAMES = ("/.gitattributes", "/CLAUDE.md", "/AGENTS.md")
 NO_DELETIONS = (".agent/checks", ".agent/banned-patterns.tsv")
 
 
@@ -44,7 +48,8 @@ def blockers(body: str | None) -> set[int]:
     return found
 
 
-def pick(candidates: list[dict], open_numbers: set[int]) -> int | None:
+def eligible(candidates: list[dict], open_numbers: set[int]) -> list[int]:
+    found = []
     for issue in sorted(candidates, key=lambda i: i.get("number", 0)):
         if issue.get("pull_request") is not None:
             continue
@@ -52,8 +57,13 @@ def pick(candidates: list[dict], open_numbers: set[int]) -> int | None:
             continue
         if blockers(issue.get("body")) & open_numbers:
             continue
-        return issue["number"]
-    return None
+        found.append(issue["number"])
+    return found
+
+
+def pick(candidates: list[dict], open_numbers: set[int]) -> int | None:
+    found = eligible(candidates, open_numbers)
+    return found[0] if found else None
 
 
 def verdict_line(body: str | None) -> str | None:
@@ -98,8 +108,8 @@ def protected(numstat: str) -> list[str]:
         if len(parts) != 3:
             continue
         _added, removed, path = parts
-        if path.startswith(PROTECTED_PREFIXES) or path.endswith("/.gitattributes"):
-            problems.append(f"{path}: agent branches may not change CI, guards or hooks; ask the human")
+        if path.startswith(PROTECTED_PREFIXES) or path.endswith(PROTECTED_NAMES):
+            problems.append(f"{path}: agent branches may not change CI, guards, hooks, skills or agent instructions; ask the human")
         elif path in NO_DELETIONS and removed != "0":
             problems.append(f"{path}: agent branches may add checks but not remove or weaken them")
     return problems
@@ -117,8 +127,8 @@ def main(argv: list[str]) -> int:
         return 1 if problems else 0
     data = json.load(sys.stdin)
     if argv[0] == "pick":
-        number = pick(data.get("candidates", []), set(data.get("open", [])))
-        print("" if number is None else number)
+        for number in eligible(data.get("candidates", []), set(data.get("open", []))):
+            print(number)
     elif argv[0] == "verdict":
         slug, body = verdict(data, argv[1])
         if len(argv) == 3:
