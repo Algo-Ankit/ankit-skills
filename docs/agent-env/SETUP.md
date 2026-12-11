@@ -31,7 +31,7 @@ Install Matt Pocock's skills (`/plugin marketplace add mattpocock/skills`). Agen
 ## 5. Daily loop
 - **No idea yet (optional):** `shape-idea` finds one and turns it into tickets.
 - **Evening:** finish a local session with "write the handoff" (`night-handoff`), or label issues `agent-ready`.
-- **Night:** a cloud Claude Code session ("run overnight-run on HANDOFF.md") or the nightly workflow builds one task into a draft PR. `AGENT_STOP_GATE=1` sends it back once to fix red checks; if they are still red it stops and says so in the PR.
+- **Night:** a cloud Claude Code session ("run overnight-run on HANDOFF.md") or the nightly workflow builds one task into a draft PR. `AGENT_STOP_GATE=1` sends it back once to fix red checks; if they are still red it stops and says so in the PR. In the workflow the agent never holds a push token: a separate clean job pushes its branch and opens the PR, and refuses the same out-of-lane changes as fix runs.
 - **Review and fix:** `agent-pr` runs the checks, then a cheap evidence review on green PRs. On an agent PR, red checks or "needs changes" start a fix run, at most 2 rounds, and your "request changes" starts one too, with its own 2 rounds. The fix agent sees only the feedback the workflow collected, and its push is refused if it touches `.github/`, `scripts/agent/`, hooks, or removes a check. A PR the loop cannot finish gets the `agent-needs-human` label; a nightly issue it could not build gets `agent-failed`.
 - **Morning:** read the evidence of PRs that are green and reviewed, merge or request changes. When you correct something, say "make this a check" (`correction-to-check`).
 

@@ -16,7 +16,7 @@ Goal: every rule an agent could break is caught by a machine before a human look
 5. **Seed the feature map.** List the 5 to 15 user-facing features in `.agent/feature-map.md` with the cheapest proof for each (an existing e2e test, a curl, a CLI call). Leave a proof blank rather than invent one.
 6. **Trim banned patterns.** Keep only example rules that fit this stack. Add rules for any bad pattern already visible in the repo only if the codebase passes them today; otherwise list them in the PR as follow-up work.
 7. **Prove it.** Run `bash scripts/agent/agent-check.sh` until green. Break one rule on purpose, confirm the check fails with a helpful message, then revert.
-8. **Create the label** you hand work over with: `gh label create agent-ready --force`. The workflows create the rest (`agent-running`, `agent-failed`, `agent-fix-N`, `agent-needs-human`).
+8. **Create the label** you hand work over with: `gh label create agent-ready --force`. The workflows create the rest (`agent-running`, `agent-failed`, `agent-fix-N`, `agent-hfix-N`, `agent-needs-human`).
 9. **Open a draft PR** titled "Agent environment: checks, hooks, CI" with the check summary as evidence. Note which secrets the user must add (`CLAUDE_CODE_OAUTH_TOKEN`) and that review, fix and nightly runs stay idle until then. If the repo has v1.1's `agent-checks.yml` and `agent-review.yml`, delete them: `agent-pr.yml` replaces both.
 
 ## Rules

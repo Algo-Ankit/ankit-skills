@@ -8,7 +8,7 @@ description: Weekly retro on the agent loop itself. Reads recent agent PRs, revi
 Fix the loop before automating more of it. Automating a loop that produces slop produces more slop.
 
 ## Gather (cheaply, summaries only; CI keeps no local history, so use GitHub)
-- Agent PRs: `gh pr list --search "head:agent/" --state all --limit 20 --json number,title,state,labels,mergedAt`. Labels tell the story: `agent-fix-N` (fix rounds used), `agent-needs-human` (the loop gave up).
+- Agent PRs: `gh pr list --search "head:agent/" --state all --limit 20 --json number,title,state,labels,mergedAt`. Labels tell the story: `agent-fix-N` (fix rounds from checks and review), `agent-hfix-N` (rounds from your requested changes), `agent-needs-human` (the loop gave up).
 - For PRs that needed fixes or a human: the "Verdict:" comments and their "Act on" and "Make it a check" items (`gh pr view <n> --comments`).
 - Check runs: `gh run list --workflow agent-pr.yml --limit 30 --json conclusion,createdAt,updatedAt,headBranch` for pass rate and duration; failed issue builds carry the `agent-failed` label.
 - Local runs only: step timings in `.agent/evidence/history.tsv` (time, step, ok or fail, seconds).
