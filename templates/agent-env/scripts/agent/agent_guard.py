@@ -1,7 +1,7 @@
 """Deterministic guards that replace prose rules.
 
 banned   [paths...]  Fail on any line matching a rule in .agent/banned-patterns.tsv.
-comments             Read a unified diff on stdin and fail on newly added comment lines.
+comments [--exclude GLOB ...]  Read a unified diff on stdin and fail on newly added comment lines.
 
 Plain standard library only: no subprocess, no network.
 """
@@ -89,17 +89,26 @@ def comment_marker(path: str) -> tuple[str, ...]:
     if suffix in HASH_COMMENT:
         return ("#",)
     if suffix in SLASH_COMMENT:
-        return ("//", "/*", "*")
+        return ("//", "/*")
     return ()
 
 
-def find_new_comments(diff_text: str) -> list[str]:
+def diff_path(header: str) -> str:
+    path = header[4:].rstrip("\t\n")
+    if len(path) > 1 and path.startswith('"') and path.endswith('"'):
+        path = path[1:-1]
+    return path[2:] if path.startswith("b/") else ""
+
+
+def find_new_comments(diff_text: str, exclude: tuple[str, ...] = ()) -> list[str]:
     problems = []
     current = ""
     line_no = 0
     for line in diff_text.splitlines():
         if line.startswith("+++ "):
-            current = line[6:] if line.startswith("+++ b/") else ""
+            current = diff_path(line)
+            if any(fnmatch.fnmatch(current, g) for g in exclude):
+                current = ""
             continue
         if line.startswith("@@"):
             match = re.search(r"\+(\d+)", line)
@@ -129,7 +138,11 @@ def main(argv: list[str]) -> int:
         root = Path.cwd()
         problems = find_banned(parse_rules(RULES_FILE.read_text(encoding="utf-8")), iter_files(root, argv[1:]), root)
     else:
-        problems = find_new_comments(sys.stdin.read())
+        args, exclude = argv[1:], []
+        while args[:1] == ["--exclude"] and len(args) > 1:
+            exclude.append(args[1])
+            args = args[2:]
+        problems = find_new_comments(sys.stdin.read(), tuple(exclude))
     for problem in problems:
         print(problem)
     return 1 if problems else 0

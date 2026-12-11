@@ -23,14 +23,18 @@
   ],
   "skills": [
     "./skills/agent-env-setup",
+    "./skills/agent-loop",
     "./skills/correction-to-check",
     "./skills/evidence-review",
     "./skills/executive-board",
     "./skills/founder-validation-gate",
     "./skills/ideation-senate",
+    "./skills/loop-retro",
     "./skills/market-customer-audit",
     "./skills/night-handoff",
     "./skills/overnight-run",
+    "./skills/prove-it",
+    "./skills/write-intent",
     "./skills/zero-touch-automation-audit"
   ]
 }

@@ -62,6 +62,18 @@ class NewCommentTests(unittest.TestCase):
         self.assertTrue(found[0].startswith("app.py:11:"))
         self.assertTrue(found[1].startswith("web.ts:2:"))
 
+    def test_pointer_deref_is_not_a_comment(self):
+        diff = "+++ b/main.go\n@@ -0,0 +1 @@\n+*p = 5\n"
+        self.assertEqual(guard.find_new_comments(diff), [])
+
+    def test_path_with_space_and_quotes(self):
+        diff = '+++ b/my file.py\t\n@@ -0,0 +1 @@\n+# note\n+++ "b/caf\\303\\251.py"\n@@ -0,0 +1 @@\n+# note\n'
+        found = guard.find_new_comments(diff)
+        self.assertEqual([f.split(":")[0] for f in found], ["my file.py", "caf\\303\\251.py"])
+
+    def test_exclude_glob_skips_file(self):
+        self.assertEqual(len(guard.find_new_comments(self.DIFF, ("app.py",))), 1)
+
     def test_empty_diff_is_clean(self):
         self.assertEqual(guard.find_new_comments(""), [])
 

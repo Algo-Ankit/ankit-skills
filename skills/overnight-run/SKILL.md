@@ -1,6 +1,6 @@
 ---
 name: overnight-run
-description: Run one unattended build from a spec (HANDOFF.md or an issue) to a draft PR with evidence, on a token budget. Use for overnight, scheduled, cloud or CI agent runs, or when the user says "build this tonight" or "run it unattended".
+description: Run one unattended task from HANDOFF.md or an issue to a draft PR with evidence, under hard token budgets. Use for overnight, scheduled, cloud or CI runs.
 ---
 
 # Overnight Run
@@ -19,6 +19,6 @@ One task, one branch, one draft PR. Nothing merges without the human.
 2. Create a branch `agent/<short-task>`.
 3. Work in small verifiable units: change, then run the narrowest relevant check, then commit with a plain message. Subtract before you add: delete dead paths the change makes obsolete.
 4. When the agent gets something wrong and fixes it, apply the correction-to-check skill so the next run cannot repeat it.
-5. Prove it: run the full agent-check, then the feature-map proof for every touched feature. Save screenshots, short logs or test names under `.agent/evidence/`.
+5. Prove it with the prove-it skill: full agent-check, then the feature-map proof for every touched feature, evidence saved under `.agent/evidence/`.
 6. Open a draft PR using the PR template. Paste `.agent/evidence/checks.md`, list the evidence, fill "Corrections turned into checks", and link the spec.
 7. Final message: PR link, green or red, and the one thing the human must decide, if any.

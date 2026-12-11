@@ -97,13 +97,17 @@ Let agents ship PRs overnight on a small token budget, modeled on Lauren Tan's l
 
 | Skill | Purpose |
 | :--- | :--- |
-| [`agent-env-setup`](skills/agent-env-setup/SKILL.md) | Night 1: install quiet checks, guards, hooks, CI, feature map and a thin CLAUDE.md into a repo |
+| [`agent-loop`](skills/agent-loop/SKILL.md) | Entry point: routes each request to the one skill it needs |
+| [`write-intent`](skills/write-intent/SKILL.md) | Turn an idea into an agent-ready issue with checkable "done" lines |
+| [`prove-it`](skills/prove-it/SKILL.md) | Run checks and the real app path, save evidence for the PR |
+| [`loop-retro`](skills/loop-retro/SKILL.md) | Weekly: repeat mistakes, slow or flaky checks, token waste |
+| [`agent-env-setup`](skills/agent-env-setup/SKILL.md) | Night 1: install quiet checks, guards, hooks, CI, feature map and a thin AGENTS.md into a repo |
 | [`correction-to-check`](skills/correction-to-check/SKILL.md) | Turn every agent mistake into a type, lint rule, banned pattern or test |
 | [`overnight-run`](skills/overnight-run/SKILL.md) | One unattended task to a draft PR with evidence, under hard budgets |
 | [`evidence-review`](skills/evidence-review/SKILL.md) | Fresh-context reviewer that sees only diff, check summary and proof |
 | [`night-handoff`](skills/night-handoff/SKILL.md) | 40-line HANDOFF.md so a cold cloud run starts cheap |
 
-Layers and token rules: [`docs/agent-env/README.md`](docs/agent-env/README.md). Setup: [`docs/agent-env/SETUP.md`](docs/agent-env/SETUP.md). Personal pattern: [`ENGINEERING_PRINCIPLES.md`](ENGINEERING_PRINCIPLES.md).
+How it all fits, and the human's part: [`OPERATING_MODEL.md`](OPERATING_MODEL.md). Layers and token rules: [`docs/agent-env/README.md`](docs/agent-env/README.md). Setup: [`docs/agent-env/SETUP.md`](docs/agent-env/SETUP.md). Personal pattern: [`ENGINEERING_PRINCIPLES.md`](ENGINEERING_PRINCIPLES.md).
 
 ---
 

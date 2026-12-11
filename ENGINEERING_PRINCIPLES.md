@@ -27,7 +27,7 @@ Reproduce, follow the symptom to the mechanism, fix it there. No comments that e
 Validate external data at the edge, make invalid states hard to represent, make operations idempotent, give parallel writers their own branches.
 
 ## 9. Tokens are a budget
-Thin CLAUDE.md, skills on demand, graph lookups before file reads, quiet tools, cheap models for review and search, hard turn limits, short handoffs.
+Thin AGENTS.md, skills on demand, graph lookups before file reads, quiet tools, cheap models for review and search, hard turn limits, short handoffs.
 
 ## 10. A human gate on what ships
 Agents open draft PRs. Nothing merges, deploys or sends without me.

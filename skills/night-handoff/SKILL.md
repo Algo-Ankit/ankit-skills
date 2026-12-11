@@ -1,6 +1,6 @@
 ---
 name: night-handoff
-description: Write HANDOFF.md so an unattended or cloud agent run can pick up the work without this session's context. Use at the end of a local session, before starting an overnight or cloud run, or when the user says "hand this off", "set up tonight's run" or "write the handoff".
+description: Write a 40-line HANDOFF.md so a cold cloud or overnight run can continue this session's work. Use when ending a session or handing work to an unattended run.
 ---
 
 # Night Handoff

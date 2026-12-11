@@ -1,7 +1,7 @@
 # One check per line as "name: command". Cheap checks first.
 # agent-check.sh runs these in order and prints only failures.
 banned-patterns: python3 scripts/agent/agent_guard.py banned
-no-new-comments: git diff -U0 "$(git merge-base HEAD "$AGENT_BASE" 2>/dev/null || echo HEAD)" | python3 scripts/agent/agent_guard.py comments
+no-new-comments: bash scripts/agent/new-comments.sh --exclude 'scripts/agent/*' --exclude '.claude/*'
 # Fill in for your stack (the agent-env-setup skill does this):
 # lint: ruff check --quiet .
 # types: mypy .

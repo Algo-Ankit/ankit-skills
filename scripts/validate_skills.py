@@ -16,7 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 EM_DASH_FREE = ["skills/agent-env-setup", "skills/correction-to-check", "skills/evidence-review",
-                "skills/night-handoff", "skills/overnight-run", "docs/agent-env", "templates/agent-env",
+                "skills/night-handoff", "skills/overnight-run", "skills/agent-loop", "skills/write-intent",
+                "skills/prove-it", "skills/loop-retro", "OPERATING_MODEL.md", "docs/agent-env", "templates/agent-env",
                 "ENGINEERING_PRINCIPLES.md"]
 
 

@@ -14,25 +14,25 @@ The core idea: tokens spent on prose rules, whole-file reads and full logs are w
 | 4 | Ban comments that justify shortcuts | `agent_guard.py comments` on new diff lines | Stops "explained" workarounds; forces root-cause fixes |
 | 5 | Runtime verification from a user-side feature map | `.agent/feature-map.md`, proofs attached by `overnight-run` | One cheap proof per feature instead of exploring |
 | 6 | Formal and property checks for critical flows | Add as lines in `.agent/checks` when a flow earns it (TLA+, property tests) | Spent only where the risk is |
-| 7 | Review evidence, not diffs | `evidence-review` on a cheap model sees diff + check summary + proof only | A review costs a few thousand tokens |
-| 8 | Thin prose layer: rules, skills, AGENTS.md | CLAUDE.md template under 40 lines; skills load on demand | Small, stable prompt prefix that caches well |
+| 7 | Review evidence, not diffs | `evidence-review` on a cheap model sees diff + check summary + proof only | Bounded review: diff capped at 40 KB, at most 10 turns |
+| 8 | Thin prose layer: rules, skills, AGENTS.md | AGENTS.md template under 40 lines (CLAUDE.md imports it); skills load on demand | Small, stable prompt prefix that caches well |
 | 9 | Fix the loop before automating it | Nightly workflow ships manual-only; schedule after manual runs look right | No paying for slop at scale |
 
 ## Token rules (the part tuned for you)
 
-1. **Checks before prose.** Every correction becomes a check (`correction-to-check`). CLAUDE.md shrinks over time instead of growing.
-2. **Quiet tools.** `agent-check.sh` prints one line per green step and only the last 30 lines of a red one. Full logs stay on disk.
+1. **Checks before prose.** Every correction becomes a check (`correction-to-check`). AGENTS.md shrinks over time instead of growing.
+2. **Quiet tools.** `agent-check.sh` prints one line per green step and only the last 30 lines of a red one. Full logs stay in `.agent/evidence/logs/` for when you need them.
 3. **Catch it in the turn.** The edit hook checks only the touched file and feeds the error straight back, so no review cycle is spent on it.
 4. **Find before you read.** Code graph (Graphify) or `rg -l` first, then line ranges. Settings deny reads of `node_modules`, `dist`, `build`, `.venv`.
 5. **Route models by job.** Build on a strong model, review and search on a cheap one (`AGENT_REVIEW_MODEL`, default Haiku). Wide reads go to a subagent that returns a summary.
-6. **Stable prefix, volatile handoff.** Do not edit CLAUDE.md mid-run; per-task context lives in HANDOFF.md. Stable prefixes stay in the prompt cache.
+6. **Stable prefix, volatile handoff.** Do not edit AGENTS.md mid-run; per-task context lives in HANDOFF.md. Stable prefixes stay in the prompt cache.
 7. **Hard budgets.** `--max-turns` on every unattended run, stop after 3 failed tries at one check, one task per run, one small PR.
 8. **Cold starts are cheap on purpose.** `night-handoff` caps the handoff at 40 lines; the next agent finds the rest with the graph.
 
 ## What is in the kit
 
-- `templates/agent-env/`: files that land in your repo (`scripts/agent/`, `.agent/`, `.claude/`, `.github/`, `CLAUDE.md`).
-- `skills/`: `agent-env-setup`, `correction-to-check`, `evidence-review`, `night-handoff`, `overnight-run`.
+- `templates/agent-env/`: files that land in your repo (`scripts/agent/`, `.agent/`, `.claude/`, `.github/`, `AGENTS.md`, `CLAUDE.md`).
+- `skills/`: `agent-loop` (start here), `agent-env-setup`, `write-intent`, `overnight-run`, `prove-it`, `evidence-review`, `correction-to-check`, `night-handoff`, `loop-retro`.
 - `scripts/install-agent-env.sh`: copies the kit into a repo without overwriting anything.
 - Setup: [SETUP.md](SETUP.md). Personal pattern: [ENGINEERING_PRINCIPLES.md](../../ENGINEERING_PRINCIPLES.md).
 

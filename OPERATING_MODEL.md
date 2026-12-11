@@ -1,0 +1,48 @@
+# Operating Model: How I Work With Agents
+
+Lauren Tan (Grok Bot, author of pstack) ships thousands of agent PRs a month. She does not write most of the code. She works on the system the agents run in. This file recreates that system with what lives in this repo, and names my part in each step.
+
+## The four jobs of the human
+
+| My job | What it means | Where it lives | Time |
+| --- | --- | --- | --- |
+| Decide what to build | Pick the work, write the intent and what "done" means as checks | `write-intent` skill, issues labeled `agent-ready`, `night-handoff` | 10 min each evening |
+| Turn mistakes into checks | When an agent gets something wrong, add a type, lint rule, banned pattern or test so no agent repeats it | `correction-to-check` skill, `.agent/banned-patterns.tsv`, `.agent/checks` | 2 min per correction |
+| Judge the proof | Read the evidence (checks, screenshots, logs, the reviewer's comment), not every diff line; merge or send back | PR template Evidence section, `evidence-review` skill, `agent-review` workflow | 10 min each morning |
+| Fix the loop | Make the inner loop fast and reliable before automating more of it | `loop-retro` skill, check timings in `.agent/evidence/checks.md` | 20 min weekly |
+
+## The layers the agents run inside
+
+| Layer | Idea | File that does it |
+| --- | --- | --- |
+| 1. Codebase | Agents copy what they find, so keep it clean | `agent-env-setup`, "subtract before you add" in `overnight-run` |
+| 2. Static checks | Lint, types and tests with messages that say the fix | `templates/agent-env/scripts/agent/agent-check.sh`, `.agent/checks` |
+| 3. Banned patterns | Things agents misuse are blocked outright | `agent_guard.py banned`, `.agent/banned-patterns.tsv` |
+| 4. No excuse comments | Workarounds get fixed, not explained | `agent_guard.py comments`, `new-comments.sh` |
+| 5. In-turn feedback | Mistakes caught on the edit, not in review | `.claude/hooks/check-edited-file.sh` |
+| 6. No stopping while red | An unattended run goes back once to fix red checks | `.claude/hooks/stop-gate.sh` (opt-in) |
+| 7. Runtime proof | Run the real app from a user-side feature map | `.agent/feature-map.md`, `prove-it` skill |
+| 8. Evidence review | A fresh agent reviews diff, checks and proof only | `evidence-review` skill, `agent-review.yml` |
+| 9. Thin prose | Rules and skills are the last resort and stay short | `templates/agent-env/AGENTS.md` (under 40 lines) |
+| 10. Unattended runs | One task to one draft PR on a budget | `overnight-run` skill, `agent-nightly.yml` |
+| 11. Formal and property checks | For flows where a bug is expensive | add as a line in `.agent/checks` when a flow earns it |
+
+## One day
+
+1. **Evening:** I pick 1 to 3 tasks and run `write-intent`. Each becomes an issue labeled `agent-ready` with checkable "done" lines.
+2. **Night:** `agent-nightly` (or a cloud Claude Code session told "run overnight-run on issue N") builds one task, proves it and opens a draft PR. The edit hook and stop gate keep it honest.
+3. **Review:** `agent-review` posts a short evidence comment on a cheap model.
+4. **Morning:** I read the evidence and the review. Merge, or reply with what is wrong. Each correction goes through `correction-to-check`.
+5. **Weekly:** `loop-retro` tells me which checks to add, which steps are slow or flaky, and whether the loop is ready for more automation.
+
+## Why it is cheap on tokens
+
+- Rules live in checks, which cost nothing until they fire. AGENTS.md stays under 40 lines and caches well.
+- Only `agent-loop` needs to be read first; it names the single skill each step needs. Skill descriptions are one or two lines.
+- Checks print only failures; full logs stay on disk.
+- Agents find code through the code graph or `rg -l` and read line ranges.
+- Review runs on a cheap model with a 40 KB diff cap and 10 turns. Unattended runs have a turn cap and stop after 3 failed tries.
+- Handoffs and specs are capped at 40 and 30 lines.
+
+## Getting started
+See [docs/agent-env/SETUP.md](docs/agent-env/SETUP.md). My personal rules: [ENGINEERING_PRINCIPLES.md](ENGINEERING_PRINCIPLES.md).

@@ -2,7 +2,7 @@
 # Runs every deterministic check and stays quiet: one line per passing step,
 # only the tail of a failing step. Writes .agent/evidence/checks.md for PRs.
 # Steps come from .agent/checks ("name: command" per line); without it the
-# script detects Python, Node and Go tooling.
+# script detects Python, Node and Go tooling. Full logs: .agent/evidence/logs/.
 set -uo pipefail
 
 ROOT="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
@@ -13,16 +13,16 @@ TAIL_LINES="${AGENT_TAIL:-30}"
 FAIL_FAST="${AGENT_FAIL_FAST:-0}"
 export AGENT_BASE="${AGENT_BASE:-origin/main}"
 
-mkdir -p "$EVIDENCE_DIR"
+mkdir -p "$EVIDENCE_DIR/logs"
 SUMMARY="$EVIDENCE_DIR/checks.md"
 printf '# Checks\n\n' > "$SUMMARY"
 failed=0
 
 step() {
   local name="$1" cmd="$2" log start secs
-  log="$(mktemp)"
+  log="$EVIDENCE_DIR/logs/${name//[^A-Za-z0-9_.-]/_}.log"
   start="$(date +%s)"
-  if bash -c "$cmd" >"$log" 2>&1; then
+  if bash -o pipefail -c "$cmd" >"$log" 2>&1 </dev/null; then
     secs=$(( $(date +%s) - start ))
     echo "ok   $name (${secs}s)"
     echo "- ok: $name (${secs}s)" >> "$SUMMARY"
@@ -32,7 +32,6 @@ step() {
     { echo "- FAIL: $name"; echo '```'; tail -n "$TAIL_LINES" "$log"; echo '```'; } >> "$SUMMARY"
     failed=1
   fi
-  rm -f "$log"
   if [ "$failed" = 1 ] && [ "$FAIL_FAST" = 1 ]; then exit 1; fi
 }
 
@@ -42,7 +41,10 @@ npm_script() { [ -f package.json ] && node -e "process.exit((require('./package.
 if [ -f .agent/checks ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in ''|'#'*) continue ;; esac
-    step "${line%%:*}" "${line#*:}"
+    case "$line" in
+      *:*) step "${line%%:*}" "${line#*:}" ;;
+      *) echo "FAIL .agent/checks: line has no 'name:' prefix: $line"; failed=1 ;;
+    esac
   done < .agent/checks
 else
   [ -f .agent/banned-patterns.tsv ] && step banned-patterns "python3 scripts/agent/agent_guard.py banned"

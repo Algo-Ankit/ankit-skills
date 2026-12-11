@@ -12,7 +12,7 @@ fi
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SRC="$REPO_ROOT/templates/agent-env"
 TARGET="$(cd "$1" && pwd)"
-SKILLS="agent-env-setup correction-to-check evidence-review night-handoff overnight-run"
+SKILLS="agent-loop agent-env-setup write-intent overnight-run prove-it evidence-review correction-to-check night-handoff loop-retro"
 
 copied=0
 skipped=0

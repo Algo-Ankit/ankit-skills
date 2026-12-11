@@ -16,7 +16,6 @@ on:
 permissions:
   contents: write
   pull-requests: write
-  issues: write
   id-token: write
 
 concurrency:
@@ -36,18 +35,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           INPUT_ISSUE: ${{ inputs.issue }}
+          REPO: ${{ github.repository }}
+        # Only issues written by people with write access: anyone else could
+        # plant instructions in a spec that runs with write permissions.
         run: |
+          trusted='select(.author_association=="OWNER" or .author_association=="MEMBER" or .author_association=="COLLABORATOR")'
           n="$INPUT_ISSUE"
-          if [ -z "$n" ]; then
-            n="$(gh issue list --label agent-ready --state open --limit 1 --search 'sort:created-asc' --json number --jq '.[0].number // empty')"
-          fi
           case "$n" in ''|*[!0-9]*) n="" ;; esac
+          if [ -n "$n" ]; then
+            n="$(gh api "repos/$REPO/issues/$n" --jq "[.] | map($trusted) | .[0].number // empty")"
+          elif [ -z "$INPUT_ISSUE" ]; then
+            n="$(gh api "repos/$REPO/issues?labels=agent-ready&state=open&sort=created&direction=asc&per_page=30" \
+              --jq "[.[] | select(.pull_request == null) | $trusted][0].number // empty")"
+          fi
           echo "issue=$n" >> "$GITHUB_OUTPUT"
       - name: Build
         if: steps.pick.outputs.issue != ''
         uses: anthropics/claude-code-action@v1
         env:
           AGENT_STOP_GATE: "1"
+          GH_TOKEN: ${{ github.token }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           prompt: |
@@ -57,3 +64,4 @@ jobs:
           claude_args: >-
             --model ${{ vars.AGENT_BUILD_MODEL || 'claude-sonnet-5-5' }}
             --max-turns ${{ vars.AGENT_MAX_TURNS || '40' }}
+            --allowedTools "Read,Edit,Write,Glob,Grep,Bash(git:*),Bash(gh issue view:*),Bash(gh pr create:*),Bash(bash scripts/agent/agent-check.sh:*),Bash(bash scripts/agent/new-comments.sh:*),Bash(python3 scripts/agent/agent_guard.py:*)${{ vars.AGENT_EXTRA_TOOLS && format(',{0}', vars.AGENT_EXTRA_TOOLS) || '' }}"

@@ -5,14 +5,18 @@
   "description": "Adversarial AI engineering skills, reusable C-suite agent personas, and product principles for building real, zero-slop automation SaaS. Includes the Ideation Senate, Steve-Jobs Executive Board + Judge Resend Loop, Market/Customer Audits, and 48h Validation Gates.",
   "skills": [
     "./skills/agent-env-setup",
+    "./skills/agent-loop",
     "./skills/correction-to-check",
     "./skills/evidence-review",
     "./skills/executive-board",
     "./skills/founder-validation-gate",
     "./skills/ideation-senate",
+    "./skills/loop-retro",
     "./skills/market-customer-audit",
     "./skills/night-handoff",
     "./skills/overnight-run",
+    "./skills/prove-it",
+    "./skills/write-intent",
     "./skills/zero-touch-automation-audit"
   ]
 }
