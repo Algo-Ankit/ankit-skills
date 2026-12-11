@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Feeds the diff since the base branch to agent_guard.py comments.
+# Fails loudly when the base cannot be found, so a missing remote never
+# turns into a silent pass. Set AGENT_BASE when the default is wrong.
+set -euo pipefail
+
+base=""
+for candidate in "${AGENT_BASE:-}" origin/HEAD origin/main origin/master; do
+  if [ -n "$candidate" ] && git rev-parse --verify -q "${candidate}^{commit}" >/dev/null; then
+    base="$candidate"
+    break
+  fi
+done
+if [ -z "$base" ]; then
+  echo "new-comments: no base branch found. Set AGENT_BASE (for example origin/main or HEAD~1)." >&2
+  exit 1
+fi
+
+merge_base="$(git merge-base HEAD "$base")"
+{
+  git diff -U0 "$merge_base"
+  git ls-files --others --exclude-standard -z | while IFS= read -r -d '' file; do
+    git diff --no-index -U0 /dev/null "$file" || true
+  done
+} | python3 scripts/agent/agent_guard.py comments "$@"

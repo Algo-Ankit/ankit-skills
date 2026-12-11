@@ -1,0 +1,34 @@
+name: agent-checks
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/agent-setup
+      - name: Run agent checks
+        env:
+          AGENT_BASE: origin/${{ github.base_ref || 'main' }}
+        run: bash scripts/agent/agent-check.sh
+      - name: Write job summary
+        if: always()
+        run: cat .agent/evidence/checks.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-evidence
+          path: .agent/evidence/
+          if-no-files-found: ignore
