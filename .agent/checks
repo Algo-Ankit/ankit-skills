@@ -1,4 +1,5 @@
 # This repo runs its own kit on itself: bash templates/agent-env/scripts/agent/agent-check.sh
+banned-patterns: python3 templates/agent-env/scripts/agent/agent_guard.py banned
 skills: python3 scripts/validate_skills.py
 unit-tests: python3 -m unittest discover -s tests -q
 shell: shellcheck scripts/install-agent-env.sh scripts/smoke-install.sh templates/agent-env/scripts/agent/*.sh templates/agent-env/.claude/hooks/*.sh

@@ -35,6 +35,10 @@ class PickTests(unittest.TestCase):
     def test_pocock_ticket_format(self):
         self.assertEqual(flow.pick([issue(4, "- **Blocked by**: #2")], {2}), None)
 
+    def test_heading_block_format(self):
+        body = "## Blocked by\n\n- #2\n- #3\n\n## Notes\nsee #9"
+        self.assertEqual(flow.blockers(body), {2, 3})
+
     def test_mention_outside_blocked_line_is_ignored(self):
         self.assertEqual(flow.pick([issue(2, "See #1 for context")], {1}), 2)
 
@@ -57,6 +61,14 @@ class VerdictTests(unittest.TestCase):
         ]
         self.assertEqual(flow.verdict(comments, self.since), "changes")
 
+    def test_bold_and_heading_verdicts(self):
+        self.assertEqual(flow.verdict([comment("**Verdict:** needs changes")], self.since), "changes")
+        self.assertEqual(flow.verdict([comment("## Verdict: ready for you")], self.since), "ready")
+        self.assertEqual(flow.verdict([comment("Review\nVerdict: ready for you")], self.since), "none")
+
+    def test_claude_app_counts_as_bot(self):
+        self.assertEqual(flow.verdict([comment("Verdict: blocked", login="claude[bot]")], self.since), "blocked")
+
     def test_none_and_unknown(self):
         self.assertEqual(flow.verdict([comment("Looks fine")], self.since), "none")
         self.assertEqual(flow.verdict([comment("Verdict: maybe")], self.since), "blocked")
@@ -65,7 +77,23 @@ class VerdictTests(unittest.TestCase):
 class RoundTests(unittest.TestCase):
     def test_counts_fix_labels_only(self):
         labels = [{"name": "agent-fix-1"}, {"name": "agent-fix-2"}, {"name": "agent-fix"}, "bug"]
-        self.assertEqual(flow.rounds(labels), 2)
+        self.assertEqual(flow.rounds(labels, "agent-fix"), 2)
+        self.assertEqual(flow.rounds(["agent-hfix-1", "agent-fix-1"], "agent-hfix"), 1)
+
+
+class ProtectedTests(unittest.TestCase):
+    def test_flags_ci_guards_and_weakened_checks(self):
+        numstat = "\n".join([
+            "3\t0\tsrc/app.py",
+            "1\t0\t.github/workflows/agent-pr.yml",
+            "0\t1\tscripts/agent/agent_flow.py",
+            "2\t0\t.agent/checks",
+            "0\t1\t.agent/banned-patterns.tsv",
+            "1\t0\t.claude/hooks/x.sh",
+        ])
+        problems = flow.protected(numstat)
+        self.assertEqual(len(problems), 4)
+        self.assertFalse(any(p.startswith(".agent/checks") for p in problems))
 
 
 if __name__ == "__main__":

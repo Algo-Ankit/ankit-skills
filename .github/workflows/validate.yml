@@ -24,7 +24,10 @@ jobs:
           python-version: "3.12"
       - name: Install actionlint
         run: |
-          bash <(curl -sSfL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.7/scripts/download-actionlint.bash) 1.7.7 "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP"
+          curl -sSfLO https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
+          echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  actionlint_1.7.7_linux_amd64.tar.gz" | sha256sum -c -
+          tar -xzf actionlint_1.7.7_linux_amd64.tar.gz actionlint
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
       - name: Agent checks
         run: bash templates/agent-env/scripts/agent/agent-check.sh

@@ -13,7 +13,7 @@ git clone https://github.com/Algo-Ankit/ankit-skills.git
 ```
 Then open Claude Code in your repo and say "run the agent-env-setup skill". It fills `.agent/checks` for your stack, wires CI, seeds the feature map and opens a draft PR. Merge it yourself once checks are green.
 
-The installer also copies the nine agent skills into `.claude/skills/`, so cloud sessions and CI runs (which do not see your personal plugins) can use them.
+The installer also copies the eleven agent skills into `.claude/skills/`, so cloud sessions and CI runs (which do not see your personal plugins) can use them.
 
 ## 3. Turn on the reviewer and nightly runs (optional)
 1. On your machine run `claude setup-token` and copy the token. It bills to your Claude plan, not an API account.
@@ -21,7 +21,7 @@ The installer also copies the nine agent skills into `.claude/skills/`, so cloud
 3. Install the Claude GitHub App on the repo: https://github.com/apps/claude
 4. Optional variables: `AGENT_REVIEW_MODEL` (default `claude-haiku-5-5`), `AGENT_BUILD_MODEL` (default `claude-sonnet-5-5`), `AGENT_MAX_TURNS` (default 40), `AGENT_MAX_FIX_ROUNDS` (default 2), `AGENT_FIX_TURNS` (default 25), and `AGENT_EXTRA_TOOLS` for your stack's commands, for example `Bash(npm test:*),Bash(pytest:*)`. The nightly run can use only the tools it is allowed.
 5. In the repo's Settings > Actions > General, allow GitHub Actions to create pull requests. Protect `main` so only you can merge.
-6. Optional: add a secret `AGENT_GH_TOKEN`, a fine-grained token with contents and pull requests write on this repo. Without it, PRs from the nightly run and pushes from fix runs do not trigger `agent-pr`, so the loop stops after one step and waits for you.
+6. Optional: add a secret `AGENT_GH_TOKEN`, a fine-grained token with contents and pull requests write on this repo. Without it, PRs from the nightly run do not trigger `agent-pr`, and fix runs do not start: the PR gets `agent-needs-human` instead.
 7. Upgrading from v1.1: delete `.github/workflows/agent-checks.yml` and `agent-review.yml`; `agent-pr.yml` replaces both.
 8. Label an issue you wrote `agent-ready` (the nightly run skips issues written by people without write access) and run the `agent-nightly` workflow by hand. When a few runs look right, uncomment its schedule.
 
@@ -32,7 +32,7 @@ Install Matt Pocock's skills (`/plugin marketplace add mattpocock/skills`). Agen
 - **No idea yet (optional):** `shape-idea` finds one and turns it into tickets.
 - **Evening:** finish a local session with "write the handoff" (`night-handoff`), or label issues `agent-ready`.
 - **Night:** a cloud Claude Code session ("run overnight-run on HANDOFF.md") or the nightly workflow builds one task into a draft PR. `AGENT_STOP_GATE=1` sends it back once to fix red checks; if they are still red it stops and says so in the PR.
-- **Review and fix:** `agent-pr` runs the checks, then a cheap evidence review on green PRs. On an agent PR, red checks or "needs changes" start a fix run, at most 2 rounds, and so does your "request changes". A PR the loop cannot finish gets the `agent-needs-human` label; a nightly issue it could not build gets `agent-failed`.
+- **Review and fix:** `agent-pr` runs the checks, then a cheap evidence review on green PRs. On an agent PR, red checks or "needs changes" start a fix run, at most 2 rounds, and your "request changes" starts one too, with its own 2 rounds. The fix agent sees only the feedback the workflow collected, and its push is refused if it touches `.github/`, `scripts/agent/`, hooks, or removes a check. A PR the loop cannot finish gets the `agent-needs-human` label; a nightly issue it could not build gets `agent-failed`.
 - **Morning:** read the evidence of PRs that are green and reviewed, merge or request changes. When you correct something, say "make this a check" (`correction-to-check`).
 
 ## 6. Your own pattern

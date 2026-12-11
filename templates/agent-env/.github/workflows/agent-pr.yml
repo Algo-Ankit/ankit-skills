@@ -1,11 +1,14 @@
 name: agent-pr
 
 # One pipeline per PR. Checks run first. A fresh-context reviewer runs only on
-# green checks, and skips human draft PRs, so no tokens go to red or WIP code.
-# On agent/ branches a fix run then answers red checks, a "needs changes"
-# review, or a trusted reviewer's "request changes", at most
-# AGENT_MAX_FIX_ROUNDS times (default 2). The human merges; nothing else does.
-# Fix pushes need AGENT_GH_TOKEN to start the next round.
+# green checks and skips human draft PRs, so no tokens go to red or WIP code.
+# On agent/ branches a fix run then answers red checks or a "needs changes"
+# review (AGENT_MAX_FIX_ROUNDS, default 2), and a trusted reviewer's "request
+# changes" (its own budget of the same size). The fix agent sees only
+# feedback this workflow collected, cannot push, and cannot touch CI, guards,
+# hooks, or remove checks. The scripts that make these decisions run from the
+# base branch. Fix runs need AGENT_GH_TOKEN so their push starts the next
+# round. The human merges; nothing else does.
 
 on:
   pull_request:
@@ -19,7 +22,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-pr-${{ github.event.pull_request.number || github.ref }}
+  group: agent-pr-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -36,6 +39,16 @@ jobs:
         env:
           AGENT_BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
         run: bash scripts/agent/agent-check.sh
+      - name: Agent branch stays in its lane
+        if: always() && startsWith(github.head_ref, 'agent/')
+        shell: bash
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git show "origin/$BASE_REF:scripts/agent/agent_flow.py" > "$RUNNER_TEMP/agent_flow.py"
+          mkdir -p .agent/evidence
+          git diff --numstat --no-renames "origin/$BASE_REF...HEAD" \
+            | python3 "$RUNNER_TEMP/agent_flow.py" protected | tee -a .agent/evidence/checks.md
       - name: Write job summary
         if: always()
         run: cat .agent/evidence/checks.md >> "$GITHUB_STEP_SUMMARY" || true
@@ -52,16 +65,21 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      (startsWith(github.event.pull_request.head.ref, 'agent/') || !github.event.pull_request.draft)
+      (startsWith(github.head_ref, 'agent/') || !github.event.pull_request.draft)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
       pull-requests: write
-      issues: read
+      issues: write
       id-token: write
     outputs:
       verdict: ${{ steps.verdict.outputs.verdict }}
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      BASE_REF: ${{ github.base_ref }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,23 +90,21 @@ jobs:
           path: .agent/evidence
       - name: Build the review packet
         id: packet
-        env:
-          BASE_REF: ${{ github.base_ref }}
         run: |
-          mkdir -p .agent/review
+          mkdir -p .agent/review "$RUNNER_TEMP/agent"
+          for f in agent_flow.py needs-human.sh; do git show "origin/$BASE_REF:scripts/agent/$f" > "$RUNNER_TEMP/agent/$f"; done
           git diff --stat "origin/$BASE_REF...HEAD" > .agent/review/stat.txt
           git diff -U3 "origin/$BASE_REF...HEAD" | head -c 40000 > .agent/review/diff.patch
           echo "since=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
       - uses: anthropics/claude-code-action@v1
-        env:
-          GH_TOKEN: ${{ github.token }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
           prompt: |
             Use the evidence-review skill on pull request #${{ github.event.pull_request.number }}.
             Your inputs are .agent/review/diff.patch, .agent/review/stat.txt,
             .agent/evidence/checks.md and the PR body (gh pr view).
-            Post exactly one comment with gh pr comment --body. Do not edit files.
+            Post exactly one comment with gh pr comment --body. Its first line is the Verdict line. Do not edit files.
           claude_args: >-
             --model ${{ vars.AGENT_REVIEW_MODEL || 'claude-haiku-5-5' }}
             --max-turns 10
@@ -96,18 +112,24 @@ jobs:
       - name: Read the verdict
         id: verdict
         env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
           SINCE: ${{ steps.packet.outputs.since }}
+          AGENT_HEAD: ${{ github.head_ref }}
         run: |
-          v="$(gh api "repos/$REPO/issues/$PR/comments?since=$SINCE&per_page=100" | python3 scripts/agent/agent_flow.py verdict "$SINCE")"
+          gh api "repos/$REPO/issues/$PR/comments?since=$SINCE&per_page=100" > "$RUNNER_TEMP/comments.json"
+          v="$(python3 "$RUNNER_TEMP/agent/agent_flow.py" verdict "$SINCE" < "$RUNNER_TEMP/comments.json")"
           echo "verdict=$v" >> "$GITHUB_OUTPUT"
           echo "Review verdict: $v" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$v" = blocked ]; then
-            gh label create agent-needs-human --force --repo "$REPO" >/dev/null
-            gh pr edit "$PR" --repo "$REPO" --add-label agent-needs-human
-          fi
+          jq -r '[.[] | select(.user.login == "github-actions[bot]" or .user.login == "claude[bot]")] | last | .body // ""' \
+            "$RUNNER_TEMP/comments.json" > .agent/review/verdict.md
+          case "$AGENT_HEAD:$v" in
+            agent/*:blocked) bash "$RUNNER_TEMP/agent/needs-human.sh" "The review says this PR is blocked on a decision only you can make." ;;
+            agent/*:none) bash "$RUNNER_TEMP/agent/needs-human.sh" "The review posted no verdict, so no fix run started. Check the review run." ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: steps.verdict.outputs.verdict == 'changes'
+        with:
+          name: agent-review-verdict
+          path: .agent/review/verdict.md
 
   fix:
     needs: [checks, review]
@@ -122,8 +144,11 @@ jobs:
         contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)))
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    concurrency:
+      group: agent-fix-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
     permissions:
-      contents: write
+      contents: read
       pull-requests: write
       issues: write
       id-token: write
@@ -132,60 +157,94 @@ jobs:
       REPO: ${{ github.repository }}
       PR: ${{ github.event.pull_request.number }}
       HEAD_REF: ${{ github.event.pull_request.head.ref }}
+      BASE_REF: ${{ github.event.pull_request.base.ref }}
+      HAS_PAT: ${{ secrets.AGENT_GH_TOKEN != '' }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.pull_request.head.ref }}
           fetch-depth: 0
-          token: ${{ secrets.AGENT_GH_TOKEN || github.token }}
-      - name: Count fix rounds
-        id: round
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'pull_request' && needs.checks.result == 'failure'
+        with:
+          name: agent-evidence
+          path: ${{ runner.temp }}/evidence
+      - uses: actions/download-artifact@v4
+        if: github.event_name == 'pull_request' && needs.review.outputs.verdict == 'changes'
+        with:
+          name: agent-review-verdict
+          path: ${{ runner.temp }}/review
+      - name: Collect feedback and count rounds
+        id: prep
         env:
           MAX: ${{ vars.AGENT_MAX_FIX_ROUNDS || '2' }}
+          PREFIX: ${{ github.event_name == 'pull_request_review' && 'agent-hfix' || 'agent-fix' }}
+          REVIEW_ID: ${{ github.event.review.id }}
         run: |
-          r="$(gh api "repos/$REPO/issues/$PR/labels" | python3 scripts/agent/agent_flow.py rounds)"
-          if [ "$r" -ge "$MAX" ]; then
-            gh label create agent-needs-human --force --repo "$REPO" >/dev/null
-            gh pr edit "$PR" --repo "$REPO" --add-label agent-needs-human
-            gh pr comment "$PR" --repo "$REPO" --body "Stopped after $r fix rounds. Remove the agent-fix labels to allow more."
-            echo "go=false" >> "$GITHUB_OUTPUT"
-          else
-            gh label create "agent-fix-$((r + 1))" --force --repo "$REPO" >/dev/null
-            gh pr edit "$PR" --repo "$REPO" --add-label "agent-fix-$((r + 1))"
-            echo "go=true" >> "$GITHUB_OUTPUT"
-          fi
+          mkdir -p "$RUNNER_TEMP/agent" .agent/review
+          for f in agent_flow.py needs-human.sh; do git show "origin/$BASE_REF:scripts/agent/$f" > "$RUNNER_TEMP/agent/$f"; done
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          nh() { bash "$RUNNER_TEMP/agent/needs-human.sh" "$1"; echo "go=false" >> "$GITHUB_OUTPUT"; }
+          if [ "$HAS_PAT" != true ]; then nh "Fix runs need the AGENT_GH_TOKEN secret so their push re-runs the checks. Add it, or fix this PR by hand."; exit 0; fi
+          r="$(gh api "repos/$REPO/issues/$PR/labels" | python3 "$RUNNER_TEMP/agent/agent_flow.py" rounds "$PREFIX")"
+          if [ "$r" -ge "$MAX" ]; then nh "Stopped after $r fix rounds ($PREFIX). Remove those labels to allow more."; exit 0; fi
+          gh label create "$PREFIX-$((r + 1))" --force --repo "$REPO" >/dev/null
+          gh api -X POST "repos/$REPO/issues/$PR/labels" -f "labels[]=$PREFIX-$((r + 1))" >/dev/null
+          {
+            echo "# Feedback collected by the workflow"
+            if [ -n "$REVIEW_ID" ]; then
+              echo "## Changes requested by a reviewer"
+              gh api "repos/$REPO/pulls/$PR/reviews/$REVIEW_ID" --jq '.body // ""'
+              gh api "repos/$REPO/pulls/$PR/reviews/$REVIEW_ID/comments?per_page=100" --jq '.[] | "- \(.path):\(.line // .original_line): \(.body)"'
+            fi
+            if [ -f "$RUNNER_TEMP/evidence/checks.md" ]; then echo "## Check results"; cat "$RUNNER_TEMP/evidence/checks.md"; fi
+            if [ -f "$RUNNER_TEMP/review/verdict.md" ]; then echo "## Review"; cat "$RUNNER_TEMP/review/verdict.md"; fi
+          } > .agent/review/feedback.md
+          echo "go=true" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/agent-setup
-        if: steps.round.outputs.go == 'true'
+        if: steps.prep.outputs.go == 'true'
       - name: Fix
-        if: steps.round.outputs.go == 'true'
+        if: steps.prep.outputs.go == 'true'
         uses: anthropics/claude-code-action@v1
         env:
           AGENT_STOP_GATE: "1"
-          AGENT_BASE: origin/${{ github.base_ref || github.event.pull_request.base.ref }}
+          AGENT_BASE: origin/${{ github.event.pull_request.base.ref }}
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          github_token: ${{ github.token }}
           prompt: |
-            Use the address-feedback skill on pull request #${{ github.event.pull_request.number }}.
-            Trigger: ${{ github.event_name == 'pull_request_review' && 'a reviewer requested changes' || (needs.checks.result == 'failure' && 'checks are red' || 'the review verdict is needs changes') }}.
-            Commit your fixes on the current branch. Do not push, merge or open a PR.
+            Use the address-feedback skill. The feedback is in .agent/review/feedback.md.
+            Commit your fixes on the current branch. Do not push.
           claude_args: >-
             --model ${{ vars.AGENT_BUILD_MODEL || 'claude-sonnet-5-5' }}
             --max-turns ${{ vars.AGENT_FIX_TURNS || '25' }}
-            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),Bash(git commit:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(bash scripts/agent/agent-check.sh:*),Bash(bash scripts/agent/new-comments.sh:*),Bash(python3 scripts/agent/agent_guard.py:*)${{ vars.AGENT_EXTRA_TOOLS && format(',{0}', vars.AGENT_EXTRA_TOOLS) || '' }}"
-      - name: Push the fix
-        if: steps.round.outputs.go == 'true'
-        run: |
-          if [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$HEAD_REF")" ]; then
-            gh label create agent-needs-human --force --repo "$REPO" >/dev/null
-            gh pr edit "$PR" --repo "$REPO" --add-label agent-needs-human
-            gh pr comment "$PR" --repo "$REPO" --body "The fix run made no commit. It needs a human decision."
-          else
-            git push origin "HEAD:$HEAD_REF"
-          fi
+            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),Bash(git commit:*),Bash(bash scripts/agent/agent-check.sh:*),Bash(bash scripts/agent/new-comments.sh:*),Bash(python3 scripts/agent/agent_guard.py:*)${{ vars.AGENT_EXTRA_TOOLS && format(',{0}', vars.AGENT_EXTRA_TOOLS) || '' }}"
       - name: Upload evidence
-        if: always() && steps.round.outputs.go == 'true'
+        if: always() && steps.prep.outputs.go == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: agent-evidence-fix
           path: .agent/evidence/
           if-no-files-found: ignore
+      - name: Push the fix
+        if: steps.prep.outputs.go == 'true'
+        env:
+          PAT: ${{ secrets.AGENT_GH_TOKEN }}
+          SERVER: ${{ github.server_url }}
+        run: |
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$HEAD_REF")" ]; then
+            bash "$RUNNER_TEMP/agent/needs-human.sh" "The fix run made no commit, so it needs your decision: $RUN_URL"
+            exit 0
+          fi
+          if ! git diff --numstat --no-renames "origin/$HEAD_REF" HEAD | python3 "$RUNNER_TEMP/agent/agent_flow.py" protected; then
+            bash "$RUNNER_TEMP/agent/needs-human.sh" "The fix run tried to change CI, guards, hooks or remove a check, so nothing was pushed: $RUN_URL"
+            exit 0
+          fi
+          git push "https://x-access-token:${PAT}@${SERVER#https://}/${REPO}.git" "HEAD:$HEAD_REF"
+      - name: Report a failed fix run
+        if: failure() && steps.prep.outputs.go == 'true'
+        run: |
+          bash "$RUNNER_TEMP/agent/needs-human.sh" "The fix run failed before it could push: $RUN_URL"

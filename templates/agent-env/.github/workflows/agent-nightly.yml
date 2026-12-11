@@ -46,15 +46,13 @@ jobs:
         # Issues with an open "Blocked by: #n" wait. The label moves to
         # agent-running so the same issue is not rebuilt.
         run: |
-          n="$INPUT_ISSUE"
-          case "$n" in ''|*[!0-9]*) n="" ;; esac
-          if [ -n "$n" ]; then
-            n="$(gh api "repos/$REPO/issues/$n" --jq '[.] | map(select(.author_association=="OWNER" or .author_association=="MEMBER" or .author_association=="COLLABORATOR")) | .[0].number // empty')"
-          elif [ -z "$INPUT_ISSUE" ]; then
-            cands="$(gh api "repos/$REPO/issues?labels=agent-ready&state=open&per_page=100")"
-            open="$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" --jq '.[].number' | jq -s .)"
-            n="$(jq -n --argjson c "$cands" --argjson o "$open" '{candidates: $c, open: $o}' | python3 scripts/agent/agent_flow.py pick)"
-          fi
+          gh api --paginate "repos/$REPO/issues?state=open&per_page=100" --jq '.[].number' | jq -s . > "$RUNNER_TEMP/open.json"
+          case "$INPUT_ISSUE" in
+            '') gh api "repos/$REPO/issues?labels=agent-ready&state=open&per_page=100" > "$RUNNER_TEMP/cands.json" ;;
+            *[!0-9]*) echo '[]' > "$RUNNER_TEMP/cands.json" ;;
+            *) gh api "repos/$REPO/issues/$INPUT_ISSUE" --jq '[.]' > "$RUNNER_TEMP/cands.json" ;;
+          esac
+          n="$(jq -n --slurpfile c "$RUNNER_TEMP/cands.json" --slurpfile o "$RUNNER_TEMP/open.json" '{candidates: $c[0], open: $o[0]}' | python3 scripts/agent/agent_flow.py pick)"
           if [ -n "$n" ]; then
             gh label create agent-running --force --repo "$REPO" >/dev/null
             gh issue edit "$n" --repo "$REPO" --remove-label agent-ready --add-label agent-running

@@ -8,7 +8,7 @@ Lauren Tan (Grok Bot, author of pstack) ships thousands of agent PRs a month. Sh
 | --- | --- | --- | --- |
 | Decide what to build | Pick the work, write the intent and what "done" means as checks | `write-intent` skill, issues labeled `agent-ready`, `night-handoff` | 10 min each evening |
 | Turn mistakes into checks | When an agent gets something wrong, add a type, lint rule, banned pattern or test so no agent repeats it | `correction-to-check` skill, `.agent/banned-patterns.tsv`, `.agent/checks` | 2 min per correction |
-| Judge the proof | Read the evidence (checks, screenshots, logs, the reviewer's comment), not every diff line; merge or send back | PR template Evidence section, `evidence-review` skill, `agent-review` workflow | 10 min each morning |
+| Judge the proof | Read the evidence (checks, screenshots, logs, the reviewer's comment), not every diff line; merge or send back | PR template Evidence section, `evidence-review` skill, `agent-pr` workflow | 10 min each morning |
 | Fix the loop | Make the inner loop fast and reliable before automating more of it | `loop-retro` skill, check timings in `.agent/evidence/checks.md` | 20 min weekly |
 
 ## The layers the agents run inside
@@ -23,7 +23,7 @@ Lauren Tan (Grok Bot, author of pstack) ships thousands of agent PRs a month. Sh
 | 6. No stopping while red | An unattended run goes back once to fix red checks | `.claude/hooks/stop-gate.sh` (opt-in) |
 | 7. Runtime proof | Run the real app from a user-side feature map | `.agent/feature-map.md`, `prove-it` skill |
 | 8. Evidence review | A fresh agent reviews diff, checks and proof only, and only once checks are green | `evidence-review` skill, `agent-pr.yml` |
-| 8b. Feedback loop | Red checks, review findings and your requested changes go back to an agent, bounded to 2 rounds, and repeat mistakes become checks | `address-feedback` skill, `agent-pr.yml` fix job |
+| 8b. Feedback loop | Red checks, review findings and your requested changes go back to an agent, bounded to 2 rounds, and repeat mistakes become checks. Agent branches cannot change CI, guards or hooks, or remove checks | `address-feedback` skill, `agent-pr.yml` fix job |
 | 9. Thin prose | Rules and skills are the last resort and stay short | `templates/agent-env/AGENTS.md` (under 40 lines) |
 | 10. Unattended runs | One task to one draft PR on a budget | `overnight-run` skill, `agent-nightly.yml` |
 | 11. Formal and property checks | For flows where a bug is expensive | add as a line in `.agent/checks` when a flow earns it |
@@ -58,7 +58,7 @@ Lauren Tan (Grok Bot, author of pstack) ships thousands of agent PRs a month. Sh
 | pstack `interrogate` | Review that sorts findings, never edits | `evidence-review` |
 | pstack `reflect`, `automate-me` | Learn from past runs | `loop-retro` |
 | pstack principles | Laziness, subtract before add, prove it works, guard the context window | `ENGINEERING_PRINCIPLES.md` |
-| Matt Pocock's skills | `grill-me`, `to-tickets`, `tdd`, `diagnosing-bugs`, `codebase-design`, `code-review`, `git-guardrails-claude-code`, `setup-pre-commit` | Called from `agent-loop` when installed, not copied, so their text loads only when used |
+| Matt Pocock's skills | `tdd`, `diagnosing-bugs`, `codebase-design`, `code-review`, `git-guardrails-claude-code`, `setup-pre-commit`; and `/grill-me`, `/to-spec`, `/to-tickets`, `/retro` | Used from `agent-loop` when installed; the `/` ones run only when you type them, so the kit offers them and has its own fallback steps. Not copied, so their text loads only when used |
 
 Sources: pstack (https://github.com/cursor/plugins/tree/main/pstack), Matt Pocock's skills (https://github.com/mattpocock/skills), Tan's talk write-up (https://www.teamday.ai/ai/lauren-tan-spacexsi-grok-bot-11000-agent-prs-lint-rules).
 
