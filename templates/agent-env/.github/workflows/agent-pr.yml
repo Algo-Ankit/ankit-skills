@@ -1,5 +1,10 @@
 name: agent-pr
 
+# Checks always run. Everything after them (cloud review and fix runs) is
+# opt-in: it runs only when the repo variable AGENT_CLOUD is "true" and the
+# CLAUDE_CODE_OAUTH_TOKEN secret is set; otherwise those jobs skip. The
+# default is local: scripts/agent/agent-local.sh review|fix with your own
+# Claude Code login.
 # One pipeline per PR. Checks run first. A fresh-context reviewer runs only on
 # green checks and skips human draft PRs, so no tokens go to red or WIP code.
 # On agent/ branches a fix run then answers red checks or a "needs changes"
@@ -74,6 +79,7 @@ jobs:
   review:
     needs: checks
     if: >-
+      vars.AGENT_CLOUD == 'true' &&
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       (startsWith(github.head_ref, 'agent/') || !github.event.pull_request.draft)
@@ -159,7 +165,7 @@ jobs:
   fix-prep:
     needs: [checks, review]
     if: >-
-      !cancelled() &&
+      !cancelled() && vars.AGENT_CLOUD == 'true' &&
       ((github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         startsWith(github.event.pull_request.head.ref, 'agent/') &&

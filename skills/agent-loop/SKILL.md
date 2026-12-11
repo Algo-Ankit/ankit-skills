@@ -26,7 +26,7 @@ Load only the skill the request needs. Do not load the others. Skills marked `/`
 1. Human decides what to build and writes intent (`write-intent`; `shape-idea` first only if there is no clear idea).
 2. Agent builds in small units; the edit hook catches mistakes in the turn.
 3. Agent proves it (`prove-it`) and opens a draft PR with evidence.
-4. CI runs checks, then a fresh agent reviews the evidence (`evidence-review`).
+4. CI runs checks, then a fresh agent reviews the evidence (`evidence-review`): `bash scripts/agent/agent-local.sh review N` locally, or the cloud workflow if the repo opted in.
 5. On red checks or "needs changes", a fix run acts on it (`address-feedback`) and turns repeat mistakes into checks: 2 rounds, plus 2 for the human's requested changes.
 6. Human judges the finished evidence and merges. Each correction becomes a check (`correction-to-check`).
 7. Weekly, fix the loop itself (`loop-retro`) before automating more.

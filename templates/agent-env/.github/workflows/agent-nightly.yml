@@ -28,6 +28,9 @@ concurrency:
 
 jobs:
   pick:
+    # Opt-in: set the repo variable AGENT_CLOUD to "true". Locally, use
+    # scripts/agent/agent-local.sh build ISSUE instead.
+    if: vars.AGENT_CLOUD == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -138,7 +141,7 @@ jobs:
 
   publish:
     needs: [pick, build]
-    if: "!cancelled() && needs.pick.outputs.issue != ''"
+    if: "!cancelled() && needs.pick.result == 'success' && needs.pick.outputs.issue != ''"
     runs-on: ubuntu-latest
     timeout-minutes: 5
     # Write scopes are only for repos without AGENT_GH_TOKEN: the PR still

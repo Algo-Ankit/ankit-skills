@@ -17,6 +17,8 @@ permissions:
 
 jobs:
   retro:
+    # Opt-in like the other agent workflows. Locally: ask Claude Code to run loop-retro.
+    if: vars.AGENT_CLOUD == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
