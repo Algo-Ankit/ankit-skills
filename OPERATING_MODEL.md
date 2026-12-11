@@ -23,7 +23,7 @@ Lauren Tan (Grok Bot, author of pstack) ships thousands of agent PRs a month. Sh
 | 6. No stopping while red | An unattended run goes back once to fix red checks | `.claude/hooks/stop-gate.sh` (opt-in) |
 | 7. Runtime proof | Run the real app from a user-side feature map | `.agent/feature-map.md`, `prove-it` skill |
 | 8. Evidence review | A fresh agent reviews diff, checks and proof only, and only once checks are green | `evidence-review` skill, `agent-pr.yml` |
-| 8b. Feedback loop | Red checks, review findings and your requested changes go back to an agent, bounded to 2 rounds, and repeat mistakes become checks. Agent branches cannot change CI, guards or hooks, or remove checks | `address-feedback` skill, `agent-pr.yml` fix job |
+| 8b. Feedback loop | Red checks, review findings and your requested changes go back to an agent, at most 2 rounds for automatic feedback and 2 more for your requested changes, and repeat mistakes become checks. Agent branches cannot change CI, guards or hooks, or remove checks | `address-feedback` skill, `agent-pr.yml` fix jobs |
 | 9. Thin prose | Rules and skills are the last resort and stay short | `templates/agent-env/AGENTS.md` (under 40 lines) |
 | 10. Unattended runs | One task to one draft PR on a budget | `overnight-run` skill, `agent-nightly.yml` |
 | 11. Formal and property checks | For flows where a bug is expensive | add as a line in `.agent/checks` when a flow earns it |
@@ -33,7 +33,7 @@ Lauren Tan (Grok Bot, author of pstack) ships thousands of agent PRs a month. Sh
 0. **No idea yet (optional):** `shape-idea` finds one, sharpens it and splits it into ordered tickets.
 1. **Evening:** I pick 1 to 3 tasks and run `write-intent`. Each becomes an issue labeled `agent-ready` with checkable "done" lines.
 2. **Night:** `agent-nightly` (or a cloud Claude Code session told "run overnight-run on issue N") builds one task, proves it and opens a draft PR. The edit hook and stop gate keep it honest.
-3. **Review and fix:** `agent-pr` reviews green PRs on a cheap model. Red checks or "needs changes" go to a fix run, up to 2 rounds, without me.
+3. **Review and fix:** `agent-pr` reviews green PRs on a cheap model. Red checks or "needs changes" go to a fix run, up to 2 rounds, without me. My own "request changes" gets 2 more.
 4. **Morning:** I read the evidence of PRs that are green and reviewed. Merge, or request changes, which starts another fix run. Each correction goes through `correction-to-check`.
 5. **Weekly:** `loop-retro` (or the `agent-retro` workflow, which files it as an issue) tells me which checks to add, which steps are slow or flaky, and whether the loop is ready for more automation.
 

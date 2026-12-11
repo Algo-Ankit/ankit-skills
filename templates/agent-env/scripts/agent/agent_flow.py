@@ -2,9 +2,11 @@
 CI runs this file from the base branch, so a PR cannot change its own rules.
 
 pick:      stdin {"candidates": [issue...], "open": [number...]} -> issue to build
-verdict:   stdin [comment...], argv SINCE (ISO time) -> ready | changes | blocked | none
+verdict:   stdin [comment...], argv SINCE [BODY_OUT] -> ready | changes | blocked | none;
+           writes the matched comment to BODY_OUT
 rounds:    stdin [label...], argv PREFIX -> number of PREFIX-N labels on the PR
-protected: stdin `git diff --numstat --no-renames` -> paths an agent branch may not change
+protected: stdin `git -c core.quotePath=false diff --text -z --numstat --no-renames`
+           -> paths an agent branch may not change
 Plain standard library only: no subprocess, no network.
 """
 from __future__ import annotations
@@ -18,9 +20,10 @@ TRUSTED = {"OWNER", "MEMBER", "COLLABORATOR"}
 BOTS = {b.strip() for b in os.environ.get("AGENT_BOT_LOGINS", "github-actions[bot],claude[bot]").split(",") if b.strip()}
 BLOCKED_LINE = re.compile(r"^[\s>*#-]*blocked by\b(.*)$", re.IGNORECASE)
 HEADING = re.compile(r"^\s*#{1,6}\s")
-ISSUE_REF = re.compile(r"#(\d+)")
+ISSUE_REF = re.compile(r"(?<![\w/.-])#(\d+)")
+LIST_ITEM = re.compile(r"^\s*[-*+]\s")
 VERDICTS = {"ready for you": "ready", "needs changes": "changes", "blocked": "blocked"}
-PROTECTED_PREFIXES = (".github/", "scripts/agent/", ".claude/hooks/", ".claude/settings")
+PROTECTED_PREFIXES = (".github/", "scripts/agent/", ".claude/hooks/", ".claude/settings", ".gitattributes")
 NO_DELETIONS = (".agent/checks", ".agent/banned-patterns.tsv")
 
 
@@ -31,11 +34,13 @@ def blockers(body: str | None) -> set[int]:
         match = BLOCKED_LINE.match(line)
         if match:
             found.update(int(n) for n in ISSUE_REF.findall(match.group(1)))
-            in_block = bool(HEADING.match(line))
+            in_block = True
         elif HEADING.match(line):
             in_block = False
-        elif in_block:
+        elif in_block and (LIST_ITEM.match(line) or not line.strip()):
             found.update(int(n) for n in ISSUE_REF.findall(line))
+        elif in_block:
+            in_block = False
     return found
 
 
@@ -62,8 +67,8 @@ def verdict_line(body: str | None) -> str | None:
     return None
 
 
-def verdict(comments: list[dict], since: str) -> str:
-    latest = None
+def verdict(comments: list[dict], since: str) -> tuple[str, str]:
+    latest, body = None, ""
     for comment in comments:
         if (comment.get("user") or {}).get("login") not in BOTS:
             continue
@@ -71,13 +76,13 @@ def verdict(comments: list[dict], since: str) -> str:
             continue
         found = verdict_line(comment.get("body"))
         if found is not None:
-            latest = found
+            latest, body = found, comment.get("body") or ""
     if latest is None:
-        return "none"
+        return "none", ""
     for text, slug in VERDICTS.items():
         if latest.startswith(text):
-            return slug
-    return "blocked"
+            return slug, body
+    return "blocked", body
 
 
 def rounds(labels: list, prefix: str) -> int:
@@ -88,22 +93,22 @@ def rounds(labels: list, prefix: str) -> int:
 
 def protected(numstat: str) -> list[str]:
     problems = []
-    for line in numstat.splitlines():
-        parts = line.split("\t")
+    for record in numstat.split("\0"):
+        parts = record.strip("\n").split("\t", 2)
         if len(parts) != 3:
             continue
         _added, removed, path = parts
-        if path.startswith(PROTECTED_PREFIXES):
+        if path.startswith(PROTECTED_PREFIXES) or path.endswith("/.gitattributes"):
             problems.append(f"{path}: agent branches may not change CI, guards or hooks; ask the human")
-        elif path in NO_DELETIONS and removed not in {"0", "-"}:
+        elif path in NO_DELETIONS and removed != "0":
             problems.append(f"{path}: agent branches may add checks but not remove or weaken them")
     return problems
 
 
 def main(argv: list[str]) -> int:
-    commands = {"pick": 1, "verdict": 2, "rounds": 2, "protected": 1}
-    if not argv or commands.get(argv[0]) != len(argv):
-        print("usage: agent_flow.py pick | verdict SINCE | rounds PREFIX | protected  (input on stdin)", file=sys.stderr)
+    commands = {"pick": (1,), "verdict": (2, 3), "rounds": (2,), "protected": (1,)}
+    if not argv or len(argv) not in commands.get(argv[0], ()):
+        print("usage: agent_flow.py pick | verdict SINCE [BODY_OUT] | rounds PREFIX | protected  (input on stdin)", file=sys.stderr)
         return 2
     if argv[0] == "protected":
         problems = protected(sys.stdin.read())
@@ -115,7 +120,11 @@ def main(argv: list[str]) -> int:
         number = pick(data.get("candidates", []), set(data.get("open", [])))
         print("" if number is None else number)
     elif argv[0] == "verdict":
-        print(verdict(data, argv[1]))
+        slug, body = verdict(data, argv[1])
+        if len(argv) == 3:
+            with open(argv[2], "w", encoding="utf-8") as out:
+                out.write(body)
+        print(slug)
     else:
         print(rounds(data, argv[1]))
     return 0

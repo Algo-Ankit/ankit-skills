@@ -11,6 +11,9 @@ sys.modules["agent_flow"] = flow
 SPEC.loader.exec_module(flow)
 
 
+flow.verdict_slug = lambda comments, since: flow.verdict(comments, since)[0]
+
+
 def issue(number, body="", assoc="OWNER", pr=False):
     item = {"number": number, "body": body, "author_association": assoc}
     if pr:
@@ -39,6 +42,10 @@ class PickTests(unittest.TestCase):
         body = "## Blocked by\n\n- #2\n- #3\n\n## Notes\nsee #9"
         self.assertEqual(flow.blockers(body), {2, 3})
 
+    def test_plain_line_then_list_and_foreign_refs(self):
+        body = "Blocked by:\n- #3\n- other/repo#12\n\nSee #9"
+        self.assertEqual(flow.blockers(body), {3})
+
     def test_mention_outside_blocked_line_is_ignored(self):
         self.assertEqual(flow.pick([issue(2, "See #1 for context")], {1}), 2)
 
@@ -51,7 +58,7 @@ class VerdictTests(unittest.TestCase):
             comment("Verdict: needs changes\nAct on: 1", at="2026-12-11T09:30:00Z"),
             comment("Verdict: ready for you", at="2026-12-11T09:40:00Z"),
         ]
-        self.assertEqual(flow.verdict(comments, self.since), "ready")
+        self.assertEqual(flow.verdict_slug(comments, self.since), "ready")
 
     def test_ignores_humans_and_stale_comments(self):
         comments = [
@@ -59,19 +66,23 @@ class VerdictTests(unittest.TestCase):
             comment("Verdict: ready for you", at="2026-12-11T08:00:00Z"),
             comment("Verdict: needs changes"),
         ]
-        self.assertEqual(flow.verdict(comments, self.since), "changes")
+        self.assertEqual(flow.verdict_slug(comments, self.since), "changes")
 
     def test_bold_and_heading_verdicts(self):
-        self.assertEqual(flow.verdict([comment("**Verdict:** needs changes")], self.since), "changes")
-        self.assertEqual(flow.verdict([comment("## Verdict: ready for you")], self.since), "ready")
-        self.assertEqual(flow.verdict([comment("Review\nVerdict: ready for you")], self.since), "none")
+        self.assertEqual(flow.verdict_slug([comment("**Verdict:** needs changes")], self.since), "changes")
+        self.assertEqual(flow.verdict_slug([comment("## Verdict: ready for you")], self.since), "ready")
+        self.assertEqual(flow.verdict_slug([comment("Review\nVerdict: ready for you")], self.since), "none")
+
+    def test_returns_the_matched_body(self):
+        comments = [comment("Verdict: needs changes\nAct on: 1"), comment("thanks", at="2026-12-11T11:00:00Z")]
+        self.assertEqual(flow.verdict(comments, self.since), ("changes", "Verdict: needs changes\nAct on: 1"))
 
     def test_claude_app_counts_as_bot(self):
-        self.assertEqual(flow.verdict([comment("Verdict: blocked", login="claude[bot]")], self.since), "blocked")
+        self.assertEqual(flow.verdict_slug([comment("Verdict: blocked", login="claude[bot]")], self.since), "blocked")
 
     def test_none_and_unknown(self):
-        self.assertEqual(flow.verdict([comment("Looks fine")], self.since), "none")
-        self.assertEqual(flow.verdict([comment("Verdict: maybe")], self.since), "blocked")
+        self.assertEqual(flow.verdict_slug([comment("Looks fine")], self.since), "none")
+        self.assertEqual(flow.verdict_slug([comment("Verdict: maybe")], self.since), "blocked")
 
 
 class RoundTests(unittest.TestCase):
@@ -83,16 +94,20 @@ class RoundTests(unittest.TestCase):
 
 class ProtectedTests(unittest.TestCase):
     def test_flags_ci_guards_and_weakened_checks(self):
-        numstat = "\n".join([
+        numstat = "\0".join([
             "3\t0\tsrc/app.py",
             "1\t0\t.github/workflows/agent-pr.yml",
             "0\t1\tscripts/agent/agent_flow.py",
             "2\t0\t.agent/checks",
             "0\t1\t.agent/banned-patterns.tsv",
             "1\t0\t.claude/hooks/x.sh",
-        ])
+            "1\t0\t.github/workflows/\u00e9.yml",
+            "1\t0\t.gitattributes",
+            "1\t0\tsrc/.gitattributes",
+            "-\t-\t.agent/banned-patterns.tsv",
+        ]) + "\0"
         problems = flow.protected(numstat)
-        self.assertEqual(len(problems), 4)
+        self.assertEqual(len(problems), 8)
         self.assertFalse(any(p.startswith(".agent/checks") for p in problems))
 
 

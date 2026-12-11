@@ -58,7 +58,6 @@ jobs:
             gh issue edit "$n" --repo "$REPO" --remove-label agent-ready --add-label agent-running
           fi
           echo "issue=$n" >> "$GITHUB_OUTPUT"
-          echo "before=$(git ls-remote origin 'refs/heads/agent/*' | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/agent-setup
         if: steps.pick.outputs.issue != ''
       - name: Build
@@ -85,18 +84,17 @@ jobs:
           name: agent-evidence-issue-${{ steps.pick.outputs.issue }}
           path: .agent/evidence/
           if-no-files-found: ignore
-      - name: Mark a run that opened nothing
+      - name: Mark a run that opened no PR
         if: always() && steps.pick.outputs.issue != ''
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           N: ${{ steps.pick.outputs.issue }}
-          BEFORE: ${{ steps.pick.outputs.before }}
           RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          after="$(git ls-remote origin 'refs/heads/agent/*' | sha1sum | cut -c1-12)"
-          if [ "$after" = "$BEFORE" ] || [ "${{ job.status }}" != success ]; then
+          prs="$(gh api "repos/$REPO/pulls?state=open&per_page=100" --jq "[.[] | select(.head.ref | startswith(\"agent/\")) | select((.body // \"\") | test(\"(?i)(closes|fixes|resolves) #$N\\\\b\"))] | length")"
+          if [ "$prs" = 0 ]; then
             gh label create agent-failed --force --repo "$REPO" >/dev/null
             gh issue edit "$N" --repo "$REPO" --remove-label agent-running --add-label agent-failed
-            gh issue comment "$N" --repo "$REPO" --body "The agent run did not finish a branch: $RUN. Sharpen the spec or fix the loop, then label it agent-ready again."
+            gh issue comment "$N" --repo "$REPO" --body "The agent run opened no PR for this issue: $RUN. Sharpen the spec or fix the loop, then label it agent-ready again."
           fi

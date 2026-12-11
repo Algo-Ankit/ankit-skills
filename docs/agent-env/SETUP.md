@@ -22,7 +22,7 @@ The installer also copies the eleven agent skills into `.claude/skills/`, so clo
 4. Optional variables: `AGENT_REVIEW_MODEL` (default `claude-haiku-5-5`), `AGENT_BUILD_MODEL` (default `claude-sonnet-5-5`), `AGENT_MAX_TURNS` (default 40), `AGENT_MAX_FIX_ROUNDS` (default 2), `AGENT_FIX_TURNS` (default 25), and `AGENT_EXTRA_TOOLS` for your stack's commands, for example `Bash(npm test:*),Bash(pytest:*)`. The nightly run can use only the tools it is allowed.
 5. In the repo's Settings > Actions > General, allow GitHub Actions to create pull requests. Protect `main` so only you can merge.
 6. Optional: add a secret `AGENT_GH_TOKEN`, a fine-grained token with contents and pull requests write on this repo. Without it, PRs from the nightly run do not trigger `agent-pr`, and fix runs do not start: the PR gets `agent-needs-human` instead.
-7. Upgrading from v1.1: delete `.github/workflows/agent-checks.yml` and `agent-review.yml`; `agent-pr.yml` replaces both.
+7. Upgrading from v1.1: the installer never overwrites, so first delete `.github/workflows/agent-checks.yml`, `agent-review.yml` and `agent-nightly.yml`, `scripts/agent/`, and the kit's skills in `.claude/skills/`, then rerun it. `agent-pr.yml` replaces the first two.
 8. Label an issue you wrote `agent-ready` (the nightly run skips issues written by people without write access) and run the `agent-nightly` workflow by hand. When a few runs look right, uncomment its schedule.
 
 ## 4. Pair with other skills (optional)
