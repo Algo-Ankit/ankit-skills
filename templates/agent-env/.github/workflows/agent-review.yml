@@ -1,0 +1,48 @@
+name: agent-review
+
+# A second agent with a fresh context reviews every PR. It sees only the diff,
+# the check summary and the PR body, which keeps each review to a few thousand
+# tokens. It posts a review and never pushes code. Nothing merges without you.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+concurrency:
+  group: agent-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Build the review packet
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          mkdir -p .agent/review
+          git diff --stat "origin/$BASE_REF...HEAD" > .agent/review/stat.txt
+          git diff -U3 "origin/$BASE_REF...HEAD" | head -c 120000 > .agent/review/diff.patch
+          AGENT_BASE="origin/$BASE_REF" bash scripts/agent/agent-check.sh > /dev/null 2>&1 || true
+      - uses: anthropics/claude-code-action@v1
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Use the evidence-review skill on pull request #${{ github.event.pull_request.number }}.
+            Your inputs are .agent/review/diff.patch, .agent/review/stat.txt,
+            .agent/evidence/checks.md and the PR body (gh pr view).
+            Post exactly one review with gh pr review --comment. Do not edit files.
+          claude_args: >-
+            --model ${{ vars.AGENT_REVIEW_MODEL || 'claude-haiku-5-5' }}
+            --max-turns 10
+            --allowedTools "Read,Bash(gh pr view:*),Bash(gh pr review:*)"

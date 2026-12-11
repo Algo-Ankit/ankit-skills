@@ -91,6 +91,22 @@ Full transparent trail of how this framework stress-tested and evolved ideas fro
 
 ---
 
+## Check-First Agent Environment (new)
+
+Let agents ship PRs overnight on a small token budget, modeled on Lauren Tan's layered setup: machine checks instead of prose rules, banned patterns, evidence-based review on a cheap model, and a human merge gate.
+
+| Skill | Purpose |
+| :--- | :--- |
+| [`agent-env-setup`](skills/agent-env-setup/SKILL.md) | Night 1: install quiet checks, guards, hooks, CI, feature map and a thin CLAUDE.md into a repo |
+| [`correction-to-check`](skills/correction-to-check/SKILL.md) | Turn every agent mistake into a type, lint rule, banned pattern or test |
+| [`overnight-run`](skills/overnight-run/SKILL.md) | One unattended task to a draft PR with evidence, under hard budgets |
+| [`evidence-review`](skills/evidence-review/SKILL.md) | Fresh-context reviewer that sees only diff, check summary and proof |
+| [`night-handoff`](skills/night-handoff/SKILL.md) | 40-line HANDOFF.md so a cold cloud run starts cheap |
+
+Layers and token rules: [`docs/agent-env/README.md`](docs/agent-env/README.md). Setup: [`docs/agent-env/SETUP.md`](docs/agent-env/SETUP.md). Personal pattern: [`ENGINEERING_PRINCIPLES.md`](ENGINEERING_PRINCIPLES.md).
+
+---
+
 ## Security & Trust
 
 See [`SECURITY.md`](SECURITY.md). Every file is plain, human-auditable Markdown, JSON, or standard Python—zero hidden Unicode characters, zero `eval`/`exec`/shell injection, zero remote installer downloads, and strict untrusted-data boundaries on all web search inputs.

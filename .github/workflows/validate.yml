@@ -1,0 +1,31 @@
+name: validate
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Skills and manifests
+        run: python3 scripts/validate_skills.py
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -q
+      - name: Shell scripts
+        run: shellcheck scripts/install-agent-env.sh templates/agent-env/scripts/agent/agent-check.sh templates/agent-env/.claude/hooks/*.sh
+      - name: Installer smoke test
+        run: |
+          target="$(mktemp -d)"
+          git -C "$target" init -q
+          bash scripts/install-agent-env.sh "$target"
+          cd "$target" && bash scripts/agent/agent-check.sh
