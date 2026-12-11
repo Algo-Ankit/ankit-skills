@@ -26,7 +26,9 @@ step() {
     secs=$(( $(date +%s) - start ))
     echo "ok   $name (${secs}s)"
     echo "- ok: $name (${secs}s)" >> "$SUMMARY"
+    printf '%s\t%s\tok\t%s\n' "$(date -u +%FT%TZ)" "$name" "$secs" >> "$EVIDENCE_DIR/history.tsv"
   else
+    printf '%s\t%s\tfail\t%s\n' "$(date -u +%FT%TZ)" "$name" "$(( $(date +%s) - start ))" >> "$EVIDENCE_DIR/history.tsv"
     echo "FAIL $name"
     tail -n "$TAIL_LINES" "$log"
     { echo "- FAIL: $name"; echo '```'; tail -n "$TAIL_LINES" "$log"; echo '```'; } >> "$SUMMARY"

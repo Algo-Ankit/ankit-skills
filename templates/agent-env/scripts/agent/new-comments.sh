@@ -17,4 +17,9 @@ if [ -z "$base" ]; then
 fi
 
 merge_base="$(git merge-base HEAD "$base")"
-git diff -U0 "$merge_base" | python3 scripts/agent/agent_guard.py comments "$@"
+{
+  git diff -U0 "$merge_base"
+  git ls-files --others --exclude-standard -z | while IFS= read -r -d '' file; do
+    git diff --no-index -U0 /dev/null "$file" || true
+  done
+} | python3 scripts/agent/agent_guard.py comments "$@"

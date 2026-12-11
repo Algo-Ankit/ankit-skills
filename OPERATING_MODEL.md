@@ -44,5 +44,21 @@ Lauren Tan (Grok Bot, author of pstack) ships thousands of agent PRs a month. Sh
 - Review runs on a cheap model with a 40 KB diff cap and 10 turns. Unattended runs have a turn cap and stop after 3 failed tries.
 - Handoffs and specs are capped at 40 and 30 lines.
 
+## What it is built on
+
+| Source | Idea taken | Where it lives here |
+| --- | --- | --- |
+| Lauren Tan's talk | Layers above, review evidence not diffs, fix the loop before automating | Whole kit |
+| pstack `poteto-mode` | One router picks the playbook | `agent-loop` |
+| pstack `create-verification-skill` | A project-local way to run and check the app | `.agent/feature-map.md`, `prove-it` |
+| pstack `no-comments` | Constraint comments become checks | `agent_guard.py comments`, `correction-to-check` |
+| pstack `blast-radius` | Check what a change breaks outside the diff | `prove-it` step 3 |
+| pstack `interrogate` | Review that sorts findings, never edits | `evidence-review` |
+| pstack `reflect`, `automate-me` | Learn from past runs | `loop-retro` |
+| pstack principles | Laziness, subtract before add, prove it works, guard the context window | `ENGINEERING_PRINCIPLES.md` |
+| Matt Pocock's skills | `grill-me`, `to-tickets`, `tdd`, `diagnosing-bugs`, `codebase-design`, `code-review`, `git-guardrails-claude-code`, `setup-pre-commit` | Called from `agent-loop` when installed, not copied, so their text loads only when used |
+
+Sources: pstack (https://github.com/cursor/plugins/tree/main/pstack), Matt Pocock's skills (https://github.com/mattpocock/skills), Tan's talk write-up (https://www.teamday.ai/ai/lauren-tan-spacexsi-grok-bot-11000-agent-prs-lint-rules).
+
 ## Getting started
 See [docs/agent-env/SETUP.md](docs/agent-env/SETUP.md). My personal rules: [ENGINEERING_PRINCIPLES.md](ENGINEERING_PRINCIPLES.md).

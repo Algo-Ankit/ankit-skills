@@ -1,0 +1,15 @@
+name: agent-setup
+description: Toolchain and dependencies for the agent checks. Edit this one file for your stack; all agent workflows use it.
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    # Add your stack here, for example:
+    # - uses: actions/setup-node@v4
+    #   with:
+    #     node-version: 22
+    #     cache: npm
+    # - run: npm ci
+    #   shell: bash

@@ -2,6 +2,7 @@ name: agent-checks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
 
@@ -16,11 +17,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      # Stack setup goes here (setup-node, setup-go, dependency install).
-      # The agent-env-setup skill fills this in for the repo.
+      - uses: ./.github/actions/agent-setup
       - name: Run agent checks
         env:
           AGENT_BASE: origin/${{ github.base_ref || 'main' }}

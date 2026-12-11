@@ -11,6 +11,7 @@ on:
 permissions:
   contents: read
   pull-requests: write
+  issues: read
   id-token: write
 
 concurrency:
@@ -26,6 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - uses: ./.github/actions/agent-setup
       - name: Build the review packet
         env:
           BASE_REF: ${{ github.base_ref }}
@@ -43,8 +45,8 @@ jobs:
             Use the evidence-review skill on pull request #${{ github.event.pull_request.number }}.
             Your inputs are .agent/review/diff.patch, .agent/review/stat.txt,
             .agent/evidence/checks.md and the PR body (gh pr view).
-            Post exactly one comment with gh pr comment. Do not edit files.
+            Post exactly one comment with gh pr comment --body. Do not edit files.
           claude_args: >-
             --model ${{ vars.AGENT_REVIEW_MODEL || 'claude-haiku-5-5' }}
             --max-turns 10
-            --allowedTools "Read,Bash(gh pr view:*),Bash(gh pr comment:*)"
+            --allowedTools "Read,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*)"

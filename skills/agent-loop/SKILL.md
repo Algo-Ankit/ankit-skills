@@ -7,16 +7,19 @@ description: Entry point for agent engineering work. Routes any request (build, 
 
 Load only the skill the request needs. Do not load the others.
 
-| Request | Skill |
-| --- | --- |
-| Repo has no `scripts/agent/agent-check.sh` | `agent-env-setup` |
-| An idea or task must become work an agent can do alone | `write-intent` |
-| Build or fix now, in this session | work in small units, then `prove-it` |
-| Build unattended (overnight, cloud, CI) | `overnight-run` |
-| Stop now, continue in another session | `night-handoff` |
-| The user corrected an agent, or a reviewer flagged a repeat mistake | `correction-to-check` |
-| Review a PR | `evidence-review` |
-| Weekly, or runs keep failing, or the loop feels slow | `loop-retro` |
+| Request | Skill | Pair with, if installed |
+| --- | --- | --- |
+| Repo has no `scripts/agent/agent-check.sh` | `agent-env-setup` | `git-guardrails-claude-code`, `setup-pre-commit` (Matt Pocock) |
+| An idea must become work an agent can do alone | `write-intent` | `grill-me` to sharpen it, `to-tickets` to split it (Matt Pocock) |
+| Build a feature now | small units, then `prove-it` | `tdd`, `codebase-design` (Matt Pocock) |
+| Fix a bug | reproduce, fix the root cause, then `prove-it` | `diagnosing-bugs` (Matt Pocock) |
+| Build unattended (overnight, cloud, CI) | `overnight-run` | |
+| Stop now, continue in another session | `night-handoff` | |
+| The user corrected an agent, or a reviewer flagged a repeat mistake | `correction-to-check` | |
+| Review a PR | `evidence-review` | `code-review` (Matt Pocock) for a standards pass |
+| Weekly, or runs keep failing, or the loop feels slow | `loop-retro` | `retro` (Matt Pocock) for a single session |
+
+Load a paired skill only when the step needs it. If it is not installed, the ankit skill alone covers the step.
 
 ## The loop
 1. Human writes intent (`write-intent`).

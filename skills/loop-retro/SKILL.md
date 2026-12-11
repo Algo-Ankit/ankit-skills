@@ -10,7 +10,7 @@ Fix the loop before automating more of it. Automating a loop that produces slop 
 ## Gather (cheaply, summaries only)
 - Last 10 agent PRs: `gh pr list --search "head:agent/" --state all --limit 10 --json number,title,state,mergedAt`.
 - For each: review verdict and "Act on" items (`gh pr view <n> --comments`), check results, and whether the human pushed fixes after the agent.
-- Step timings from `.agent/evidence/checks.md` on recent runs.
+- Step timings and results from `.agent/evidence/history.tsv` (one line per check run: time, step, ok or fail, seconds).
 
 ## Find
 1. **Repeat mistakes:** the same "Act on" or human fix twice. Each is a missing check.
