@@ -1,0 +1,191 @@
+name: agent-pr
+
+# One pipeline per PR. Checks run first. A fresh-context reviewer runs only on
+# green checks, and skips human draft PRs, so no tokens go to red or WIP code.
+# On agent/ branches a fix run then answers red checks, a "needs changes"
+# review, or a trusted reviewer's "request changes", at most
+# AGENT_MAX_FIX_ROUNDS times (default 2). The human merges; nothing else does.
+# Fix pushes need AGENT_GH_TOKEN to start the next round.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  pull_request_review:
+    types: [submitted]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    if: github.event_name != 'pull_request_review'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/agent-setup
+      - name: Run agent checks
+        env:
+          AGENT_BASE: origin/${{ github.base_ref || github.event.repository.default_branch }}
+        run: bash scripts/agent/agent-check.sh
+      - name: Write job summary
+        if: always()
+        run: cat .agent/evidence/checks.md >> "$GITHUB_STEP_SUMMARY" || true
+      - name: Upload evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-evidence
+          path: .agent/evidence/
+          if-no-files-found: ignore
+
+  review:
+    needs: checks
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (startsWith(github.event.pull_request.head.ref, 'agent/') || !github.event.pull_request.draft)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: read
+      id-token: write
+    outputs:
+      verdict: ${{ steps.verdict.outputs.verdict }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: agent-evidence
+          path: .agent/evidence
+      - name: Build the review packet
+        id: packet
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          mkdir -p .agent/review
+          git diff --stat "origin/$BASE_REF...HEAD" > .agent/review/stat.txt
+          git diff -U3 "origin/$BASE_REF...HEAD" | head -c 40000 > .agent/review/diff.patch
+          echo "since=$(date -u +%FT%TZ)" >> "$GITHUB_OUTPUT"
+      - uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Use the evidence-review skill on pull request #${{ github.event.pull_request.number }}.
+            Your inputs are .agent/review/diff.patch, .agent/review/stat.txt,
+            .agent/evidence/checks.md and the PR body (gh pr view).
+            Post exactly one comment with gh pr comment --body. Do not edit files.
+          claude_args: >-
+            --model ${{ vars.AGENT_REVIEW_MODEL || 'claude-haiku-5-5' }}
+            --max-turns 10
+            --allowedTools "Read,Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr comment:*)"
+      - name: Read the verdict
+        id: verdict
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          SINCE: ${{ steps.packet.outputs.since }}
+        run: |
+          v="$(gh api "repos/$REPO/issues/$PR/comments?since=$SINCE&per_page=100" | python3 scripts/agent/agent_flow.py verdict "$SINCE")"
+          echo "verdict=$v" >> "$GITHUB_OUTPUT"
+          echo "Review verdict: $v" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$v" = blocked ]; then
+            gh label create agent-needs-human --force --repo "$REPO" >/dev/null
+            gh pr edit "$PR" --repo "$REPO" --add-label agent-needs-human
+          fi
+
+  fix:
+    needs: [checks, review]
+    if: >-
+      always() &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      startsWith(github.event.pull_request.head.ref, 'agent/') &&
+      ((github.event_name == 'pull_request' &&
+        (needs.checks.result == 'failure' || needs.review.outputs.verdict == 'changes')) ||
+       (github.event_name == 'pull_request_review' &&
+        github.event.review.state == 'changes_requested' &&
+        contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.review.author_association)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      PR: ${{ github.event.pull_request.number }}
+      HEAD_REF: ${{ github.event.pull_request.head.ref }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.ref }}
+          fetch-depth: 0
+          token: ${{ secrets.AGENT_GH_TOKEN || github.token }}
+      - name: Count fix rounds
+        id: round
+        env:
+          MAX: ${{ vars.AGENT_MAX_FIX_ROUNDS || '2' }}
+        run: |
+          r="$(gh api "repos/$REPO/issues/$PR/labels" | python3 scripts/agent/agent_flow.py rounds)"
+          if [ "$r" -ge "$MAX" ]; then
+            gh label create agent-needs-human --force --repo "$REPO" >/dev/null
+            gh pr edit "$PR" --repo "$REPO" --add-label agent-needs-human
+            gh pr comment "$PR" --repo "$REPO" --body "Stopped after $r fix rounds. Remove the agent-fix labels to allow more."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+          else
+            gh label create "agent-fix-$((r + 1))" --force --repo "$REPO" >/dev/null
+            gh pr edit "$PR" --repo "$REPO" --add-label "agent-fix-$((r + 1))"
+            echo "go=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: ./.github/actions/agent-setup
+        if: steps.round.outputs.go == 'true'
+      - name: Fix
+        if: steps.round.outputs.go == 'true'
+        uses: anthropics/claude-code-action@v1
+        env:
+          AGENT_STOP_GATE: "1"
+          AGENT_BASE: origin/${{ github.base_ref || github.event.pull_request.base.ref }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Use the address-feedback skill on pull request #${{ github.event.pull_request.number }}.
+            Trigger: ${{ github.event_name == 'pull_request_review' && 'a reviewer requested changes' || (needs.checks.result == 'failure' && 'checks are red' || 'the review verdict is needs changes') }}.
+            Commit your fixes on the current branch. Do not push, merge or open a PR.
+          claude_args: >-
+            --model ${{ vars.AGENT_BUILD_MODEL || 'claude-sonnet-5-5' }}
+            --max-turns ${{ vars.AGENT_FIX_TURNS || '25' }}
+            --allowedTools "Read,Edit,Write,Glob,Grep,Task,Bash(git status:*),Bash(git diff:*),Bash(git log:*),Bash(git add:*),Bash(git commit:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(bash scripts/agent/agent-check.sh:*),Bash(bash scripts/agent/new-comments.sh:*),Bash(python3 scripts/agent/agent_guard.py:*)${{ vars.AGENT_EXTRA_TOOLS && format(',{0}', vars.AGENT_EXTRA_TOOLS) || '' }}"
+      - name: Push the fix
+        if: steps.round.outputs.go == 'true'
+        run: |
+          if [ "$(git rev-parse HEAD)" = "$(git rev-parse "origin/$HEAD_REF")" ]; then
+            gh label create agent-needs-human --force --repo "$REPO" >/dev/null
+            gh pr edit "$PR" --repo "$REPO" --add-label agent-needs-human
+            gh pr comment "$PR" --repo "$REPO" --body "The fix run made no commit. It needs a human decision."
+          else
+            git push origin "HEAD:$HEAD_REF"
+          fi
+      - name: Upload evidence
+        if: always() && steps.round.outputs.go == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: agent-evidence-fix
+          path: .agent/evidence/
+          if-no-files-found: ignore

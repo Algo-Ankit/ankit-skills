@@ -1,0 +1,6 @@
+# This repo runs its own kit on itself: bash templates/agent-env/scripts/agent/agent-check.sh
+skills: python3 scripts/validate_skills.py
+unit-tests: python3 -m unittest discover -s tests -q
+shell: shellcheck scripts/install-agent-env.sh scripts/smoke-install.sh templates/agent-env/scripts/agent/*.sh templates/agent-env/.claude/hooks/*.sh
+workflows: actionlint templates/agent-env/.github/workflows/*.yml .github/workflows/*.yml
+installer-smoke: bash scripts/smoke-install.sh

@@ -1,0 +1,37 @@
+name: agent-retro
+
+# Weekly look at the loop itself: repeat review findings, fix rounds, slow or
+# flaky checks. Opens one issue with proposals; it changes no code. Runs on
+# the cheap review model. Manual only until you uncomment the schedule.
+
+on:
+  workflow_dispatch:
+  # schedule:
+  #   - cron: "30 3 * * 1"   # Monday 09:00 IST
+
+permissions:
+  contents: read
+  pull-requests: read
+  issues: write
+  actions: read
+  id-token: write
+
+jobs:
+  retro:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: anthropics/claude-code-action@v1
+        env:
+          GH_TOKEN: ${{ github.token }}
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          prompt: |
+            Use the loop-retro skill for the last 7 days of this repository.
+            Post the result as one new issue titled "Agent loop retro" with the label agent-retro
+            (gh issue create). Do not edit files.
+          claude_args: >-
+            --model ${{ vars.AGENT_REVIEW_MODEL || 'claude-haiku-5-5' }}
+            --max-turns 12
+            --allowedTools "Read,Bash(gh pr list:*),Bash(gh pr view:*),Bash(gh run list:*),Bash(gh issue list:*),Bash(gh label create:*),Bash(gh issue create:*)"

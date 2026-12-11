@@ -3,8 +3,8 @@ name: agent-nightly
 # Builds one issue labeled agent-ready per run and opens a draft PR with
 # evidence. Uses your Claude plan through CLAUDE_CODE_OAUTH_TOKEN.
 # Add AGENT_GH_TOKEN (a fine-grained token with contents and pull requests
-# write on this repo) so the PR it opens triggers agent-checks and
-# agent-review; PRs opened with the default token trigger no workflows.
+# write on this repo) so the PR it opens triggers the agent-pr workflow;
+# PRs opened with the default token trigger no workflows.
 # Starts manual only. Uncomment the schedule once a few manual runs look good.
 
 on:
@@ -43,21 +43,24 @@ jobs:
           REPO: ${{ github.repository }}
         # Only issues written by people with write access: anyone else could
         # plant instructions in a spec that runs with write permissions.
-        # The label moves to agent-running so the same issue is not rebuilt.
+        # Issues with an open "Blocked by: #n" wait. The label moves to
+        # agent-running so the same issue is not rebuilt.
         run: |
-          trusted='select(.author_association=="OWNER" or .author_association=="MEMBER" or .author_association=="COLLABORATOR")'
           n="$INPUT_ISSUE"
           case "$n" in ''|*[!0-9]*) n="" ;; esac
           if [ -n "$n" ]; then
-            n="$(gh api "repos/$REPO/issues/$n" --jq "[.] | map($trusted) | .[0].number // empty")"
+            n="$(gh api "repos/$REPO/issues/$n" --jq '[.] | map(select(.author_association=="OWNER" or .author_association=="MEMBER" or .author_association=="COLLABORATOR")) | .[0].number // empty')"
           elif [ -z "$INPUT_ISSUE" ]; then
-            n="$(gh api "repos/$REPO/issues?labels=agent-ready&state=open&sort=created&direction=asc&per_page=30" \
-              --jq "[.[] | select(.pull_request == null) | $trusted][0].number // empty")"
+            cands="$(gh api "repos/$REPO/issues?labels=agent-ready&state=open&per_page=100")"
+            open="$(gh api --paginate "repos/$REPO/issues?state=open&per_page=100" --jq '.[].number' | jq -s .)"
+            n="$(jq -n --argjson c "$cands" --argjson o "$open" '{candidates: $c, open: $o}' | python3 scripts/agent/agent_flow.py pick)"
           fi
           if [ -n "$n" ]; then
+            gh label create agent-running --force --repo "$REPO" >/dev/null
             gh issue edit "$n" --repo "$REPO" --remove-label agent-ready --add-label agent-running
           fi
           echo "issue=$n" >> "$GITHUB_OUTPUT"
+          echo "before=$(git ls-remote origin 'refs/heads/agent/*' | sha1sum | cut -c1-12)" >> "$GITHUB_OUTPUT"
       - uses: ./.github/actions/agent-setup
         if: steps.pick.outputs.issue != ''
       - name: Build
@@ -84,3 +87,18 @@ jobs:
           name: agent-evidence-issue-${{ steps.pick.outputs.issue }}
           path: .agent/evidence/
           if-no-files-found: ignore
+      - name: Mark a run that opened nothing
+        if: always() && steps.pick.outputs.issue != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          N: ${{ steps.pick.outputs.issue }}
+          BEFORE: ${{ steps.pick.outputs.before }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          after="$(git ls-remote origin 'refs/heads/agent/*' | sha1sum | cut -c1-12)"
+          if [ "$after" = "$BEFORE" ] || [ "${{ job.status }}" != success ]; then
+            gh label create agent-failed --force --repo "$REPO" >/dev/null
+            gh issue edit "$N" --repo "$REPO" --remove-label agent-running --add-label agent-failed
+            gh issue comment "$N" --repo "$REPO" --body "The agent run did not finish a branch: $RUN. Sharpen the spec or fix the loop, then label it agent-ready again."
+          fi

@@ -22,18 +22,20 @@ Lauren Tan (Grok Bot, author of pstack) ships thousands of agent PRs a month. Sh
 | 5. In-turn feedback | Mistakes caught on the edit, not in review | `.claude/hooks/check-edited-file.sh` |
 | 6. No stopping while red | An unattended run goes back once to fix red checks | `.claude/hooks/stop-gate.sh` (opt-in) |
 | 7. Runtime proof | Run the real app from a user-side feature map | `.agent/feature-map.md`, `prove-it` skill |
-| 8. Evidence review | A fresh agent reviews diff, checks and proof only | `evidence-review` skill, `agent-review.yml` |
+| 8. Evidence review | A fresh agent reviews diff, checks and proof only, and only once checks are green | `evidence-review` skill, `agent-pr.yml` |
+| 8b. Feedback loop | Red checks, review findings and your requested changes go back to an agent, bounded to 2 rounds, and repeat mistakes become checks | `address-feedback` skill, `agent-pr.yml` fix job |
 | 9. Thin prose | Rules and skills are the last resort and stay short | `templates/agent-env/AGENTS.md` (under 40 lines) |
 | 10. Unattended runs | One task to one draft PR on a budget | `overnight-run` skill, `agent-nightly.yml` |
 | 11. Formal and property checks | For flows where a bug is expensive | add as a line in `.agent/checks` when a flow earns it |
 
 ## One day
 
+0. **No idea yet (optional):** `shape-idea` finds one, sharpens it and splits it into ordered tickets.
 1. **Evening:** I pick 1 to 3 tasks and run `write-intent`. Each becomes an issue labeled `agent-ready` with checkable "done" lines.
 2. **Night:** `agent-nightly` (or a cloud Claude Code session told "run overnight-run on issue N") builds one task, proves it and opens a draft PR. The edit hook and stop gate keep it honest.
-3. **Review:** `agent-review` posts a short evidence comment on a cheap model.
-4. **Morning:** I read the evidence and the review. Merge, or reply with what is wrong. Each correction goes through `correction-to-check`.
-5. **Weekly:** `loop-retro` tells me which checks to add, which steps are slow or flaky, and whether the loop is ready for more automation.
+3. **Review and fix:** `agent-pr` reviews green PRs on a cheap model. Red checks or "needs changes" go to a fix run, up to 2 rounds, without me.
+4. **Morning:** I read the evidence of PRs that are green and reviewed. Merge, or request changes, which starts another fix run. Each correction goes through `correction-to-check`.
+5. **Weekly:** `loop-retro` (or the `agent-retro` workflow, which files it as an issue) tells me which checks to add, which steps are slow or flaky, and whether the loop is ready for more automation.
 
 ## Why it is cheap on tokens
 
@@ -41,7 +43,7 @@ Lauren Tan (Grok Bot, author of pstack) ships thousands of agent PRs a month. Sh
 - Only `agent-loop` needs to be read first; it names the single skill each step needs. Skill descriptions are one or two lines.
 - Checks print only failures; full logs stay on disk.
 - Agents find code through the code graph or `rg -l` and read line ranges.
-- Review runs on a cheap model with a 40 KB diff cap and 10 turns. Unattended runs have a turn cap and stop after 3 failed tries.
+- Review runs only on green PRs and skips human drafts, on a cheap model with a 40 KB diff cap and 10 turns. Fix runs are capped at 2 rounds and 25 turns. Unattended runs have a turn cap and stop after 3 failed tries.
 - Handoffs and specs are capped at 40 and 30 lines.
 
 ## What it is built on
