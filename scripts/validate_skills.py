@@ -2,8 +2,8 @@
 
 Checks: every skills/*/SKILL.md has YAML frontmatter with a kebab-case name
 matching its folder and a description under 1024 characters; every manifest
-lists only existing skills; both plugin manifests list the same skills; no
-new docs use em dashes. Standard library only.
+lists only existing skills; both plugin manifests list the same skills.
+Em dashes are a banned pattern in .agent/banned-patterns.tsv. Standard library only.
 """
 
 from __future__ import annotations
@@ -15,10 +15,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 NAME_RE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
-EM_DASH_FREE = ["skills/agent-env-setup", "skills/correction-to-check", "skills/evidence-review",
-                "skills/night-handoff", "skills/overnight-run", "skills/agent-loop", "skills/write-intent",
-                "skills/prove-it", "skills/loop-retro", "OPERATING_MODEL.md", "docs/agent-env", "templates/agent-env",
-                "ENGINEERING_PRINCIPLES.md"]
 
 
 def frontmatter(text: str) -> dict[str, str]:
@@ -61,13 +57,6 @@ def main() -> int:
     on_disk = sorted(f"./{d.relative_to(ROOT).as_posix()}" for d in skill_dirs)
     if listed["plugin.json"] != on_disk:
         errors.append(f"plugin.json skills {listed['plugin.json']} != skills on disk {on_disk}")
-
-    for target in EM_DASH_FREE:
-        path = ROOT / target
-        files = [path] if path.is_file() else [p for p in path.rglob("*") if p.is_file()]
-        for file in files:
-            if "—" in file.read_text(encoding="utf-8", errors="ignore"):
-                errors.append(f"{file.relative_to(ROOT)}: contains an em dash")
 
     for error in errors:
         print(error)

@@ -20,5 +20,6 @@ One task, one branch, one draft PR. Nothing merges without the human.
 3. Work in small verifiable units: change, then run the narrowest relevant check, then commit with a plain message. Subtract before you add: delete dead paths the change makes obsolete.
 4. When the agent gets something wrong and fixes it, apply the correction-to-check skill so the next run cannot repeat it.
 5. Prove it with the prove-it skill: full agent-check, then the feature-map proof for every touched feature, evidence saved under `.agent/evidence/`.
-6. `git push -u origin agent/<short-task>`, then open a draft PR (`gh pr create --draft`) using the PR template. Paste `.agent/evidence/checks.md`, list the evidence, fill "Corrections turned into checks", and link the spec.
-7. Final message: PR link, green or red, and the one thing the human must decide, if any.
+6. Write the PR: title on the first line of `.agent/evidence/pr.md`, then the body in the PR template's shape. Paste `.agent/evidence/checks.md`, list the evidence, fill "Corrections turned into checks", and link the spec.
+7. Open it. In CI, stop here: the workflow checks the branch stays in its lane, pushes it and opens the draft PR from `pr.md`, so never push. Locally the same holds when `scripts/agent/agent-local.sh build N` started you. Only when the human runs you by hand and asks for the PR: run `bash scripts/agent/agent-check.sh`, then `git push -u origin agent/<short-task>` and `gh pr create --draft --body-file` with the body from `pr.md`.
+8. Final message: PR link (or "PR text ready" in CI), green or red, and the one thing the human must decide, if any.

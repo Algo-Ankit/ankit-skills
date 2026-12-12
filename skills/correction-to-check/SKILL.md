@@ -13,7 +13,7 @@ A prose rule costs tokens on every turn and is still ignored sometimes. A check 
 3. **Banned pattern:** a line in `.agent/banned-patterns.tsv` (regex, globs, message). Use when a regex is enough.
 4. **Test:** a unit, property or e2e test that fails on the mistake.
 5. **CI or hook step:** a new line in `.agent/checks`.
-6. **Prose:** only if none of the above can express it. One line in AGENTS.md, and say why it cannot be checked.
+6. **Prose:** only if none of the above can express it. One line in AGENTS.md, and say why it cannot be checked. On an `agent/` branch, put the proposed line in the PR body instead: agent branches may not edit AGENTS.md, CLAUDE.md or `.claude/`.
 
 ## Steps
 1. State the mistake in one sentence and the correct behavior in one sentence.

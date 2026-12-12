@@ -7,10 +7,11 @@ description: Weekly retro on the agent loop itself. Reads recent agent PRs, revi
 
 Fix the loop before automating more of it. Automating a loop that produces slop produces more slop.
 
-## Gather (cheaply, summaries only)
-- Last 10 agent PRs: `gh pr list --search "head:agent/" --state all --limit 10 --json number,title,state,mergedAt`.
-- For each: review verdict and "Act on" items (`gh pr view <n> --comments`), check results, and whether the human pushed fixes after the agent.
-- Step timings and results from `.agent/evidence/history.tsv` (one line per check run: time, step, ok or fail, seconds).
+## Gather (cheaply, summaries only; CI keeps no local history, so use GitHub)
+- Agent PRs: `gh pr list --search "head:agent/" --state all --limit 20 --json number,title,state,labels,mergedAt`. Labels tell the story: `agent-fix-N` (fix rounds from checks and review), `agent-hfix-N` (rounds from your requested changes), `agent-needs-human` (the loop gave up).
+- For PRs that needed fixes or a human: the "Verdict:" comments and their "Act on" and "Make it a check" items (`gh pr view <n> --comments`).
+- Check runs: `gh run list --workflow agent-pr.yml --limit 30 --json conclusion,createdAt,updatedAt,headBranch` for pass rate and duration; failed issue builds carry the `agent-failed` label.
+- Local runs only: step timings in `.agent/evidence/history.tsv` (time, step, ok or fail, seconds).
 
 ## Find
 1. **Repeat mistakes:** the same "Act on" or human fix twice. Each is a missing check.
@@ -21,7 +22,7 @@ Fix the loop before automating more of it. Automating a loop that produces slop 
 
 ## Output, at most 20 lines
 ```
-Merged: x of y agent PRs, z needed human fixes
+Merged: x of y agent PRs; z fixed themselves; w needed a human
 New checks to add: <each with mechanism, apply with correction-to-check>
 Loop fixes: <slow or flaky step and the fix>
 Token fixes: <what to cut>

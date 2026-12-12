@@ -1,5 +1,8 @@
 name: validate
 
+# This repo runs its own kit on itself: the same quiet runner and checks file
+# it installs into other repos.
+
 on:
   pull_request:
   push:
@@ -14,24 +17,20 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Skills and manifests
-        run: python3 scripts/validate_skills.py
-      - name: Unit tests
-        run: python3 -m unittest discover -s tests -q
-      - name: Shell scripts
-        run: shellcheck scripts/install-agent-env.sh templates/agent-env/scripts/agent/*.sh templates/agent-env/.claude/hooks/*.sh
-      - name: Installer smoke test
+      - name: Install actionlint
         run: |
-          target="$(mktemp -d)"
-          git -C "$target" init -q
-          bash scripts/install-agent-env.sh "$target"
-          cd "$target"
-          git -c user.name=ci -c user.email=ci@example.com commit -q --allow-empty -m base
-          git add -A && git -c user.name=ci -c user.email=ci@example.com commit -q -m kit
-          AGENT_BASE=HEAD~1 bash scripts/agent/agent-check.sh
-          if AGENT_BASE=nope bash scripts/agent/agent-check.sh; then echo "missing base passed silently"; exit 1; fi
-          printf 'x = 1\n# workaround\n' > bad.py && git add bad.py
-          if AGENT_BASE=HEAD~1 bash scripts/agent/agent-check.sh; then echo "guard missed a new comment"; exit 1; fi
+          cd "$RUNNER_TEMP"
+          curl -sSfLO https://github.com/rhysd/actionlint/releases/download/v1.7.7/actionlint_1.7.7_linux_amd64.tar.gz
+          echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  actionlint_1.7.7_linux_amd64.tar.gz" | sha256sum -c -
+          tar -xzf actionlint_1.7.7_linux_amd64.tar.gz actionlint
+          echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Agent checks
+        run: bash templates/agent-env/scripts/agent/agent-check.sh
+      - name: Write job summary
+        if: always()
+        run: cat .agent/evidence/checks.md >> "$GITHUB_STEP_SUMMARY" || true

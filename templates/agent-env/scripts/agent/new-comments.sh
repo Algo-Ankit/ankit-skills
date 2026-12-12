@@ -5,7 +5,10 @@
 set -euo pipefail
 
 base=""
-for candidate in "${AGENT_BASE:-}" origin/HEAD origin/main origin/master; do
+# A base you set is used as given: a wrong one fails instead of falling back.
+candidates="origin/HEAD origin/main origin/master"
+[ -n "${AGENT_BASE:-}" ] && candidates="$AGENT_BASE"
+for candidate in $candidates; do
   if [ -n "$candidate" ] && git rev-parse --verify -q "${candidate}^{commit}" >/dev/null; then
     base="$candidate"
     break
@@ -17,9 +20,11 @@ if [ -z "$base" ]; then
 fi
 
 merge_base="$(git merge-base HEAD "$base")"
+# Fixed prefixes and no external diff tool, whatever the user's git config says.
+plain=(--no-ext-diff --no-color --no-textconv --src-prefix=a/ --dst-prefix=b/)
 {
-  git diff -U0 "$merge_base"
+  git diff "${plain[@]}" -U0 "$merge_base"
   git ls-files --others --exclude-standard -z | while IFS= read -r -d '' file; do
-    git diff --no-index -U0 /dev/null "$file" || true
+    git diff "${plain[@]}" --no-index -U0 /dev/null "$file" || true
   done
 } | python3 scripts/agent/agent_guard.py comments "$@"

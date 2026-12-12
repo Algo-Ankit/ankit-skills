@@ -14,7 +14,8 @@ The core idea: tokens spent on prose rules, whole-file reads and full logs are w
 | 4 | Ban comments that justify shortcuts | `agent_guard.py comments` on new diff lines | Stops "explained" workarounds; forces root-cause fixes |
 | 5 | Runtime verification from a user-side feature map | `.agent/feature-map.md`, proofs attached by `overnight-run` | One cheap proof per feature instead of exploring |
 | 6 | Formal and property checks for critical flows | Add as lines in `.agent/checks` when a flow earns it (TLA+, property tests) | Spent only where the risk is |
-| 7 | Review evidence, not diffs | `evidence-review` on a cheap model sees diff + check summary + proof only | Bounded review: diff capped at 40 KB, at most 10 turns |
+| 7 | Review evidence, not diffs | `evidence-review` on a cheap model sees diff + check summary + proof only, after checks are green | No review spent on red or draft work; diff capped at 40 KB, 10 turns |
+| 7b | Agents act on feedback | `agent-pr.yml` fix jobs with `address-feedback`: 2 rounds for checks and review, 2 for your requested changes | The human reads finished evidence, not a list of fixes to ask for |
 | 8 | Thin prose layer: rules, skills, AGENTS.md | AGENTS.md template under 40 lines (CLAUDE.md imports it); skills load on demand | Small, stable prompt prefix that caches well |
 | 9 | Fix the loop before automating it | Nightly workflow ships manual-only; schedule after manual runs look right | No paying for slop at scale |
 
