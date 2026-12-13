@@ -1,6 +1,7 @@
 """Deterministic guards that replace prose rules.
 
 banned   [paths...]  Fail on any line matching a rule in .agent/banned-patterns.tsv.
+banned --stdin       Same, for the NUL-separated paths on stdin (git ls-files -z -co --exclude-standard).
 comments [--exclude GLOB ...]  Read a unified diff on stdin and fail on newly added comment lines.
 
 Plain standard library only: no subprocess, no network.
@@ -64,6 +65,13 @@ def iter_files(root: Path, paths: list[str]) -> list[Path]:
         dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
         found.extend(Path(directory, f) for f in files)
     return found
+
+
+def paths_from_stdin(text: str, root: Path) -> list[Path]:
+    return [
+        root / p for p in text.split("\0")
+        if p and not SKIP_DIRS.intersection(Path(p).parts[:-1]) and (root / p).is_file()
+    ]
 
 
 def find_banned(rules: list[Rule], files: list[Path], root: Path) -> list[str]:
@@ -136,7 +144,8 @@ def main(argv: list[str]) -> int:
         if not RULES_FILE.exists():
             return 0
         root = Path.cwd()
-        problems = find_banned(parse_rules(RULES_FILE.read_text(encoding="utf-8")), iter_files(root, argv[1:]), root)
+        files = paths_from_stdin(sys.stdin.read(), root) if argv[1:] == ["--stdin"] else iter_files(root, argv[1:])
+        problems = find_banned(parse_rules(RULES_FILE.read_text(encoding="utf-8")), files, root)
     else:
         args, exclude = argv[1:], []
         while args[:1] == ["--exclude"] and len(args) > 1:

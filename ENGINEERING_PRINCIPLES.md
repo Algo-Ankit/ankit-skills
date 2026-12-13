@@ -3,7 +3,7 @@
 How I build with agents. Draft 1, from Lauren Tan's layers, pstack's principles and my own stance in AGENTS.md. My own principles go in the last section.
 
 ## 1. The codebase is the prompt
-Agents copy what they find. Keep entry points clean, delete dead code and old workarounds, and keep one obvious way to do each thing.
+Agents copy what they find. Keep entry points clean, delete dead code and old workarounds, and keep one obvious way to do each thing. Clean legacy before you automate on top of it.
 
 ## 2. Checks over prose
 A rule that a tool can check is a check. Order of strength: impossible by type, lint rule, banned pattern, test, CI step, and prose only when nothing else fits. Error messages say the fix.
@@ -21,7 +21,7 @@ Done means checks are green and the real artifact was exercised: a test, a scree
 One task, one branch, one small PR. Each step ends with a check. Subtract before adding.
 
 ## 7. Fix root causes
-Reproduce, follow the symptom to the mechanism, fix it there. No comments that explain a workaround.
+Reproduce, follow the symptom to the mechanism, fix it there. No new comments: a comment is a permission slip for a hack. Fix each mistake at the strongest layer: design that makes it impossible, then types, lint and tests, then written rules, then review.
 
 ## 8. Boundaries are strict
 Validate external data at the edge, make invalid states hard to represent, make operations idempotent, give parallel writers their own branches.

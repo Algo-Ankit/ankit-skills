@@ -9,10 +9,11 @@ Load only the skill the request needs. Do not load the others. Skills marked `/`
 
 | Request | Skill | Pair with |
 | --- | --- | --- |
-| No idea or no project yet, or only a vague one (optional) | `shape-idea` | `/grill-me`, `/to-spec`, `/to-tickets` |
+| New project, or no idea yet, or only a vague one | `bash <ankit-skills>/setup.sh .`, then `shape-idea` | `/grill-me`, `/wayfinder`, `/to-spec`, `/to-tickets` |
 | A startup idea to generate or test | `ideation-senate`, then `founder-validation-gate`, `market-customer-audit`, `executive-board`, `zero-touch-automation-audit` | only if the ankit-skills plugin is installed; ask first: they spend many tokens |
 | Repo has no `scripts/agent/agent-check.sh` | `agent-env-setup` | `git-guardrails-claude-code`, `setup-pre-commit` |
 | A clear idea must become work an agent can do alone | `write-intent` | `/grill-me` to sharpen, `/to-tickets` to split |
+| Work on or ship a ticket by its ID | `ship-ticket` | `tdd`, `codebase-design` |
 | Build a feature now | small units, then `prove-it` | `tdd`, `codebase-design` |
 | Fix a bug | reproduce, fix the root cause, then `prove-it` | `diagnosing-bugs` |
 | Red checks or review findings on a PR | `address-feedback` | |
@@ -34,4 +35,4 @@ Load only the skill the request needs. Do not load the others. Skills marked `/`
 ## Always
 - Find with the code graph (Graphify) or `rg -l` before reading; read line ranges.
 - Run checks through `bash scripts/agent/agent-check.sh`; it prints only failures.
-- One task, one branch, one draft PR. Nothing merges without the human.
+- One ticket, one branch, one draft PR, title starting with the ticket ID. Nothing merges without the human.
