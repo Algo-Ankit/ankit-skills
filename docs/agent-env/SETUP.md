@@ -8,12 +8,12 @@ Other tools: clone this repo and run `./install.sh`.
 
 ## 2. Add the kit to a repo (Night 1)
 ```bash
-git clone https://github.com/Algo-Ankit/ankit-skills.git
-./ankit-skills/scripts/install-agent-env.sh /path/to/your-repo
+git clone --depth 1 https://github.com/Algo-Ankit/ankit-skills.git ~/ankit-skills
+bash ~/ankit-skills/setup.sh /path/to/your-repo --tenant-key store_id --money-unit paise --sensitive "stock,vendor,po,money"
 ```
-Then open Claude Code in your repo and say "run the agent-env-setup skill". Checks compare against your default branch on GitHub, so push it first (or set `AGENT_BASE`, for example `HEAD~1`). It fills `.agent/checks` for your stack, wires CI, seeds the feature map and opens a draft PR. Merge it yourself once checks are green.
+The flags fill `.agent/project.md` (tenant key, money unit, write types agents may never make); leave them out and the agent asks later. `setup.sh` starts git if the folder has none, copies only files that do not exist yet, lists what it skipped, and changes nothing on a re-run. Then open your agent in the repo and say "run the agent-env-setup skill". Checks compare against your default branch on GitHub, so push it first (or set `AGENT_BASE`, for example `HEAD~1`). It fills `.agent/checks` for your stack, wires CI, seeds the feature map and opens a draft PR. Merge it yourself once checks are green.
 
-The installer also copies the eleven agent skills into `.claude/skills/`, so cloud sessions and CI runs (which do not see your personal plugins) can use them.
+The installer also copies the agent skills into `.claude/skills/`, so cloud sessions and CI runs (which do not see your personal plugins) can use them.
 
 ## 3. Run the loop on your machine (default)
 Everything runs with your own Claude Code login: no tokens to create, no GitHub secrets. From a clean checkout:
@@ -38,7 +38,8 @@ The `agent-pr` review and fix jobs, `agent-nightly` and `agent-retro` skip unles
 Install Matt Pocock's skills (`/plugin marketplace add mattpocock/skills`). Agents use `tdd`, `diagnosing-bugs`, `codebase-design` and `code-review` at the right step. `/grill-me`, `/to-spec`, `/to-tickets` and `/retro` run only when you type them, so the kit offers them and falls back to its own steps. Nothing breaks without them.
 
 ## 5. Daily loop
-- **No idea yet (optional):** `shape-idea` finds one and turns it into tickets.
+- **New project or no idea yet:** `shape-idea` grills it, writes the spec and fills `.claude/TICKETS.md`.
+- **Each ticket:** "ship ticket ID" (`ship-ticket`) builds it test-first and runs a quality and a security reviewer before one draft PR.
 - **Evening:** finish a local session with "write the handoff" (`night-handoff`), or label issues `agent-ready`.
 - **Night:** `agent-local.sh build N`, a cloud Claude Code session ("run overnight-run on HANDOFF.md") or the nightly workflow builds one task into a draft PR. `AGENT_STOP_GATE=1` sends it back once to fix red checks; if they are still red it stops and says so in the PR. In the workflow the agent never holds a push token: a separate clean job pushes its branch and opens the PR, and refuses the same out-of-lane changes as fix runs.
 - **Review and fix:** locally, `agent-local.sh review N` then `fix N`. With cloud runs on, `agent-pr` runs the checks, then a cheap evidence review on green PRs. On an agent PR, red checks or "needs changes" start a fix run, at most 2 rounds, and your "request changes", or a comment starting `/agent fix` with what to change, starts one too, with its own 2 rounds. GitHub hides "request changes" on PRs that carry your own name, which is what a PR opened with your `AGENT_GH_TOKEN` does, so there the comment is the way. Only people with write access can start a fix, and one fix runs per PR at a time (label `agent-fixing`). The fix agent sees only the feedback the workflow collected, and its push is refused if it touches `.github/`, `scripts/agent/`, `.claude/`, `.mcp.json`, `.agent/setup`, `.gitattributes`, `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, or removes a check. The reviewer runs from your base branch, so a PR cannot rewrite its own review. A PR the loop cannot finish gets the `agent-needs-human` label; a nightly issue it could not build gets `agent-failed`.

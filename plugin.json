@@ -1,6 +1,6 @@
 {
   "name": "ankit-skills",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "author": "Ankit (Algo-Ankit)",
   "description": "Adversarial AI engineering skills, reusable C-suite agent personas, and product principles for building real, zero-slop automation SaaS. Includes the Ideation Senate, Steve-Jobs Executive Board + Judge Resend Loop, Market/Customer Audits, and 48h Validation Gates.",
   "skills": [
@@ -18,6 +18,7 @@
     "./skills/overnight-run",
     "./skills/prove-it",
     "./skills/shape-idea",
+    "./skills/ship-ticket",
     "./skills/write-intent",
     "./skills/zero-touch-automation-audit"
   ]

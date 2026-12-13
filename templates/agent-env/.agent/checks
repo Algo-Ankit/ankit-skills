@@ -6,3 +6,5 @@ no-new-comments: bash scripts/agent/new-comments.sh --exclude 'scripts/agent/*' 
 # lint: ruff check --quiet .
 # types: mypy .
 # tests: pytest -q -x --no-header
+# deps-audit: npm audit --audit-level=high
+# secrets: gitleaks detect --no-banner --redact

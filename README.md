@@ -6,6 +6,22 @@ A **skills-first**, security-audited plugin repository for **Claude Code**, **Go
 
 ---
 
+## Set up in 1 minute
+
+New or existing repo, any coding agent (Claude Code, Codex, Cursor, Gemini, Copilot). From the repo's folder:
+
+```bash
+git clone --depth 1 https://github.com/Algo-Ankit/ankit-skills.git ~/ankit-skills && bash ~/ankit-skills/setup.sh . --tenant-key store_id --money-unit paise --sensitive "stock,vendor,po,money"
+```
+
+The flags are optional (leave them out and the agent asks). It copies files only, never overwrites one, and is safe to run again. You get AGENTS.md (plus CLAUDE.md, GEMINI.md and Copilot files pointing to it), the skills, quiet checks with secret-leak rules, CI, review checklists, `.agent/project.md` and `.claude/TICKETS.md`. Then tell your agent:
+
+1. "run agent-env-setup" to fill the checks for your stack (once).
+2. "run shape-idea" for a new project: grill the idea, write the spec, split it into tickets. Uses [Matt Pocock's skills](https://github.com/mattpocock/skills) (`/grill-me`, `/wayfinder`, `/to-spec`, `/to-tickets`) when installed.
+3. "ship ticket INV-01" for each ticket: tests first, two fresh reviewers (quality and security) for up to 3 rounds, one draft PR. Small changes can use its light mode.
+
+---
+
 ## The Complete End-to-End Ideation & Engineering Pipeline
 
 ```text
@@ -98,6 +114,7 @@ Let agents ship PRs overnight on a small token budget, modeled on Lauren Tan's l
 | Skill | Purpose |
 | :--- | :--- |
 | [`agent-loop`](skills/agent-loop/SKILL.md) | Entry point: routes each request to the one skill it needs |
+| [`ship-ticket`](skills/ship-ticket/SKILL.md) | One ticket to a reviewed draft PR: criteria and failing tests first, quality and security reviewers, max 3 rounds |
 | [`shape-idea`](skills/shape-idea/SKILL.md) | Optional: no idea or project yet? Find one, sharpen it, split it into tickets |
 | [`write-intent`](skills/write-intent/SKILL.md) | Turn an idea into an agent-ready issue with checkable "done" lines |
 | [`prove-it`](skills/prove-it/SKILL.md) | Run checks and the real app path, save evidence for the PR |
