@@ -41,6 +41,7 @@ grep -q 'keep  TENANT_KEY' "$work/second.log" || fail "re-run did not say it kep
 if bash "$here/setup.sh" "$target" --tenant-key 'x|rm' >/dev/null 2>&1; then fail "accepted an unsafe tenant key"; fi
 if bash "$here/setup.sh" "$target" --money-unit >/dev/null 2>&1; then fail "accepted a missing value"; fi
 pwn="$work/pwned"
+mkdir -p "$work/bare-pwn"
 if bash "$here/setup.sh" "$work/bare-pwn" --tenant-key "$(printf 'store_id|w %s\nstore_id' "$pwn")" >/dev/null 2>&1; then fail "accepted a value with a newline"; fi
 [ -e "$pwn" ] && fail "a flag value ran as a sed command"
 if bash "$here/setup.sh" "$target" --sensitive 'a&b' >/dev/null 2>&1; then fail "accepted an ampersand"; fi
@@ -56,9 +57,20 @@ odd="$work/odd-branch"
 mkdir -p "$odd"
 git -C "$odd" init -q
 git -C "$odd" -c user.name=ci -c user.email=ci@example.com commit -q --allow-empty -m base
-git -C "$odd" branch -q -m 'feat&x'
+git -C "$odd" branch -q -m 'feature/x'
 bash "$here/setup.sh" "$odd" > "$work/odd.log"
 grep -qx -- '- Default branch: {{DEFAULT_BRANCH}}' "$odd/.agent/project.md" || fail "guessed a feature branch as the default branch"
+
+compat="$work/compat"
+mkdir -p "$compat"
+BASH_COMPAT=42 bash "$here/setup.sh" "$compat" --tenant-key org_id > /dev/null
+grep -qx -- '- Tenant key: org_id' "$compat/.agent/project.md" || fail "older bash wrote quotes into project.md"
+
+old_kit="$work/old-kit"
+mkdir -p "$old_kit/.agent"
+printf 'banned-patterns: python3 scripts/agent/agent_guard.py banned\n' > "$old_kit/.agent/checks"
+bash "$here/setup.sh" "$old_kit" > "$work/old.log"
+grep -q 'warn  .agent/checks scans gitignored files' "$work/old.log" || fail "no warning for an old banned-patterns check"
 
 cd "$target"
 rm AGENTS.md && cp "$here/templates/agent-env/AGENTS.md" AGENTS.md

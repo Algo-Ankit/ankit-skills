@@ -61,11 +61,12 @@ safe "$branch" '[A-Za-z0-9][A-Za-z0-9._/-]{0,99}' || branch=""
 
 config="$target/.agent/project.md"
 fill() {
-  local key="$1" value="$2" text
+  local key="$1" value="$2" text out
   [ -n "$value" ] || return 0
   text="$(cat "$config")"
   if [[ "$text" == *"{{$key}}"* ]]; then
-    printf '%s\n' "${text//"{{$key}}"/"$value"}" > "$config.tmp" && mv "$config.tmp" "$config"
+    out=${text//"{{$key}}"/$value}
+    printf '%s\n' "$out" > "$config.tmp" && mv "$config.tmp" "$config"
     echo "set   $key = $value"
   else
     echo "keep  $key (already set in .agent/project.md, edit it there)"
@@ -87,6 +88,7 @@ warn_missing CLAUDE.md AGENTS.md "does not point to AGENTS.md: add the line @AGE
 warn_missing GEMINI.md AGENTS.md "does not point to AGENTS.md: copy $kit/GEMINI.md"
 warn_missing .github/copilot-instructions.md AGENTS.md "does not point to AGENTS.md: copy $kit/.github/copilot-instructions.md"
 warn_missing AGENTS.md .agent/project.md "has no link to .agent/project.md: merge the Map lines from $kit/AGENTS.md"
+warn_missing .agent/checks "--stdin" "scans gitignored files like .env: use the banned-patterns line from $kit/.agent/checks"
 warn_missing .agent/banned-patterns.tsv "PRIVATE KEY" "has no secret rules: copy the secret lines from $kit/.agent/banned-patterns.tsv"
 
 echo ""
