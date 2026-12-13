@@ -2,7 +2,7 @@
 
 A **skills-first**, security-audited plugin repository for **Claude Code**, **Google Antigravity**, **Codex**, and **Cursor**—built to kill AI-slop ideation, enforce Steve-Jobs zero-touch UX, stress-test real customer willingness-to-pay, and design solid, scalable, security-first (non-Next.js) SaaS architectures before writing production code.
 
-> **Why Skills-First (With Agents Preserved)?** Skills load progressively on demand without bloating context windows, while `agents/` preserves standalone specialist personas (`cfo`, `cto`, `steve-jobs-design-ux`, `market-analyst`, `skeptical-customer`, `business-judge`) for direct interactive boardroom sessions.
+> **Why Skills-First (With Agents Preserved)?** Skills load progressively on demand without bloating context windows, while `plugins/ideation/agents/` preserves standalone specialist personas (`cfo`, `cto`, `steve-jobs-design-ux`, `market-analyst`, `skeptical-customer`, `business-judge`) for direct interactive boardroom sessions.
 
 ---
 
@@ -33,6 +33,8 @@ Run inside Claude Code:
 ```bash
 /plugin marketplace add Algo-Ankit/ankit-skills
 /plugin install ankit-skills@algo-ankit
+# optional, the ideation skills:
+/plugin install ankit-ideation@algo-ankit
 ```
 
 ### Option B: Google Antigravity (1-Command Local Installer)
@@ -67,19 +69,19 @@ Copy [`AGENTS.md`](AGENTS.md) (and [`CLAUDE.md`](CLAUDE.md)) into any repository
 ### 5 Installable Skills (`skills/`)
 | Skill | Purpose | Customizable? |
 | :--- | :--- | :--- |
-| [`ideation-senate`](skills/ideation-senate/SKILL.md) | 10-Senator orthogonal domain debate + batched zero-truncation Judge + `>= 75/100` Sudden-Death rework gate | Yes (`presets/india-zero-usd.md` + `custom-template.md`) |
-| [`executive-board`](skills/executive-board/SKILL.md) | 7-member Steve-Jobs AI-Automation Board + Business Judge automatic `< 82/100` resend loop | Yes (`presets/ai-engineer-zero-licence.md` + `custom-board-template.md`) |
-| [`market-customer-audit`](skills/market-customer-audit/SKILL.md) | Independent Market Analyst (real Reddit/G2/Capterra reviews) + Skeptical Customer audit with automatic Board reconvene | Yes (any SaaS/product spec) |
-| [`zero-touch-automation-audit`](skills/zero-touch-automation-audit/SKILL.md) | 5-gate audit killing manual PDF/CSV chores, thin AI slop, hidden API/licence traps, and bloated dashboards | Yes |
-| [`founder-validation-gate`](skills/founder-validation-gate/SKILL.md) | Strict 48-hour Money & Demand Gate (Figma prototype + 30-prospect outreach + hard Go/No-Go bar) before coding | Yes |
+| [`ideation-senate`](plugins/ideation/skills/ideation-senate/SKILL.md) | 10-Senator orthogonal domain debate + batched zero-truncation Judge + `>= 75/100` Sudden-Death rework gate | Yes (`presets/india-zero-usd.md` + `custom-template.md`) |
+| [`executive-board`](plugins/ideation/skills/executive-board/SKILL.md) | 7-member Steve-Jobs AI-Automation Board + Business Judge automatic `< 82/100` resend loop | Yes (`presets/ai-engineer-zero-licence.md` + `custom-board-template.md`) |
+| [`market-customer-audit`](plugins/ideation/skills/market-customer-audit/SKILL.md) | Independent Market Analyst (real Reddit/G2/Capterra reviews) + Skeptical Customer audit with automatic Board reconvene | Yes (any SaaS/product spec) |
+| [`zero-touch-automation-audit`](plugins/ideation/skills/zero-touch-automation-audit/SKILL.md) | 5-gate audit killing manual PDF/CSV chores, thin AI slop, hidden API/licence traps, and bloated dashboards | Yes |
+| [`founder-validation-gate`](plugins/ideation/skills/founder-validation-gate/SKILL.md) | Strict 48-hour Money & Demand Gate (Figma prototype + 30-prospect outreach + hard Go/No-Go bar) before coding | Yes |
 
-### 6 Standalone Reusable Agent Personas (`agents/`)
-- [`cfo.md`](agents/cfo.md) — Brutal willingness-to-pay, existing buyer budgets & unit economics
-- [`cto.md`](agents/cto.md) — True zero-touch automation, API/platform walls & solid non-Next.js architecture
-- [`steve-jobs-design-ux.md`](agents/steve-jobs-design-ux.md) — Figma-first visual craft, 3–4 serene surfaces & zero manual chores
-- [`market-analyst.md`](agents/market-analyst.md) — Live web reviews (Reddit/G2/Capterra), native platform overlap & Month-1 churn
-- [`skeptical-customer.md`](agents/skeptical-customer.md) — Busy, price-sensitive target buyer testing trust & real need
-- [`business-judge.md`](agents/business-judge.md) — Independent 100-point rubric Judge with hard reject/resend authority
+### 6 Standalone Reusable Agent Personas (`plugins/ideation/agents/`)
+- [`cfo.md`](plugins/ideation/agents/cfo.md) — Brutal willingness-to-pay, existing buyer budgets & unit economics
+- [`cto.md`](plugins/ideation/agents/cto.md) — True zero-touch automation, API/platform walls & solid non-Next.js architecture
+- [`steve-jobs-design-ux.md`](plugins/ideation/agents/steve-jobs-design-ux.md) — Figma-first visual craft, 3–4 serene surfaces & zero manual chores
+- [`market-analyst.md`](plugins/ideation/agents/market-analyst.md) — Live web reviews (Reddit/G2/Capterra), native platform overlap & Month-1 churn
+- [`skeptical-customer.md`](plugins/ideation/agents/skeptical-customer.md) — Busy, price-sensitive target buyer testing trust & real need
+- [`business-judge.md`](plugins/ideation/agents/business-judge.md) — Independent 100-point rubric Judge with hard reject/resend authority
 
 ### Ideation Archive (`ideation-archive/`)
 Full transparent trail of how this framework stress-tested and evolved ideas from raw ideation to market-audited architecture:

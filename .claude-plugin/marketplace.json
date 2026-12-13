@@ -4,20 +4,31 @@
     "name": "Ankit (Algo-Ankit)",
     "url": "https://github.com/Algo-Ankit"
   },
-  "description": "Ankit's adversarial AI engineering skills, C-suite agent personas, and product playbook as an installable Claude Code plugin.",
+  "description": "Ankit's agent engineering kit and startup ideation skills for Claude Code.",
   "plugins": [
     {
       "name": "ankit-skills",
       "source": "./",
-      "description": "Adversarial AI engineering skills, reusable C-suite agent personas, and product principles for real zero-slop automation SaaS.",
+      "description": "Check-first agent engineering kit: quiet checks, guards, hooks, CI, verification and a human merge gate, so agents ship small proven PRs on a token budget.",
       "category": "engineering",
       "keywords": [
         "engineering",
         "skills",
         "ai-engineering",
+        "agents",
+        "verification"
+      ]
+    },
+    {
+      "name": "ankit-ideation",
+      "source": "./plugins/ideation",
+      "description": "Adversarial startup ideation: a 10-agent senate, an executive board with a judge resend loop, market and customer audits, an automation audit and a 48-hour money gate.",
+      "category": "productivity",
+      "keywords": [
         "saas-ideation",
-        "automation",
-        "validation"
+        "validation",
+        "product-design",
+        "agents"
       ]
     }
   ]

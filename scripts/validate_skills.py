@@ -2,7 +2,8 @@
 
 Checks: every skills/*/SKILL.md has YAML frontmatter with a kebab-case name
 matching its folder and a description under 1024 characters; every manifest
-lists only existing skills; both plugin manifests list the same skills.
+lists only existing skills; each plugin manifest lists exactly its own skills
+and the marketplace lists every plugin.
 Em dashes are a banned pattern in .agent/banned-patterns.tsv. Standard library only.
 """
 
@@ -33,7 +34,7 @@ def frontmatter(text: str) -> dict[str, str]:
 
 def main() -> int:
     errors: list[str] = []
-    skill_dirs = sorted(p.parent for p in ROOT.glob("skills/*/SKILL.md"))
+    skill_dirs = sorted(p.parent for p in [*ROOT.glob("skills/*/SKILL.md"), *ROOT.glob("plugins/*/skills/*/SKILL.md")])
     for directory in skill_dirs:
         fields = frontmatter((directory / "SKILL.md").read_text(encoding="utf-8"))
         name, description = fields.get("name", ""), fields.get("description", "")
@@ -45,18 +46,22 @@ def main() -> int:
         if not description or len(description) > 1024:
             errors.append(f"{rel}: description must be 1 to 1024 chars")
 
-    listed = {}
-    for manifest in ("plugin.json", ".claude-plugin/plugin.json"):
+    manifests = {Path(".claude-plugin/plugin.json"): ROOT / "skills"}
+    manifests.update({m.relative_to(ROOT): m.parent.parent / "skills" for m in ROOT.glob("plugins/*/.claude-plugin/plugin.json")})
+    for manifest, skills_root in manifests.items():
+        base = (ROOT / manifest).parent.parent
         data = json.loads((ROOT / manifest).read_text(encoding="utf-8"))
-        listed[manifest] = sorted(data.get("skills", []))
-        for entry in data.get("skills", []):
-            if not (ROOT / entry / "SKILL.md").is_file():
+        listed = sorted(data.get("skills", []))
+        for entry in listed:
+            if not (base / entry / "SKILL.md").is_file():
                 errors.append(f"{manifest}: lists missing skill {entry}")
-    if len({tuple(v) for v in listed.values()}) > 1:
-        errors.append("plugin.json and .claude-plugin/plugin.json list different skills")
-    on_disk = sorted(f"./{d.relative_to(ROOT).as_posix()}" for d in skill_dirs)
-    if listed["plugin.json"] != on_disk:
-        errors.append(f"plugin.json skills {listed['plugin.json']} != skills on disk {on_disk}")
+        on_disk = sorted(f"./{d.relative_to(base).as_posix()}" for d in skill_dirs if d.parent == skills_root)
+        if listed != on_disk:
+            errors.append(f"{manifest}: skills {listed} != skills on disk {on_disk}")
+    market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text(encoding="utf-8"))
+    sources = sorted((ROOT / p["source"]).resolve() for p in market.get("plugins", []))
+    if sources != sorted((ROOT / m).parent.parent.resolve() for m in manifests):
+        errors.append(".claude-plugin/marketplace.json must list exactly one plugin per manifest")
 
     for error in errors:
         print(error)

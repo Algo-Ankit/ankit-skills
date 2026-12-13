@@ -1,0 +1,25 @@
+{
+  "name": "ankit-ideation",
+  "version": "1.0.0",
+  "description": "Adversarial startup ideation: a 10-agent senate, an executive board with a judge resend loop, market and customer audits, an automation audit and a 48-hour money gate.",
+  "author": {
+    "name": "Ankit (Algo-Ankit)",
+    "url": "https://github.com/Algo-Ankit"
+  },
+  "homepage": "https://github.com/Algo-Ankit/ankit-skills",
+  "repository": "https://github.com/Algo-Ankit/ankit-skills",
+  "license": "MIT",
+  "keywords": [
+    "saas-ideation",
+    "validation",
+    "product-design",
+    "agents"
+  ],
+  "skills": [
+    "./skills/executive-board",
+    "./skills/founder-validation-gate",
+    "./skills/ideation-senate",
+    "./skills/market-customer-audit",
+    "./skills/zero-touch-automation-audit"
+  ]
+}

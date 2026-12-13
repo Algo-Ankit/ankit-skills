@@ -12,7 +12,7 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
-$SkillsSource = Join-Path $RepoRoot "skills"
+$SkillsSources = @((Join-Path $RepoRoot "skills"), (Join-Path $RepoRoot "plugins\ideation\skills"))
 
 if ($ProjectPath -ne "") {
     $TargetDir = Join-Path $ProjectPath ".agents\skills"
@@ -22,7 +22,7 @@ if ($ProjectPath -ne "") {
 
 New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
 
-$SkillFolders = Get-ChildItem -Path $SkillsSource -Directory
+$SkillFolders = $SkillsSources | ForEach-Object { Get-ChildItem -Path $_ -Directory }
 foreach ($Skill in $SkillFolders) {
     $Dest = Join-Path $TargetDir $Skill.Name
     Copy-Item -Recurse -Force $Skill.FullName $Dest
