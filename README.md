@@ -11,7 +11,7 @@ A **skills-first**, security-audited plugin repository for **Claude Code**, **Go
 New or existing repo, any coding agent (Claude Code, Codex, Cursor, Gemini, Copilot). From the repo's folder:
 
 ```bash
-git clone --depth 1 https://github.com/Algo-Ankit/ankit-skills.git ~/ankit-skills && bash ~/ankit-skills/setup.sh . --tenant-key store_id --money-unit paise --sensitive "stock,vendor,po,money"
+git -C ~/ankit-skills pull -q --ff-only 2>/dev/null || git clone -q --depth 1 https://github.com/Algo-Ankit/ankit-skills.git ~/ankit-skills; bash ~/ankit-skills/setup.sh . --tenant-key store_id --money-unit paise --sensitive "stock,vendor,po,money"
 ```
 
 The flags are optional (leave them out and the agent asks). It copies files only, never overwrites one, and is safe to run again. You get AGENTS.md (plus CLAUDE.md, GEMINI.md and Copilot files pointing to it), the skills, quiet checks with secret-leak rules, CI, review checklists, `.agent/project.md` and `.claude/TICKETS.md`. Then tell your agent:

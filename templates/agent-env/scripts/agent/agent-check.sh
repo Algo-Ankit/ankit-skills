@@ -53,7 +53,7 @@ if [ -f "$CHECKS_FILE" ]; then
     esac
   done < "$CHECKS_FILE"
 else
-  [ -f .agent/banned-patterns.tsv ] && step banned-patterns "python3 scripts/agent/agent_guard.py banned"
+  [ -f .agent/banned-patterns.tsv ] && step banned-patterns "git ls-files -z -co --exclude-standard | python3 scripts/agent/agent_guard.py banned --stdin"
   if [ -f pyproject.toml ] || [ -f setup.py ] || [ -f requirements.txt ]; then
     has ruff && step py-lint "ruff check --quiet ."
     has mypy && { [ -f mypy.ini ] || grep -q '\[tool.mypy\]' pyproject.toml 2>/dev/null; } && step py-types "mypy ."

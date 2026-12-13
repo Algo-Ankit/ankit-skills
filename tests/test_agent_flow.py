@@ -129,7 +129,8 @@ class ProtectedTests(unittest.TestCase):
         self.assertEqual(len(flow.protected(numstat)), 5)
 
     def test_project_config_checklists_and_gemini_are_protected(self):
-        paths = [".agent/project.md", ".agent/checklists/security.md", "GEMINI.md", "pkg/GEMINI.md"]
+        paths = [".agent/project.md", ".agent/checklists/security.md", "GEMINI.md", "pkg/GEMINI.md",
+                 "pkg/.agent/project.md", "pkg/.agent/checklists/quality.md"]
         numstat = "".join(f"1\t0\t{p}\0" for p in paths + [".agent/feature-map.md"])
         self.assertEqual([p.split(":")[0] for p in flow.protected(numstat)], paths)
 

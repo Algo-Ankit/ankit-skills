@@ -27,7 +27,7 @@ VERDICTS = {"ready for you": "ready", "needs changes": "changes", "blocked": "bl
 # CI, the kit's scripts, and anything that steers an agent (skills, hooks,
 # settings, MCP servers, agent instructions) are the human's to change.
 PROTECTED_PREFIXES = (".github/", "scripts/agent/", ".claude/", ".agent/setup", ".mcp.json", ".gitattributes", "CLAUDE.md", "CLAUDE.local.md", "AGENTS.md", "GEMINI.md", ".agent/project.md", ".agent/checklists/")
-PROTECTED_NAMES = ("/.gitattributes", "/CLAUDE.md", "/CLAUDE.local.md", "/AGENTS.md", "/GEMINI.md")
+PROTECTED_NAMES = ("/.gitattributes", "/CLAUDE.md", "/CLAUDE.local.md", "/AGENTS.md", "/GEMINI.md", "/.agent/project.md")
 PROTECTED_LOWER = tuple(p.lower() for p in PROTECTED_PREFIXES)
 NAMES_LOWER = tuple(n.lower() for n in PROTECTED_NAMES)
 NO_DELETIONS = (".agent/checks", ".agent/banned-patterns.tsv")
@@ -112,7 +112,7 @@ def protected(numstat: str) -> list[str]:
         _added, removed, path = parts
         # Case-insensitive: on macOS and Windows .Claude/ and claude.md are the same files.
         low = path.lower()
-        if low.startswith(PROTECTED_LOWER) or low.endswith(NAMES_LOWER) or "/.claude/" in low:
+        if low.startswith(PROTECTED_LOWER) or low.endswith(NAMES_LOWER) or "/.claude/" in low or "/.agent/checklists/" in low:
             problems.append(f"{path}: agent branches may not change CI, guards, hooks, skills or agent instructions; ask the human")
         elif low in NO_DELETIONS and removed != "0":
             problems.append(f"{path}: agent branches may add checks but not remove or weaken them")

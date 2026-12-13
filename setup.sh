@@ -9,8 +9,7 @@ usage() {
   exit 2
 }
 
-target="."
-tenant="" money="" sensitive=""
+target="" tenant="" money="" sensitive=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --tenant-key) [ "$#" -ge 2 ] || usage; tenant="$2"; shift 2 ;;
@@ -18,20 +17,22 @@ while [ "$#" -gt 0 ]; do
     --sensitive) [ "$#" -ge 2 ] || usage; sensitive="$2"; shift 2 ;;
     -h|--help) usage ;;
     -*) echo "unknown option: $1" >&2; usage ;;
-    *) target="$1"; shift ;;
+    *) [ -z "$target" ] || { echo "only one target folder, got: $target and $1" >&2; usage; }; target="$1"; shift ;;
   esac
 done
+target="${target:-.}"
 
-valid() {
+safe() { [[ -n "$1" && "$1" =~ ^$2$ ]]; }
+check_flag() {
   local value="$1" pattern="$2" label="$3"
-  if [ -n "$value" ] && ! printf '%s' "$value" | grep -Eqx "$pattern"; then
+  if [ -n "$value" ] && ! safe "$value" "$pattern"; then
     echo "invalid $label: $value" >&2
     exit 2
   fi
 }
-valid "$tenant" '[A-Za-z_][A-Za-z0-9_.]{0,63}' "--tenant-key (letters, digits, _ or .)"
-valid "$money" '[a-z]{1,16}' "--money-unit (lowercase word, for example paise)"
-valid "$sensitive" '[a-z0-9_]{1,32}(, ?[a-z0-9_]{1,32}){0,19}' "--sensitive (comma-separated lowercase words)"
+check_flag "$tenant" '[A-Za-z_][A-Za-z0-9_.]{0,63}' "--tenant-key (letters, digits, _ or .)"
+check_flag "$money" '[a-z]{1,16}' "--money-unit (lowercase word, for example paise)"
+check_flag "$sensitive" '[a-z0-9_]{1,32}(, ?[a-z0-9_]{1,32}){0,19}' "--sensitive (comma-separated lowercase words)"
 
 [ -d "$target" ] || { echo "not a directory: $target" >&2; exit 2; }
 target="$(cd "$target" && pwd)"
@@ -44,16 +45,27 @@ fi
 
 bash "$here/scripts/install-agent-env.sh" "$target"
 
-branch="$(git -C "$target" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)"
-branch="${branch#origin/}"
-[ -n "$branch" ] || branch="$(git -C "$target" symbolic-ref --short HEAD 2>/dev/null || echo main)"
+default_branch() {
+  local ref
+  ref="$(git -C "$target" symbolic-ref --short refs/remotes/origin/HEAD 2>/dev/null || true)"
+  if [ -n "$ref" ]; then echo "${ref#origin/}"; return; fi
+  for ref in main master; do
+    if git -C "$target" rev-parse --verify -q "refs/heads/$ref" >/dev/null; then echo "$ref"; return; fi
+  done
+  if ! git -C "$target" rev-parse --verify -q HEAD >/dev/null; then
+    git -C "$target" symbolic-ref --short HEAD 2>/dev/null || true
+  fi
+}
+branch="$(default_branch)"
+safe "$branch" '[A-Za-z0-9][A-Za-z0-9._/-]{0,99}' || branch=""
 
 config="$target/.agent/project.md"
 fill() {
-  local key="$1" value="$2"
+  local key="$1" value="$2" text
   [ -n "$value" ] || return 0
-  if grep -q "{{$key}}" "$config"; then
-    sed "s|{{$key}}|$value|" "$config" > "$config.tmp" && mv "$config.tmp" "$config"
+  text="$(cat "$config")"
+  if [[ "$text" == *"{{$key}}"* ]]; then
+    printf '%s\n' "${text//"{{$key}}"/"$value"}" > "$config.tmp" && mv "$config.tmp" "$config"
     echo "set   $key = $value"
   else
     echo "keep  $key (already set in .agent/project.md, edit it there)"
@@ -63,6 +75,19 @@ fill TENANT_KEY "$tenant"
 fill MONEY_UNIT "$money"
 fill SENSITIVE_WRITES "$sensitive"
 fill DEFAULT_BRANCH "$branch"
+
+kit="$here/templates/agent-env"
+warn_missing() {
+  local file="$1" needle="$2" hint="$3"
+  if [ -f "$target/$file" ] && ! grep -qF -- "$needle" "$target/$file"; then
+    echo "warn  $file $hint"
+  fi
+}
+warn_missing CLAUDE.md AGENTS.md "does not point to AGENTS.md: add the line @AGENTS.md"
+warn_missing GEMINI.md AGENTS.md "does not point to AGENTS.md: copy $kit/GEMINI.md"
+warn_missing .github/copilot-instructions.md AGENTS.md "does not point to AGENTS.md: copy $kit/.github/copilot-instructions.md"
+warn_missing AGENTS.md .agent/project.md "has no link to .agent/project.md: merge the Map lines from $kit/AGENTS.md"
+warn_missing .agent/banned-patterns.tsv "PRIVATE KEY" "has no secret rules: copy the secret lines from $kit/.agent/banned-patterns.tsv"
 
 echo ""
 if grep -q '{{' "$config"; then

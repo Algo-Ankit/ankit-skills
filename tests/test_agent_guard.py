@@ -78,5 +78,62 @@ class NewCommentTests(unittest.TestCase):
         self.assertEqual(guard.find_new_comments(""), [])
 
 
+TEMPLATE_RULES = Path(__file__).resolve().parent.parent / "templates/agent-env/.agent/banned-patterns.tsv"
+SECRET_SAMPLES = {
+    "-----BEGIN RSA PRIVATE KEY-----": True,
+    "-----BEGIN PRIVATE KEY-----": True,
+    "-----BEGIN OPENSSH PRIVATE KEY-----": True,
+    "-----BEGIN PGP PRIVATE KEY BLOCK-----": True,
+    "-----BEGIN PUBLIC KEY-----": False,
+    "key = 'AKIA" + "ABCDEFGHIJKLMNOP'": True,
+    "AKIA_EXAMPLE_ONLY": False,
+    "token = 'ghp_" + "a" * 36 + "'": True,
+    "github_pat_" + "B" * 30: True,
+    "the ghp_ prefix": False,
+    "key = 'sk-ant-" + "x" * 30 + "'": True,
+    "key = 'sk-proj-" + "x" * 30 + "'": True,
+    "stripe = 'sk_live_" + "Z" * 24 + "'": True,
+    "stripe = 'rk_test_" + "Z" * 24 + "'": True,
+    "sk-short": False,
+    "risk-assessment-for-the-quarterly-board-meeting": False,
+}
+
+
+class SecretRuleTests(unittest.TestCase):
+    def setUp(self):
+        text = TEMPLATE_RULES.read_text(encoding="utf-8")
+        self.rules = [r for r in guard.parse_rules(text) if "committed" in r.message]
+
+    def test_each_sample_is_flagged_or_not(self):
+        for sample, expected in SECRET_SAMPLES.items():
+            with self.subTest(sample=sample):
+                hit = any(r.pattern.search(sample) for r in self.rules)
+                self.assertEqual(hit, expected)
+
+    def test_rules_do_not_flag_their_own_file(self):
+        root = TEMPLATE_RULES.parent
+        self.assertEqual(guard.find_banned(self.rules, [TEMPLATE_RULES], root), [])
+
+
+class StdinPathTests(unittest.TestCase):
+    def test_reads_nul_separated_paths_and_skips_missing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "a.txt").write_text("x\n")
+            paths = guard.paths_from_stdin("a.txt\0gone.txt\0", root)
+            self.assertEqual(paths, [root / "a.txt"])
+
+    def test_skips_the_same_folders_as_a_walk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".agent").mkdir()
+            (root / ".agent/banned-patterns.tsv").write_text("x\n")
+            (root / "b.txt").write_text("x\n")
+            self.assertEqual(guard.paths_from_stdin(".agent/banned-patterns.tsv\0b.txt", root), [root / "b.txt"])
+
+    def test_empty_stdin_means_no_files(self):
+        self.assertEqual(guard.paths_from_stdin("", Path(".")), [])
+
+
 if __name__ == "__main__":
     unittest.main()
