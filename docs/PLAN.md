@@ -14,12 +14,12 @@ Token cost is bytes/4, rounded. Always-loaded cost matters most: today `CLAUDE.m
 
 | File | Tokens | Action | Reason |
 | --- | ---: | --- | --- |
-| `ideation-archive/*.md` (5 files) | 16,087 | **delete** (move out first) | Private: named business ideas, pricing and plans in a public repo. Unrelated to shipping code. Still in git history and any forks after deletion; purging history needs a force-push, which I will not do unless you ask |
-| `skills/ideation-senate/` (SKILL, 2 presets, `senate_runner.py`) | 6,382 | **delete** (move out) | Product ideation, not engineering. Runner targets another harness's `run_workflow` |
-| `skills/executive-board/` (SKILL, 2 presets, `board_runner.py`) | 4,439 | **delete** (move out) | Same |
-| `skills/market-customer-audit`, `founder-validation-gate`, `zero-touch-automation-audit`, `shape-idea` | 2,321 | **delete** (move out) | Same |
-| `agents/*.md` (6 personas) | 1,870 | **delete** (move out) | Only used by the ideation skills |
-| `install.sh`, `install.ps1` | 464 | **delete** | Install into Antigravity (`~/.gemini`); the plugin marketplace replaces them. Keep if you use Antigravity |
+| `ideation-archive/*.md` (5 files) | 16,087 | **move** to a private repo | Private: named business ideas, pricing and plans in a public repo. Unrelated to shipping code. Still in git history and any forks after deletion; purging history needs a force-push, which I will not do unless you ask |
+| `skills/ideation-senate/` (SKILL, 2 presets, `senate_runner.py`) | 6,382 | **move** to `plugins/ideation/` | Public and useful, but a separate concern: shipped as its own plugin |
+| `skills/executive-board/` (SKILL, 2 presets, `board_runner.py`) | 4,439 | **move** to `plugins/ideation/` | Same |
+| `skills/market-customer-audit`, `founder-validation-gate`, `zero-touch-automation-audit`, `shape-idea` | 2,321 | **move** to `plugins/ideation/` | Same |
+| `agents/*.md` (6 personas) | 1,870 | **move** to `plugins/ideation/` | Only used by the ideation skills |
+| `install.sh`, `install.ps1` | 464 | keep | Antigravity installers; the user uses Antigravity. Updated to install both plugins |
 | `plugin.json` (root) | 226 | **delete** | Duplicate of `.claude-plugin/plugin.json`; a check exists only to keep the two in sync |
 | `.claude-plugin/plugin.json`, `marketplace.json` | 506 | keep | Update skill list |
 | `AGENTS.md` | 963 | **replace** | Mixes product stance (sections 1, 2) and one SaaS stack (section 3: Go, Postgres RLS, NATS, no Next.js) into global rules. New file under 40 lines: how to work here, pointers. Stack rules move to `docs/stacks/saas.md`, opt-in per app repo |
@@ -58,9 +58,8 @@ Token cost is bytes/4, rounded. Always-loaded cost matters most: today `CLAUDE.m
 | `tests/*` (4 files) | 5,370 | keep | Add a test per fixed gap and the red-team suite |
 | `LICENSE`, `.gitignore`, `.agent/.gitignore` | 294 | keep | |
 
-**Net:** about 31,800 tokens deleted outright, mostly ideation, plus what the merges save. Always-loaded cost drops from about 1,000 to under 500.
+**Net:** about 16,300 tokens leave the public repo (the archive and the duplicate manifest); ideation moves to its own plugin, so it no longer loads with the engineering kit. Always-loaded cost drops from about 1,000 to under 500.
 
-**Moving ideation out:** I would put it in a new private repo `ankit-ideation` with its history, then delete it here. That needs your yes, because creating a repo is outside this session's scope until you ask.
 
 ## 2. Known gaps, checked
 
@@ -131,7 +130,7 @@ Defined in `docs/measures.md`, computed by `scripts/measures.py` from the GitHub
 
 One concern per PR, test first, proof in the PR body, draft only, never merged or force-pushed by me.
 
-1. Move ideation out, delete it and the Antigravity installers (after your yes).
+1. Move ideation into `plugins/ideation/`, move the archive to a private repo, drop the duplicate root `plugin.json`.
 2. Replace `AGENTS.md`, `ENGINEERING_PRINCIPLES.md`, move stack rules to `docs/stacks/saas.md`.
 3. One PR per gap in section 2, each with its failing-on-a-real-mistake fixture.
 4. Pin actions, add gitleaks and `THIRD_PARTY.md`.
@@ -144,11 +143,11 @@ One concern per PR, test first, proof in the PR body, draft only, never merged o
 
 Every bot has one command and a sentence form, for example `bash scripts/agent/agent build 12` or "build issue 12".
 
-## 7. Questions for you
+## 7. Decisions (2026-12-13)
 
-1. Move ideation (archive, 6 skills, 6 agents) into a new private repo, then delete it here? Purge it from git history too (needs a force-push you would have to approve)?
-2. Do you still use Antigravity? If not, `install.sh`, `install.ps1` and root `plugin.json` go.
-3. Are bot comments and labels on the repo's own issues and PRs allowed (my reading of "no messages")?
-4. Where did you see local runs assume Docker? I found no Docker use.
-5. Budget for the live red-team run and the prose ablation: roughly how many dollars may I spend?
-6. Which repo should be the sample for the end-to-end runs: a new private toy repo, or one of yours?
+1. Ideation skills and personas stay public, as a second plugin in `plugins/ideation/`. Only `ideation-archive/` moves to a private repo.
+2. Antigravity installers stay.
+3. Bots comment and label on this repo's issues and PRs. Nothing is posted outside the repo.
+4. No Docker. Bots run on GitHub Actions runners, which are fresh machines per run. Local runs need bash, git, python3, gh and claude.
+5. No dollar budget: runs use the user's Claude subscription, so every run is capped by turns, and live tests use Haiku 5.5 with about 12 short runs.
+6. End-to-end runs use a new public repo, `ankit-skills-demo`, with a tiny app and planted bugs.
