@@ -81,14 +81,6 @@ Copy [`AGENTS.md`](AGENTS.md) (and [`CLAUDE.md`](CLAUDE.md)) into any repository
 - [`skeptical-customer.md`](agents/skeptical-customer.md) — Busy, price-sensitive target buyer testing trust & real need
 - [`business-judge.md`](agents/business-judge.md) — Independent 100-point rubric Judge with hard reject/resend authority
 
-### Ideation Archive (`ideation-archive/`)
-Full transparent trail of how this framework stress-tested and evolved ideas from raw ideation to market-audited architecture:
-- [`2026-12-08-india-zero-usd-senate.md`](ideation-archive/2026-12-08-india-zero-usd-senate.md)
-- [`2026-12-09-passed-bill-saas.md`](ideation-archive/2026-12-09-passed-bill-saas.md)
-- [`2026-12-09-board-resolution-pakkacheck.md`](ideation-archive/2026-12-09-board-resolution-pakkacheck.md)
-- [`2026-12-09-spendzero-blueprint.md`](ideation-archive/2026-12-09-spendzero-blueprint.md)
-- [`2026-12-09-netsignal-verdict.md`](ideation-archive/2026-12-09-netsignal-verdict.md)
-
 ---
 
 ## Check-First Agent Environment (new)
