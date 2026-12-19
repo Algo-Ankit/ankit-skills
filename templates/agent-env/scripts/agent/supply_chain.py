@@ -22,7 +22,8 @@ from pathlib import Path, PurePosixPath
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dep_parsers import (ParseError, is_requirements, non_registry, norm_py, parse_actions, parse_gomod,  # noqa: E402
-                         parse_npm, parse_npm_lock, parse_pyproject, parse_requirements, url_hosts)
+                         parse_npm, parse_npm_lock, parse_pyproject, parse_requirements, parse_yarn_lock, registry_mismatch,
+                         url_hosts, yarn_name)
 from scan_base import ScanError, base_ref, git, repo_files, root, touched  # noqa: E402
 
 REASONS = ".agent/security/dependency-reasons.tsv"
@@ -41,17 +42,11 @@ def show(rev: str, path: str) -> str:
     return git("show", f"{rev}:{path}", check=False)
 
 
-def read_bytes(path: str) -> str:
+def read(path: str) -> str:
+    """Never empty for a file that has content: one bad byte must not hide a manifest."""
     try:
         return Path(path).read_bytes().decode("utf-8", "replace")
     except OSError:
-        return ""
-
-
-def read(path: str) -> str:
-    try:
-        return Path(path).read_text()
-    except (OSError, UnicodeDecodeError):
         return ""
 
 
@@ -132,6 +127,9 @@ class Gate:
         if old != new and new and lock and lock not in self.touched:
             self.problems.append(f"{path}: dependencies changed but {lock} did not. Regenerate the lockfile and commit it.")
 
+    def registries(self) -> set[str]:
+        return {"registry.npmjs.org", "registry.yarnpkg.com"} | {name for (eco, name) in self.reasons if eco == "package-host"}
+
     def waived(self, path: str) -> bool:
         return ("no-lockfile", path) in self.reasons
 
@@ -149,7 +147,10 @@ class Gate:
 
     def hosts(self, path: str) -> None:
         old = url_hosts(show(self.base, path))
-        new = url_hosts(read_bytes(path)) if path in self.present else set()
+        new = url_hosts(read(path)) if path in self.present else set()
+        if PurePosixPath(path).name in ("package-lock.json", "npm-shrinkwrap.json"):
+            old = {h for e in parse_npm_lock(show(self.base, path), path).values() for h in url_hosts(e["resolved"])}
+            new = {h for e in parse_npm_lock(self.after(path), path).values() for h in url_hosts(e["resolved"])}
         for host in sorted(new - old - PUBLIC_HOSTS):
             self.need("package-host", host, path, "new package host")
 
@@ -157,10 +158,20 @@ class Gate:
         old, new = parse_npm_lock(self.before(path), path), parse_npm_lock(self.after(path), path)
         for key in sorted(new):
             entry, before, name = new[key], old.get(key, {}), key.rsplit("node_modules/", 1)[-1]
+            resolved = entry["resolved"]
+            if resolved and resolved != before.get("resolved") and registry_mismatch(entry["name"], resolved, self.registries()):
+                self.need("npm-source", name, path, f"lockfile entry now resolved outside the registry or to another package ({resolved.split('?')[0][:120]}) for")
             if before and before.get("version") == entry["version"] and before.get("integrity") and before.get("integrity") != entry["integrity"]:
                 self.need("npm-integrity", name, path, f"same version {entry['version']} with a different integrity hash for")
             if entry["script"] and not before.get("script"):
                 self.need("npm-install-script", name, path, "new package with an install script")
+
+    def yarn_lock(self, path: str) -> None:
+        old, new = parse_yarn_lock(self.before(path)), parse_yarn_lock(self.after(path))
+        for key in sorted(new):
+            name, resolved = yarn_name(key), new[key]
+            if resolved != old.get(key) and registry_mismatch(name, resolved.split("#", 1)[0], self.registries()):
+                self.need("npm-source", name, path, f"lockfile entry now resolved outside the registry or to another package ({resolved.split('#')[0][:120]}) for")
 
     def requirements(self, path: str) -> None:
         old, new = parse_requirements(self.before(path)), parse_requirements(self.after(path))
@@ -233,6 +244,8 @@ class Gate:
                 self.npm(path)
             elif name in ("package-lock.json", "npm-shrinkwrap.json"):
                 self.npm_lock(path)
+            elif name == "yarn.lock":
+                self.yarn_lock(path)
             elif name == "pyproject.toml":
                 self.pyproject(path)
             elif name == "go.mod":

@@ -50,7 +50,8 @@ if [ "$(version_of "$dest/venv/bin/semgrep" --version)" != "$SEMGREP_VERSION" ] 
     --require-hashes --no-deps --only-binary :all: -r "$here/scanner-pins.lock"
 fi
 
-if [ -n "$(git -C "$root" ls-files -- go.mod '*/go.mod')" ]; then
+scan_dir="${AGENT_SCAN_DIR:-$root}"
+if [ -n "$(git -C "$scan_dir" ls-files -- go.mod '*/go.mod')" ]; then
   if command -v go >/dev/null 2>&1; then
     GOBIN="$dest/bin" go install "golang.org/x/vuln/cmd/govulncheck@$GOVULNCHECK_VERSION"
   else

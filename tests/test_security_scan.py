@@ -310,6 +310,17 @@ class SecretsTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn("cert.p12", run.stdout)
 
+    def test_branch_gitleaksignore_and_default_skipped_paths_do_not_hide_a_secret(self):
+        for path in ("app.py", "src/node_modules/x.js", "lib/python3.12/site-packages/a.py", "package-lock.json", "vendor/x.gem"):
+            repo = Repo().branch()
+            repo.write(path, f'T = "{TOKEN}"\n')
+            repo.write(".gitleaksignore", f"{path}:github-pat:1\n")
+            repo.commit()
+            with self.subTest(path=path):
+                run = repo.run("secrets")
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn(f"{path}:1 (commit", run.stdout)
+
     def test_secret_already_on_base_is_left_to_full_scan(self):
         repo = Repo()
         repo.write("old.py", f'T = "{TOKEN}"\n')
@@ -321,7 +332,7 @@ class SecretsTests(unittest.TestCase):
 def fake(repo, name, code):
     target = repo.tools / "bin" / name
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(f"#!/bin/sh\necho \"$0 $*\"\nexit {code}\n")
+    target.write_text(f"#!/bin/sh\necho \"$0 $*\"\necho \"cwd=$(pwd)\"\nfor last; do :; done\n[ -f \"$last\" ] && cat \"$last\"\nls -a\nexit {code}\n")
     os.chmod(target, 0o755)
 
 
@@ -366,6 +377,31 @@ class AuditTests(unittest.TestCase):
         repo.commit()
         self.fake(repo, "npm", 1)
         self.assertIn("--registry=https://registry.npmjs.org/", repo.run("audit", path="/usr/bin:/bin").stdout)
+
+    def test_js_audits_run_on_a_copy_without_branch_config(self):
+        repo = Repo()
+        repo.write("app/package.json", "{}")
+        repo.write("app/yarn.lock", "left-pad@1.3.0:\n")
+        repo.write("app/.yarnrc", "yarn-path .evil.js\n")
+        repo.write("app/.pnpmfile.cjs", "x\n")
+        repo.commit()
+        self.fake(repo, "yarn", 1)
+        run = repo.run("audit", path="/usr/bin:/bin")
+        self.assertIn("agent-audit-", run.stdout)
+        self.assertIn("yarn.lock", run.stdout)
+        self.assertNotIn(".yarnrc", run.stdout)
+        self.assertNotIn(".pnpmfile", run.stdout)
+
+    def test_local_editable_lines_are_dropped_for_pip_audit(self):
+        repo = Repo()
+        repo.write("requirements.txt", "-e .\n-r base.txt\nrequests==2.32.3\n")
+        repo.write("base.txt", "idna==3.7\n")
+        repo.commit()
+        self.fake(repo, "pip-audit", 1)
+        run = repo.run("audit", path="/usr/bin:/bin")
+        self.assertIn("requests==2.32.3", run.stdout)
+        self.assertNotIn("-e .", run.stdout)
+        self.assertIn(f"-r {repo.dir.resolve()}/base.txt", run.stdout)
 
     def test_lockfile_without_kit_audit_fails(self):
         repo = Repo()

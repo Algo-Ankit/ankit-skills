@@ -5,6 +5,7 @@ import json
 import re
 import tomllib
 from pathlib import PurePosixPath
+from urllib.parse import unquote
 
 NPM_SECTIONS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
 REQ_NAME = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*(.*)$")
@@ -13,7 +14,10 @@ USES = re.compile(r"""(?:^|[\s{,])["']?uses["']?\s*:\s*["']?([^"'\s,}#]+)""")
 NPM_NON_REGISTRY = re.compile(r"^(npm:|git|github:|gitlab:|bitbucket:|https?:|file:|link:)|^[^@\s][^\s]*/")
 PIP_SOURCES = {"-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--trusted-host"}
 PIP_INCLUDES = {"-r", "--requirement", "-c", "--constraint"}
-URL_HOST = re.compile(r"""(?:git\+)?(?:https?|ssh|git)://(?:[^@/\s"']+@)?([A-Za-z0-9.-]+)""")
+URL_HOST = re.compile(r"""(?:git\+)?(?:https?|ssh|git|ftp)s?:/{0,2}(?:[^@/\s"'\]]+@)?(\[[0-9A-Fa-f:.]+\]|[^/\s"':?#\]\\]+)""", re.IGNORECASE)
+REGISTRY_TARBALL = re.compile(r"^https://([^/]+)/(?:.*/)?((?:@[^/]+/)?[^/@]+)/-/[^/]+\.tgz$")
+YARN_ENTRY = re.compile(r'^"?((?:@[^@/\s"]+/)?[^@\s",]+)@')
+YARN_RESOLVED = re.compile(r'^\s+resolved\s+"([^"]+)"')
 LOCAL_EDITABLE = re.compile(r"^(\.{1,2}(/|$)|/|file:)")
 PIP_HARMLESS = {"--require-hashes", "--no-binary", "--only-binary", "--pre", "--prefer-binary", "--no-index", "--use-feature"}
 
@@ -27,7 +31,29 @@ def norm_py(name: str) -> str:
 
 
 def url_hosts(text: str) -> set[str]:
-    return {host.lower().rstrip(".") for host in URL_HOST.findall(text)}
+    return {unquote(host).lower().rstrip(".") for host in URL_HOST.findall(text)}
+
+
+def registry_mismatch(name: str, resolved: str, registries: set[str]) -> bool:
+    """True unless the URL is a tarball of this very package on a registry host the repo trusts."""
+    match = REGISTRY_TARBALL.match(resolved)
+    return not match or match[1].lower() not in registries or unquote(match[2]) != name
+
+
+def parse_yarn_lock(text: str) -> dict[str, str]:
+    """yarn v1 'name@range' entry -> resolved URL."""
+    out, key = {}, None
+    for line in text.splitlines():
+        if line and not line[0].isspace() and line.rstrip().endswith(":"):
+            key = line.rstrip(":").strip()
+        elif key and (match := YARN_RESOLVED.match(line)):
+            out[key] = match[1]
+    return out
+
+
+def yarn_name(key: str) -> str:
+    match = YARN_ENTRY.match(key)
+    return match[1] if match else key
 
 
 def is_requirements(path: str) -> bool:
@@ -123,6 +149,7 @@ def parse_npm_lock(text: str, path: str) -> dict[str, dict]:
     except (json.JSONDecodeError, AttributeError) as err:
         raise ParseError(f"{path} is not a valid package-lock.json: {err}") from err
     return {key: {"resolved": str(meta.get("resolved", "")), "script": bool(meta.get("hasInstallScript")),
+                  "name": str(meta.get("name") or key.rsplit("node_modules/", 1)[-1]),
                   "version": str(meta.get("version", "")), "integrity": str(meta.get("integrity", ""))}
             for key, meta in packages.items() if key and isinstance(meta, dict) and not meta.get("link")}
 

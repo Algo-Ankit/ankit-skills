@@ -28,12 +28,16 @@ jobs:
           ref: ${{ github.event.pull_request.base.sha }}
           fetch-depth: 0
           path: trusted
+          persist-credentials: false
       - name: Check out the PR as files only
         env:
           PR: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          TOKEN: ${{ github.token }}
+          SERVER: ${{ github.server_url }}
         run: |
-          git -C trusted fetch -q --no-tags origin "refs/pull/$PR/head"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -C trusted -c "http.$SERVER/.extraheader=$auth" fetch -q --no-tags origin "refs/pull/$PR/head"
           [ "$(git -C trusted rev-parse FETCH_HEAD)" = "$HEAD_SHA" ] || { echo "PR head moved; a newer run checks it"; exit 1; }
           git -C trusted -c core.hooksPath=/dev/null worktree add -q --detach "$GITHUB_WORKSPACE/pr" "$HEAD_SHA"
       - uses: actions/setup-python@v5
@@ -47,6 +51,8 @@ jobs:
       - name: Install the scanners from the base branch
         if: hashFiles('trusted/scripts/agent/install-scanners.sh') != ''
         working-directory: trusted
+        env:
+          AGENT_SCAN_DIR: ${{ github.workspace }}/pr
         run: bash scripts/agent/install-scanners.sh
       - name: Run the scans on the PR
         working-directory: pr

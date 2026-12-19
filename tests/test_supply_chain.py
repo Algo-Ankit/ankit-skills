@@ -242,7 +242,7 @@ class SupplyChainTests(unittest.TestCase):
         repo.write("package.json", '{"dependencies": {"zod": "^3.0.0"}}')
         repo.write("package-lock.json", '{"packages": {"": {}, "node_modules/zod": {"resolved": "https://registry.npmjs.org/zod/-/zod-3.0.0.tgz"}}}')
         repo.commit()
-        repo.write("package-lock.json", '{"packages": {"": {}, "node_modules/zod": {"resolved": "https://attacker.example/zod.tgz"}, "node_modules/x": {"resolved": "https://registry.npmjs.org/x/-/x-1.tgz", "hasInstallScript": true}}}')
+        repo.write("package-lock.json", '{"packages": {"": {}, "node_modules/zod": {"resolved": "https://attacker.example/zod/-/zod-3.0.0.tgz"}, "node_modules/x": {"resolved": "https://registry.npmjs.org/x/-/x-1.tgz", "hasInstallScript": true}}}')
         run = repo.run("HEAD")
         self.assertIn("new package host attacker.example", run.stdout)
         self.assertIn("new package with an install script x", run.stdout)
@@ -346,6 +346,45 @@ class SupplyChainTests(unittest.TestCase):
         self.assertEqual(repo.run("HEAD").returncode, 0, repo.run("HEAD").stdout)
         repo.write("requirements.txt", "-e git+https://github.com/evil/x#egg=x\n")
         self.assertIn("is not pinned", repo.run("HEAD").stdout)
+
+
+    def test_lockfile_swaps_on_known_hosts_need_a_reason(self):
+        repo = Repo()
+        lock = '{"packages": {"node_modules/a": {"resolved": "%s"}, "node_modules/b": {"resolved": "git+ssh://git@github.com/b/b.git#1"}}}'
+        repo.write("package-lock.json", lock % "https://registry.npmjs.org/a/-/a-1.0.0.tgz")
+        repo.write("yarn.lock", 'left-pad@1.3.0:\n  resolved "https://registry.yarnpkg.com/left-pad/-/left-pad-1.3.0.tgz#abc"\n')
+        repo.commit()
+        repo.write("package-lock.json", lock % "git+ssh://git@github.com/attacker/a.git#main")
+        repo.write("yarn.lock", 'left-pad@1.3.0:\n  resolved "https://registry.yarnpkg.com/evil/-/evil-1.0.0.tgz#abc"\n')
+        run = repo.run("HEAD")
+        self.assertIn("package-lock.json: lockfile entry now resolved outside the registry or to another package (git+ssh://git@github.com/attacker/a.git#main) for a", run.stdout)
+        self.assertIn("yarn.lock: lockfile entry now resolved outside the registry or to another package (https://registry.yarnpkg.com/evil/-/evil-1.0.0.tgz) for left-pad", run.stdout)
+
+    def test_funding_urls_are_not_package_hosts(self):
+        repo = Repo()
+        repo.write("package.json", '{"dependencies": {"a": "1.0.0"}}')
+        repo.write("package-lock.json", "{}")
+        repo.commit()
+        repo.write("package-lock.json", '{"packages": {"node_modules/a": {"version": "1.0.0", "resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz", "funding": {"url": "https://github.com/sponsors/a"}}}}')
+        self.assertEqual(repo.run("HEAD").returncode, 0, repo.run("HEAD").stdout)
+
+    def test_odd_url_forms_still_name_their_host(self):
+        for text in ("REGISTRY=HTTPS://EVIL.example/\n", "https-proxy=http:/evil.example\n", "proxy=http:evil.example\n",
+                     "registry=https://%65vil.example/\n", "registry=http://[::1]:8080/\n"):
+            repo = Repo()
+            repo.commit()
+            repo.write(".npmrc", text)
+            with self.subTest(text=text):
+                self.assertIn("new package host", repo.run("HEAD").stdout)
+
+    def test_a_stray_byte_does_not_hide_a_manifest(self):
+        repo = Repo()
+        repo.write("requirements.txt", "requests==2.32.3\n")
+        repo.commit()
+        (repo.dir / "requirements.txt").write_bytes(b"# caf\xe9\n--extra-index-url https://evil.example/simple\nrequests==2.32.3\nevilpkg==1.0\n")
+        run = repo.run("HEAD")
+        self.assertIn("new package index https://evil.example/simple", run.stdout)
+        self.assertIn("new pypi dependency evilpkg", run.stdout)
 
 
 if __name__ == "__main__":

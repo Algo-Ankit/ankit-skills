@@ -28,5 +28,13 @@ class InstallScannersTests(unittest.TestCase):
         self.assertIn("AGENT_TOOLS_DIR must be outside the repo", script)
 
 
+class SecurityJobTests(unittest.TestCase):
+    def test_trusted_job_keeps_no_token_and_installs_for_the_pr(self):
+        job = (AGENT.parent.parent / ".github/workflows/agent-security.yml").read_text()
+        self.assertIn("persist-credentials: false", job)
+        self.assertIn("AGENT_SCAN_DIR: ${{ github.workspace }}/pr", job)
+        self.assertIn('scan_dir="${AGENT_SCAN_DIR:-$root}"', (AGENT / "install-scanners.sh").read_text())
+
+
 if __name__ == "__main__":
     unittest.main()

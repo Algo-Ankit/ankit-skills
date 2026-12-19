@@ -15,21 +15,19 @@ import re
 import subprocess
 import sys
 import tempfile
+import tomllib
 from collections import Counter
 from pathlib import Path, PurePosixPath
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from dep_parsers import is_requirements  # noqa: E402
+from dep_parsers import LOCAL_EDITABLE, is_requirements, logical_lines, option  # noqa: E402
 from scan_base import HUNK, ScanError, base_ref, git, repo_files, root, security_dir, tool, touched, unquote, untracked  # noqa: E402
 
 LEAK_EXIT = 3
 COPY = ".agent-scan-copy"
 BATCH = 400
 ALLOW_MARKER = re.compile("gitleaks" + ":allow", re.IGNORECASE)
-SKIPPED_SUFFIXES = {".bin", ".dat", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".tif", ".tiff", ".webp", ".svg", ".pdf",
-                    ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".zip", ".gz", ".tgz", ".tar", ".7z", ".jar", ".exe", ".dll", ".so",
-                    ".dylib", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".mov", ".avi", ".wav", ".psd", ".socket"}
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
@@ -83,42 +81,65 @@ def new_files() -> dict[tuple[str, str], list[tuple[int, str]]]:
     return out
 
 
+def allowed_paths(config: Path) -> list[re.Pattern]:
+    """The path patterns a human allowed in the kit config's [allowlist] or [[allowlists]]."""
+    try:
+        data = tomllib.loads(config.read_text())
+    except (OSError, tomllib.TOMLDecodeError) as err:
+        raise ScanError(f"{config} is not valid TOML: {err}") from err
+    lists = [data.get("allowlist", {})] + list(data.get("allowlists", []))
+    return [re.compile(p) for item in lists if isinstance(item, dict) for p in item.get("paths", [])]
+
+
+def gitleaks_dir(gitleaks: str, config: Path, folder: Path, scratch: Path, name: str) -> list[dict]:
+    report = scratch / f"{name}.json"
+    result = run([gitleaks, "dir", "--no-banner", "--redact", "--exit-code", str(LEAK_EXIT), "--config", str(config.resolve()),
+                  "--gitleaks-ignore-path", str(scratch / "no-ignore"), "--report-format", "json", "--report-path", str(report), "."],
+                 cwd=str(folder))
+    if result.returncode not in (0, LEAK_EXIT):
+        raise ScanError(f"gitleaks could not scan (exit {result.returncode}): {result.stderr.strip()[-800:]}")
+    findings = json.loads(report.read_text() or "[]") if report.is_file() else []
+    if result.returncode == LEAK_EXIT and not findings:
+        raise ScanError("gitleaks reported a secret but wrote no report")
+    return findings
+
+
 def scan_mirror(gitleaks: str, config: Path, files: dict[tuple[str, str], list[tuple[int, str]]]) -> list[str]:
-    """Writes each origin's added lines at their real paths in a scratch tree, so path rules and the
-    config's [allowlist] paths still apply, then maps each finding back to its real line."""
-    problems = []
-    origins = sorted({origin for origin, _ in files})
-    with tempfile.TemporaryDirectory(prefix="agent-secrets-") as scratch:
-        for index, origin in enumerate(origins):
-            tree, numbers = Path(scratch) / str(index), {}
+    """Scans each origin's added lines twice: at their real paths, so path rules and the kit config's
+    allowlist apply, and under neutral names, so no path gitleaks skips by default (vendor folders,
+    lockfiles, a branch's own .gitleaksignore) can hide a secret. The kit config's allowlist paths are
+    applied to the neutral copies by their real path."""
+    allowed, problems = allowed_paths(config), []
+    with tempfile.TemporaryDirectory(prefix="agent-secrets-") as raw:
+        scratch = Path(raw)
+        (scratch / "no-ignore").mkdir()
+        for index, origin in enumerate(sorted({o for o, _ in files})):
+            tree, neutral, numbers, names = scratch / f"t{index}", scratch / f"n{index}", {}, {}
+            neutral.mkdir()
             for (where, path), rows in files.items():
-                if where != origin or not rows:
-                    continue
                 target = (tree / path).resolve()
-                if tree.resolve() not in target.parents:
+                if where != origin or not rows or tree.resolve() not in target.parents:
                     continue
                 body = "\n".join(CONTROL.sub(" ", ALLOW_MARKER.sub("", text)) for _, text in rows) + "\n"
+                if target.name.lower() == ".gitleaksignore":
+                    target = target.with_name(target.name + COPY)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 target.write_text(body)
+                names[str(target.relative_to(tree.resolve()))] = path
+                (neutral / f"f{len(numbers)}").write_text(body)
+                names[f"f{len(numbers)}"] = path
                 numbers[path] = [n for n, _ in rows]
-                if PurePosixPath(path).suffix.lower() in SKIPPED_SUFFIXES:
-                    Path(f"{target}{COPY}").write_text(body)
-                    numbers[f"{path}{COPY}"] = numbers[path]
             if not numbers:
                 continue
-            report = Path(scratch) / f"report-{index}.json"
-            result = run([gitleaks, "dir", "--no-banner", "--redact", "--exit-code", str(LEAK_EXIT), "--config", str(config.resolve()),
-                          "--gitleaks-ignore-path", scratch, "--report-format", "json", "--report-path", str(report), "."], cwd=str(tree))
-            if result.returncode not in (0, LEAK_EXIT):
-                raise ScanError(f"gitleaks could not scan {origin} (exit {result.returncode}): {result.stderr.strip()[-800:]}")
-            for finding in json.loads(report.read_text() or "[]") if report.is_file() else []:
-                path = finding.get("File", "").removeprefix("./").removesuffix(COPY)
-                rows = numbers.get(path) or numbers.get(f"{path}{COPY}", [])
-                line = finding.get("StartLine", 0)
+            hits = [(f, False) for f in gitleaks_dir(gitleaks, config, tree, scratch, f"t{index}")]
+            hits += [(f, True) for f in gitleaks_dir(gitleaks, config, neutral, scratch, f"n{index}")]
+            for finding, is_copy in hits:
+                path = names.get(finding.get("File", "").removeprefix("./"), finding.get("File", ""))
+                if is_copy and any(p.search(path) for p in allowed):
+                    continue
+                rows, line = numbers.get(path, []), finding.get("StartLine", 0)
                 real = rows[line - 1] if 0 < line <= len(rows) else line
                 problems.append(f"{path}:{real} ({origin}): {finding.get('RuleID')}: a secret is committed. Remove it, rotate it, and load it from the environment.")
-            if result.returncode == LEAK_EXIT and not problems:
-                problems.append(f"gitleaks reported a secret in {origin} but wrote no report")
     return problems
 
 
@@ -255,29 +276,43 @@ NPM_REGISTRY = "https://registry.npmjs.org/"
 AUDIT_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__"}
 
 
-def audit_jobs(paths: list[str]) -> list[tuple[str, list[str], str]]:
-    """Audits ask the public advisory databases directly, never a registry the branch configured."""
-    jobs, present = [], set(paths)
+def audit_jobs(paths: list[str]) -> list[tuple[str, list[str], str, str]]:
+    """(path, command, folder, isolation). JS audits run on a scratch copy of the manifest and lockfile
+    alone, so no .npmrc, .yarnrc, pnpmfile or yarn-path from the branch is read or run."""
+    jobs = []
     for path in paths:
         folder, name = str(PurePosixPath(path).parent), PurePosixPath(path).name
         if name in ("package-lock.json", "npm-shrinkwrap.json"):
-            jobs.append((path, ["npm", "audit", "--audit-level=high", f"--registry={NPM_REGISTRY}"], folder))
+            jobs.append((path, ["npm", "audit", "--audit-level=high", f"--registry={NPM_REGISTRY}", "--strict-ssl=true"], folder, "js"))
         elif name == "pnpm-lock.yaml":
-            jobs.append((path, ["pnpm", "audit", "--audit-level", "high", "--registry", NPM_REGISTRY], folder))
-        elif name == "yarn.lock":
-            berry = f"{folder}/.yarnrc.yml" if folder != "." else ".yarnrc.yml"
-            cmd = ["yarn", "npm", "audit", "--severity", "high"] if berry in present else ["yarn", "audit", "--level", "high", "--registry", NPM_REGISTRY]
-            jobs.append((path, cmd, folder))
+            jobs.append((path, ["pnpm", "audit", "--audit-level", "high", "--registry", NPM_REGISTRY, "--ignore-pnpmfile"], folder, "js"))
+        elif name == "yarn.lock" and "__metadata:" not in Path(path).read_text(errors="replace")[:4000]:
+            jobs.append((path, ["yarn", "audit", "--level", "high", "--registry", NPM_REGISTRY], folder, "js"))
         elif is_requirements(path) and name.endswith(".txt"):
-            jobs.append((path, ["pip-audit", "--strict", "--progress-spinner", "off", "--disable-pip", "--no-deps", "--skip-editable",
-                                "--index-url", "https://pypi.org/simple", "-r", name], folder))
+            jobs.append((path, ["pip-audit", "--strict", "--progress-spinner", "off", "--disable-pip", "--no-deps",
+                                "--index-url", "https://pypi.org/simple", "-r"], folder, "pip"))
         elif name == "pylock.toml":
-            jobs.append((path, ["pip-audit", "--strict", "--progress-spinner", "off", "--locked", "."], folder))
+            jobs.append((path, ["pip-audit", "--strict", "--progress-spinner", "off", "--locked", "."], folder, ""))
         elif name == "go.mod":
-            jobs.append((path, ["govulncheck", "./..."], folder))
-        elif name in ("bun.lock", "bun.lockb", "uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock"):
-            jobs.append((path, [], folder))
+            jobs.append((path, ["govulncheck", "./..."], folder, ""))
+        elif name in ("yarn.lock", "bun.lock", "bun.lockb", "uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock"):
+            jobs.append((path, [], folder, ""))
     return jobs
+
+
+def audit_requirements(path: str, folder: str, out: Path) -> str:
+    """A copy pip-audit can read without pip: local editable installs dropped, includes made absolute."""
+    lines = []
+    for line in logical_lines(Path(path).read_text(errors="replace")):
+        entry = line.strip()
+        flag, value = option(entry) if entry.startswith("-") else ("", "")
+        if flag in ("-e", "--editable") and LOCAL_EDITABLE.match(value):
+            continue
+        if flag in ("-r", "--requirement", "-c", "--constraint"):
+            entry = f"{flag} {(Path(folder) / value).resolve()}"
+        lines.append(entry)
+    out.write_text("\n".join(lines) + "\n")
+    return str(out)
 
 
 def audit() -> int:
@@ -286,15 +321,29 @@ def audit() -> int:
         print("audit: no lockfiles or requirements to audit")
         return 0
     failed = 0
-    for path, cmd, folder in jobs:
+    for path, cmd, folder, isolation in jobs:
         if not cmd:
             print(f"audit: {path} has no audit command in the kit. Set deps-audit in .agent/checks to your tool's audit (for example uv export --frozen | pip-audit -r /dev/stdin).")
             failed = 1
             continue
-        env = {"YARN_NPM_REGISTRY_SERVER": NPM_REGISTRY, "YARN_NPM_AUDIT_REGISTRY": NPM_REGISTRY, "GOTOOLCHAIN": "local", "GOFLAGS": "-mod=readonly"}
-        result = run([tool(cmd[0]), *cmd[1:]], cwd=folder, env=env)
+        with tempfile.TemporaryDirectory(prefix="agent-audit-") as raw:
+            scratch, cwd, args = Path(raw), folder, list(cmd)
+            empty = scratch / "empty.rc"
+            empty.write_text("")
+            if isolation == "js":
+                cwd = str(scratch / "project")
+                Path(cwd).mkdir()
+                for name in ("package.json", PurePosixPath(path).name):
+                    source = Path(folder) / name
+                    if source.is_file() and not source.is_symlink():
+                        shutil.copyfile(source, Path(cwd) / name)
+            elif isolation == "pip":
+                args.append(audit_requirements(path, folder, scratch / "requirements.txt"))
+            env = {"npm_config_userconfig": str(empty), "npm_config_globalconfig": str(empty), "YARN_IGNORE_PATH": "1",
+                   "GOTOOLCHAIN": "local", "GOFLAGS": "-mod=readonly", "CGO_ENABLED": "0"}
+            result = run([tool(args[0]), *args[1:]], cwd=cwd, env=env)
         if result.returncode != 0:
-            print(f"audit: {path}: {' '.join(cmd)} failed (exit {result.returncode}). Upgrade the vulnerable package, or record why it cannot be reached in the tool's own ignore file with an expiry.")
+            print(f"audit: {path}: {' '.join(cmd)} failed (exit {result.returncode}): a vulnerable package, or the audit could not run. The output below says which.")
             print((result.stdout + result.stderr).strip()[-3000:])
             failed = 1
         else:
