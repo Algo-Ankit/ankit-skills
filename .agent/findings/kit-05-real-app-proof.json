@@ -1,5 +1,5 @@
 {
- "seq": 28,
+ "seq": 34,
  "reviews": [
   {
    "reviewer": "quality",
@@ -310,11 +310,12 @@
    "id": "Q2-1",
    "reviewer": "quality",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 21,
+   "closed_seq": 29,
    "attempts": 1,
-   "reopened_seq": 27
+   "reopened_seq": 27,
+   "check": "tests/test_proof_gate.py::test_comments_scorecards_and_tricks_never_hide_a_claim"
   },
   {
    "rating": "Medium",
@@ -362,11 +363,12 @@
    "id": "S2-2",
    "reviewer": "security",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 22,
+   "closed_seq": 30,
    "attempts": 1,
-   "reopened_seq": 28
+   "reopened_seq": 28,
+   "check": "tests/test_proof_gate.py::test_comments_scorecards_and_tricks_never_hide_a_claim"
   },
   {
    "rating": "Medium",
@@ -397,7 +399,10 @@
    "id": "Q3-1",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_comments_scorecards_and_tricks_never_hide_a_claim",
+   "closed_seq": 31
   },
   {
    "rating": "Medium",
@@ -411,7 +416,10 @@
    "id": "Q3-2",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_an_assertion_on_app_output_is_a_scenario",
+   "closed_seq": 34
   },
   {
    "rating": "Medium",
@@ -425,7 +433,10 @@
    "id": "S3-1",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_comments_scorecards_and_tricks_never_hide_a_claim",
+   "closed_seq": 32
   },
   {
    "rating": "Medium",
@@ -439,7 +450,10 @@
    "id": "S3-2",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_comments_scorecards_and_tricks_never_hide_a_claim",
+   "closed_seq": 33
   }
  ]
 }
