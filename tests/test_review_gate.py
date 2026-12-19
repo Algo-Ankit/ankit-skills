@@ -120,6 +120,13 @@ class VerdictTests(unittest.TestCase):
             self.assertEqual(gate.main(base + args[:2], ledger_path=ledger_path), 4)
             self.assertEqual(gate.main(base + args, ledger_path=ledger_path), 0)
 
+    def test_the_written_scorecard_never_counts_as_an_evidence_claim(self):
+        ledger = ledger_with(review("quality", 1, [finding(rating="Medium")]), review("security"))
+        card = gate.scorecard("hold", ["no proof: run verify-app.sh", "a | b <c>"], ledger, GREEN)
+        body = gate.write_block(gate.write_block(BODY, card), card)
+        self.assertEqual(body.count(gate.START), 1)
+        self.assertEqual(gate.pg.evidence_problems(body, ["lint", "tests"], ["cart-total"]), [])
+
     def test_proof_must_come_from_the_code_head(self):
         verdict, reasons = gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root, **proof_kw("b" * 40))
         self.assertEqual(verdict, "hold")

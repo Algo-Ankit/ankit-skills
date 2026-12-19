@@ -278,9 +278,7 @@ def scorecard(verdict: str, reasons: list[str], ledger: dict, checks: str, sensi
 
 def write_block(body: str, card: str) -> str:
     pattern = re.compile(re.escape(START) + r".*?" + re.escape(END) + r"\n?", re.DOTALL)
-    if pattern.search(body):
-        return pattern.sub(lambda _m: card, body, count=1)
-    return body.rstrip("\n") + "\n\n" + card
+    return pattern.sub("", body).rstrip("\n") + "\n\n" + card
 
 
 def ci_checks(root: Path, head: str, conclusion: str) -> str:

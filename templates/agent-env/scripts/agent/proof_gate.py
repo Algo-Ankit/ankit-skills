@@ -17,15 +17,15 @@ from pathlib import Path
 
 LINE = re.compile(r"^([a-z0-9][a-z0-9-]{0,62}):\s*(\S.*)$")
 REF = re.compile(r"\[(check|proof):\s*([A-Za-z0-9_.-]{1,64})\s*\]")
-HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*)$")
-FENCE_OPEN = re.compile(r"^\s{0,3}(`{3,}(?=[^`]*$)|~{3,})")
+HEADING = re.compile(r"^(#{1,6})[ \t]+(.*)$")
+FENCE_OPEN = re.compile(r"^(`{3,}(?=[^`]*$)|~{3,})")
 MARKER = re.compile(r"^(?:>\s*)*(?:[-*+]|\d+[.)])?\s*")
-NO_OP_PART = re.compile(r"^\s*(?:(?:env|command|exec)\s+)*(?:true|:|false\s*\|\|.*|(?:echo|printf|test|sleep)\b.*|\[\s.*|exit(\s+0)?"
+NO_OP_PART = re.compile(r"^\s*(?:(?:env|command|exec)\s+)*(?:true|:|false\s*\|\|.*|(?:echo|printf|test|sleep)\b(?!.*(\$\(|`)).*|\[\s(?!.*(\$\(|`)).*|exit(\s+0)?"
                         r"|python3?\s+-c\s+['\"]?pass['\"]?)?\s*$")
 NO_OP = re.compile(r"^\s*(?:(?::|(?:echo|printf)\b)[^;&|]*|(?:((/usr)?/bin/)?true|exit(\s+0)?)\s*(#.*)?)$"
                    r"|(\|\||;)\s*(?:(?:echo|printf)\b.*|(?:((/usr)?/bin/)?true|:|exit\s+0)\s*(#.*)?)$")
 START, END = "<!-- review-gate:start -->", "<!-- review-gate:end -->"
-SCORECARD = re.compile(re.escape(START) + r"\s*### Review gate:.*?" + re.escape(END), re.DOTALL)
+CARD_LINE = re.compile(r"^(### Review gate: .+|\|.*\||Reviewers: .*|- (`[^`]*`)?|- [A-Z]\d-\d+ (Critical|High|Medium|Low) (open|fixed|rejected)\b.*|)$")
 MAX_SCENARIOS = 50
 MAX_LOG_BYTES = 1_000_000
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASS|KEY|AUTH|CREDENTIAL|DSN|SESSION|COOKIE|_URL$", re.IGNORECASE)
@@ -107,13 +107,22 @@ def passed_scenarios(proof, acceptance: str, head: str, logs: Path | None) -> li
     return list(scenarios(acceptance))
 
 
-def evidence_items(body: str) -> list[str]:
-    body = SCORECARD.sub("", body, count=1)
-    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
-    items, level, fence = [], 0, ""
-    for line in body.splitlines():
+def without_scorecard(body: str) -> str:
+    at = body.rfind(START)
+    block = body[at:].rstrip()
+    if at < 0 or not block.endswith(END):
+        return body
+    inner = block[len(START):-len(END)].strip("\n").splitlines()
+    if inner and inner[0].startswith("### Review gate: ") and all(CARD_LINE.match(line) for line in inner):
+        return body[:at]
+    return body
+
+
+def evidence_items(body: str) -> tuple[list[str], list[str]]:
+    items, unreadable, level, fence = [], [], 0, ""
+    for line in without_scorecard(body).splitlines():
         if fence:
-            if line.strip().startswith(fence[0] * len(fence)) and set(line.strip()) == {fence[0]}:
+            if line.startswith(fence[0] * len(fence)) and set(line.rstrip()) == {fence[0]}:
                 fence = ""
             continue
         opened = FENCE_OPEN.match(line)
@@ -129,19 +138,21 @@ def evidence_items(body: str) -> list[str]:
                 level = 0
             continue
         text = MARKER.sub("", line.strip(), count=1).strip()
-        if level and text and not text.startswith("[ ]") and not re.match(r"(?i)not run\b", text):
+        if not level or not text:
+            continue
+        if line.lstrip().startswith("<") or "<!--" in line or "-->" in line:
+            unreadable.append(line.strip())
+        elif not text.startswith("[ ]") and not re.match(r"(?i)not run\b", text):
             items.append(text)
-    return items
+    return items, unreadable
 
 
 def evidence_problems(body: str, passed_checks, passed_scenarios_) -> list[str]:
-    if body.count(START) > 1:
-        return ["the PR body has more than one review-gate scorecard: keep only the one the verdict writes"]
-    items = evidence_items(body)
+    items, unreadable = evidence_items(body)
     if not items:
         return ["no proof in the PR body's Evidence section"]
     known = {"check": set(passed_checks), "proof": set(passed_scenarios_)}
-    problems = []
+    problems = [f"Evidence holds HTML or a comment the gate cannot read: {line[:80]}" for line in unreadable]
     for text in items:
         refs = REF.findall(text)
         if not refs:

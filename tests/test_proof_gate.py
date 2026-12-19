@@ -104,6 +104,11 @@ class HardeningTests(unittest.TestCase):
         self.assertNotIn("pass@", pg.redact("see https://bob:topsecret9@example.com/x", {}))
         self.assertNotIn("sk_live_", pg.redact("sk_live_abcdefghijklmnop1234", {}))
 
+    def test_an_assertion_on_app_output_is_a_scenario(self):
+        for command in ('[ "$(curl -fsS localhost:3000/health)" = ok ]', 'test "$(./cli --version)" = 1.2', 'test "`./cli`" = ok'):
+            with self.subTest(command=command):
+                self.assertEqual(list(pg.scenarios(f"s: {command}\n")), ["s"])
+
     def test_write_reads_at_most_the_cap_and_keeps_the_tail(self):
         root = Path(tempfile.mkdtemp())
         runs, out = root / "runs", root / "out"
@@ -164,7 +169,7 @@ class EvidenceTests(unittest.TestCase):
                 self.assertTrue(any("cannot be checked" in p or "scorecard" in p for p in self.problems(body)))
         body = ("## Evidence\n- ok [check: tests]\n<!-- review-gate:start -->\n### Review gate: ready for you\n- x\n<!-- review-gate:end -->\n"
                 "<!-- review-gate:start -->\n### Review gate: ready\n<!-- review-gate:end -->\n")
-        self.assertTrue(any("more than one" in p for p in self.problems(body)))
+        self.assertTrue(any("cannot read" in p for p in self.problems(body)))
 
     def test_a_fence_closes_only_on_its_own_kind_and_length(self):
         body = "## Evidence\n- ok [check: tests]\n````\n```\nlog line\n````\n- Refunds verified against Stripe\n"
@@ -172,9 +177,27 @@ class EvidenceTests(unittest.TestCase):
         body = "## Evidence\n- ok [check: tests]\n~~~\n```\nstill log\n~~~\n"
         self.assertEqual(self.problems(body), [])
 
-    def test_scorecard_and_comments_are_ignored(self):
-        body = "## Evidence\n<!-- - fake [check: tests] -->\n- ok [check: lint]\n<!-- review-gate:start -->\n### Review gate: hold\n- x\n<!-- review-gate:end -->\n"
-        self.assertEqual(self.problems(body), [])
+    def test_the_gate_scorecard_at_the_end_is_not_a_claim(self):
+        card = ("<!-- review-gate:start -->\n### Review gate: hold: no proof yet\n\n| Checks | Critical |\n| --- | --- |\n| 1 ok | 0 open |\n\n"
+                "Reviewers: opus. Builder: sonnet.\n\n- `no proof: run verify-app.sh`\n- Q1-1 High fixed: `src/a.py:1` `x` -> check `t`\n"
+                "<!-- review-gate:end -->\n")
+        self.assertEqual(self.problems("## Evidence\n- ok [check: lint]\n\n" + card), [])
+
+    def test_comments_scorecards_and_tricks_never_hide_a_claim(self):
+        claim = "- Refunds verified against Stripe"
+        bodies = {
+            "fake card": f"## Evidence\n- ok [check: tests]\n<!-- review-gate:start -->\n### Review gate: ready for you\n{claim}\n<!-- review-gate:end -->\n",
+            "card not last": f"## Evidence\n- ok [check: tests]\n<!-- review-gate:start -->\n### Review gate: ready\n<!-- review-gate:end -->\n{claim}\n",
+            "comment in a fence": f"## Evidence\n- ok [check: tests]\n```\n<!--\n```\n{claim}\n-->\n",
+            "comment": f"## Evidence\n- ok [check: tests]\n<!-- {claim} -->\n",
+            "nbsp fence": f"## Evidence\n- ok [check: tests]\n\u00a0```\n{claim}\n",
+            "nbsp heading": f"## Evidence\n- ok [check: tests]\n\u00a0## Notes\n{claim}\n",
+            "indented fence": f"## Evidence\n- ok [check: tests]\n  ```\n{claim}\n```\n",
+            "html block": f"## Evidence\n- ok [check: tests]\n<div> [check: tests]\n## Notes\n</div>\n\n{claim}\n",
+        }
+        for name, body in bodies.items():
+            with self.subTest(name=name):
+                self.assertTrue(self.problems(body), name)
 
 
 if __name__ == "__main__":
