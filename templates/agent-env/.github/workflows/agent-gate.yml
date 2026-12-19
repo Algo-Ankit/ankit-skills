@@ -9,6 +9,10 @@ name: agent-gate
 # workflow could still report under that name, which is why the gate fails
 # any PR that edits CI: review .github/ changes yourself (CODEOWNERS helps).
 # A PR without a review ledger fails unless AGENT_GATE_SKIP_NO_LEDGER is "true".
+# Fork PRs stay red: GitHub lists no pull request on a fork's workflow runs.
+# Anyone with write access can still push a workflow on a branch that is never
+# opened as a PR and report a check named agent-gate; only a GitHub App token
+# held in a protected environment closes that (KIT-04).
 
 on:
   workflow_run:
@@ -25,7 +29,7 @@ permissions:
 
 concurrency:
   group: agent-gate-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   gate:
@@ -71,8 +75,11 @@ jobs:
           git -c http.extraheader="$auth" fetch -q origin "$DEFAULT_BRANCH" "pull/$pr/head"
           AGENT_GATE_FORCE_PUSHES="$(gh api --paginate "repos/$REPO/issues/$pr/timeline?per_page=100" \
             --jq '[.[] | select(.event == "head_ref_force_pushed")] | length' | awk '{n += $1} END {print n + 0}')"
-          wf_run="$(gh api "repos/$REPO/actions/workflows/agent-pr.yml/runs?head_sha=$head&event=pull_request&per_page=20" \
-            --jq '.workflow_runs | sort_by(.created_at) | last | .id // empty')"
+          wf_run="$(gh api "repos/$REPO/actions/workflows/agent-pr.yml/runs?head_sha=$head&event=pull_request&per_page=50" \
+            | jq -r --argjson pr "$pr" '.workflow_runs | map(select(any(.pull_requests[]?; .number == $pr))) | sort_by(.created_at) | last | .id // empty')"
+          export AGENT_GATE_OTHER_PRS
+          AGENT_GATE_OTHER_PRS="$(gh api "repos/$REPO/commits/$head/pulls" \
+            | jq -r --argjson pr "$pr" '[.[] | select(.state == "open" and .number != $pr)] | length')"
           conclusion=missing
           if [ -n "$wf_run" ]; then
             conclusion="$(gh api "repos/$REPO/actions/runs/$wf_run/jobs" \

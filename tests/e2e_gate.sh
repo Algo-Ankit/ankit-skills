@@ -178,6 +178,30 @@ git commit -qm "merge main, with a hidden edit"
 expect 1 "$(cigate "$(git rev-parse HEAD)" success)" "not HEAD" "a code edit hidden in a merge makes reviews stale"
 git reset -q --hard "$reviewed"
 
+git switch -q -c side main
+printf 'EVIL = 1\n' > src/evil.py
+git add src/evil.py
+git commit -qm "side branch code"
+git switch -q "$branch"
+git merge -q --no-edit side > /dev/null 2>&1
+expect 1 "$(cigate "$(git rev-parse HEAD)" success)" "not HEAD" "a clean merge of a side branch makes reviews stale"
+git reset -q --hard "$reviewed"
+git branch -q -D side
+
+mkdir -p .github/workflows
+printf 'name: fake\non: push\njobs: {}\n' > .github/workflows/fake.yml
+git rm -q "$AGENT_FINDINGS"
+git add -A
+git commit -qm "drop ledger and edit CI"
+code=0
+AGENT_GATE_SKIP_NO_LEDGER=true bash scripts/agent/ci-gate.sh main "$(git rev-parse HEAD)" renamed-branch "$work/pr.md" success > "$work/verdict.txt" 2>&1 || code=$?
+expect 1 "$code" "agent branches may not change CI" "the human-PR skip still runs every other check"
+git reset -q --hard "$reviewed"
+
+code=0
+AGENT_GATE_OTHER_PRS=1 bash scripts/agent/ci-gate.sh main "$(git rev-parse HEAD)" "$branch" "$work/pr.md" success > "$work/verdict.txt" 2>&1 || code=$?
+expect 1 "$code" "another open PR" "CI gate refuses a head shared with another open PR"
+
 code_change "DISCOUNT = 0" "inv-1: unreviewed change"
 checks "late change"
 expect 1 "$(verdict)" "not HEAD" "code added after the last review blocks"

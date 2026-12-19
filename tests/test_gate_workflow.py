@@ -48,6 +48,15 @@ class GateWorkflowContract(unittest.TestCase):
         self.assertIn("AGENT_GATE_PR_BASE=", self.text)
         self.assertIn("AGENT_GATE_DEFAULT_BRANCH=", self.text)
 
+    def test_runs_queue_instead_of_cancelling_each_other(self):
+        self.assertIn("cancel-in-progress: false", self.text)
+
+    def test_checks_run_lookup_is_filtered_to_this_pr(self):
+        self.assertIn('select(any(.pull_requests[]?; .number == $pr))', self.text)
+
+    def test_counts_other_open_prs_on_the_same_head(self):
+        self.assertIn("AGENT_GATE_OTHER_PRS=", self.text)
+
     def test_agent_pr_no_longer_holds_a_gate_job(self):
         self.assertNotIn("\n  gate:\n", PR_WORKFLOW.read_text(encoding="utf-8"))
 

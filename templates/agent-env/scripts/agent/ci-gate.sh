@@ -3,7 +3,8 @@
 # required checks and sensitive paths are the ones that count. The PR is read
 # only as data (git archive and git show); none of its code runs here.
 # usage: ci-gate.sh BASE_REF HEAD_SHA BRANCH BODY_FILE CHECKS_CONCLUSION
-# Optional env: AGENT_GATE_PR_BASE and AGENT_GATE_DEFAULT_BRANCH (a PR must
+# Optional env: AGENT_GATE_OTHER_PRS (open PRs other than this one with the
+# same head commit), AGENT_GATE_PR_BASE and AGENT_GATE_DEFAULT_BRANCH (a PR must
 # target the default branch), AGENT_GATE_FORCE_PUSHES (count from the PR
 # timeline), AGENT_GATE_SKIP_NO_LEDGER ("true" lets human PRs with no ledger
 # through, never agent/ branches or a branch that once had a ledger).
@@ -27,13 +28,17 @@ fi
 if [ "${AGENT_GATE_FORCE_PUSHES:-0}" != "0" ]; then
   problem "the branch was force-pushed ${AGENT_GATE_FORCE_PUSHES} time(s), so its ledger history cannot be trusted: the human reviews it"
 fi
+if [ "${AGENT_GATE_OTHER_PRS:-0}" != "0" ]; then
+  problem "this commit is also the head of another open PR: the gate judges one PR per commit"
+fi
+skip=0
 if [ -z "$(git ls-tree --name-only "$head" -- "$ledger")" ]; then
   if [ "${AGENT_GATE_SKIP_NO_LEDGER:-}" = "true" ] && [[ "$branch" != agent/* ]] \
       && [ -z "$(git rev-list -1 "$merge_base..$head" -- "$ledger")" ]; then
-    echo "Verdict: not enforced (no review ledger, and AGENT_GATE_SKIP_NO_LEDGER is true)"
-    exit 0
+    skip=1
+  else
+    problem "no review ledger at $ledger: ship the PR through ship-ticket, or set AGENT_GATE_SKIP_NO_LEDGER for human PRs"
   fi
-  problem "no review ledger at $ledger: ship the PR through ship-ticket, or set AGENT_GATE_SKIP_NO_LEDGER for human PRs"
 fi
 [ "$(git ls-tree --format='%(objectmode)' "$head" -- "$ledger")" != "120000" ] || problem "$ledger is a symlink"
 
@@ -44,6 +49,15 @@ fi
 while IFS= read -r -d '' other; do
   problem "$other: this PR may change only its own ledger"
 done < <(git diff -z --name-only "$merge_base" "$head" -- .agent/findings ":(exclude)$ledger")
+if [ "$skip" = 1 ]; then
+  if [ -s "$problems" ]; then
+    echo "Verdict: needs changes"
+    cat "$problems"
+    exit 1
+  fi
+  echo "Verdict: not enforced (no review ledger, and AGENT_GATE_SKIP_NO_LEDGER is true)"
+  exit 0
+fi
 
 previous="$work/previous.json"
 printf '{"seq": 0, "reviews": [], "findings": []}\n' > "$previous"
@@ -64,7 +78,7 @@ git archive "$head" | tar -x -C "$tree"
 find "$tree" -type l -delete
 status=0
 AGENT_FINDINGS="$tree/$ledger" python3 -I "$kit/review_gate.py" verdict --head "$head" \
-  --code-head "$(bash "$kit/gate-head.sh" "$head" "$ledger")" --checks-conclusion "$conclusion" \
+  --code-head "$(bash "$kit/gate-head.sh" "$head" "$ledger" "$base")" --checks-conclusion "$conclusion" \
   --body "$body" --root "$tree" --required "$root/.agent/required-checks" \
   --sensitive "$root/.agent/sensitive-paths" > "$work/verdict.txt" 2>&1 || status=$?
 
