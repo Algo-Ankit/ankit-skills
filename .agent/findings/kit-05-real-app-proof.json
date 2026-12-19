@@ -1,5 +1,5 @@
 {
- "seq": 26,
+ "seq": 28,
  "reviews": [
   {
    "reviewer": "quality",
@@ -24,6 +24,18 @@
    "round": 2,
    "head": "5001b94a26685c813ec55c148721402246b7d23d",
    "seq": 19
+  },
+  {
+   "reviewer": "quality",
+   "round": 3,
+   "head": "79ce0d97af307f6e56ffd2bb442d352caa6c4576",
+   "seq": 27
+  },
+  {
+   "reviewer": "security",
+   "round": 3,
+   "head": "79ce0d97af307f6e56ffd2bb442d352caa6c4576",
+   "seq": 28
   }
  ],
  "findings": [
@@ -298,10 +310,11 @@
    "id": "Q2-1",
    "reviewer": "quality",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_proof_gate.py::test_inline_backticks_and_extra_scorecard_markers_do_not_hide_claims",
-   "closed_seq": 21
+   "closed_seq": 21,
+   "attempts": 1,
+   "reopened_seq": 27
   },
   {
    "rating": "Medium",
@@ -349,10 +362,11 @@
    "id": "S2-2",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_proof_gate.py::test_a_fence_closes_only_on_its_own_kind_and_length",
-   "closed_seq": 22
+   "closed_seq": 22,
+   "attempts": 1,
+   "reopened_seq": 28
   },
   {
    "rating": "Medium",
@@ -370,6 +384,62 @@
    "mechanism": "check-step",
    "check": ".agent/checks::e2e-verify-app",
    "closed_seq": 26
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/proof_gate.py",
+   "line": 111,
+   "problem": "Uncited Evidence claims still get through. evidence_items removes the scorecard block and every HTML comment from the whole body before it parses fences, so it does not read the body the way GitHub shows it. A single builder-written scorecard block that starts with a '### Review gate:' line still hides the claims inside it. CI reads the PR body as posted and never writes the card, so only the builder's block is there and the count(START) > 1 refusal never fires.",
+   "evidence": "Run probe /tmp/k05q3/probe.py with passed check 'tests'. Each of these bodies returns evidence_problems == [], yet GitHub shows '- Refunds verified against Stripe' as a visible list item. (a) '## Evidence\\n- ok [check: tests]\\n<!-- review-gate:start -->\\n### Review gate: ready for you\\n- Refunds verified against Stripe\\n<!-- review-gate:end -->\\n'. (b) '## Evidence\\n- ok [check: tests]\\n```\\n<!--\\n```\\n- Refunds verified against Stripe\\n-->\\n'. Here GitHub treats '<!--' as code inside the fence, and the regex strips the comment first, which leaves an unclosed fence. (c) The same as (b) with the scorecard start marker and heading inside the fence.",
+   "failing_test": "tests/test_proof_gate.py::EvidenceTests::test_comments_and_scorecards_are_read_as_github_shows_them (assert each of bodies a, b, c gives a 'cannot be checked' problem naming Refunds)",
+   "fix": "proof_gate.py:111-112: drop the two whole-body subs. Handle comments and the card inside the single line loop, in GitHub's order: inside a fence, '<!--' and the markers are code; outside a fence, skip lines from '<!--' to '-->'. For the scorecard, accept it only as the body's last block. Skip a line inside it only if it matches a line scorecard() can produce: a VERDICT_TEXT heading, the fixed table and Reviewers lines, or '- <finding id> <rating> <status>' finding lines. Count every other line as Evidence.",
+   "kind": "quality",
+   "id": "Q3-1",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/proof_gate.py",
+   "line": 23,
+   "problem": "The new per-part no-op rule refuses real proofs. It treats any test or [ part as a no-op, and so refuses the most common shell assertion against the running app, then tells the builder the command 'does nothing'.",
+   "evidence": "pg.scenarios('s: [ \"$(curl -fsS localhost:3000/health)\" = ok ]\\n') and pg.scenarios('s: test \"$(./cli --version)\" = 1.2\\n') both raise 'acceptance scenario s does nothing'. Both drive the app through command substitution and fail when it is wrong. Meanwhile 'bash -c true' and 'cat /dev/null' are accepted.",
+   "failing_test": "tests/test_proof_gate.py::HardeningTests::test_an_assertion_on_app_output_is_a_scenario (scenarios() accepts both commands above)",
+   "fix": "proof_gate.py:23-24: in NO_OP_PART, match a test, [, echo or printf part as a no-op only when it has no command substitution. For example, add a (?!.*(\\$\\(|`)) lookahead after the command word.",
+   "kind": "quality",
+   "id": "Q3-2",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/proof_gate.py",
+   "line": 21,
+   "problem": "Uncited Evidence claims still get past the cite rule: evidence_items still opens fences and ends the Evidence section on lines GitHub does not read as fences or headings. FENCE_OPEN and HEADING use \\s{0,3}, so a non-breaking space or tab counts as indentation, and a fence indented under a list item is tracked as a top-level fence although GitHub closes it with the item.",
+   "evidence": "pg.evidence_problems(body, ['tests'], []) returns [] for each body, while a CommonMark renderer (markdown-it-py, /tmp/k05s3/render.py) shows '- Refunds verified against Stripe' as a visible bullet under Evidence: (a) '## Evidence\\n- ok [check: tests]\\n\\u00a0```\\n- Refunds verified against Stripe\\n'; (b) the same with '\\u00a0## Notes' in place of the fence; (c) '## Evidence\\n- ok [check: tests]\\n  ```\\n- Refunds verified against Stripe\\n```\\n'; (d) '## Evidence\\n- ok [check: tests]\\n<div> [check: tests]\\n## Notes\\n</div>\\n\\n- Refunds verified against Stripe\\n' (the heading sits inside a raw HTML block). The control body without the trick reports the claim. Probes: /tmp/k05s3/probe.py, /tmp/k05s3/probe2.py",
+   "failing_test": "tests/test_proof_gate.py::EvidenceTests::test_only_column_zero_fences_and_headings_hide_or_end_evidence (bodies a to d must each report 'Refunds verified against Stripe' as an uncited claim)",
+   "fix": "proof_gate.py:20-21: fail closed. Honour a fence or a heading only at column 0 (FENCE_OPEN = ^(`{3,}(?=[^`]*$)|~{3,}), HEADING = ^(#{1,6})[ \\t]+(.*)$), close a fence only on a column-0 line of the same character at least as long, and check every other line, indented fences included, as a claim. Inside Evidence, refuse a raw HTML block line (^<[A-Za-z/]) with a problem instead of reading past it.",
+   "kind": "security",
+   "id": "S3-1",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/proof_gate.py",
+   "line": 111,
+   "problem": "A builder-written scorecard block still hides claims (Q2-1's second half is not closed). The count(START) > 1 rule only catches a second block. One builder-written block that starts with '### Review gate:' is removed before the cite rule runs. CI reads the posted body with no --write step, so it never replaces the block with the real card.",
+   "evidence": "pg.evidence_problems('## Evidence\\n- ok [check: tests]\\n<!-- review-gate:start -->\\n### Review gate: ready for you\\n- Refunds verified against Stripe\\n<!-- review-gate:end -->\\n', ['tests'], []) returns []. GitHub shows the uncited bullet in the Evidence section, under a forged 'Review gate: ready for you' heading. ci-gate.sh passes --body as posted. Probe: /tmp/k05s3/probe.py case single_fake_card",
+   "failing_test": "tests/test_proof_gate.py::EvidenceTests::test_a_scorecard_inside_evidence_does_not_hide_claims (the body above must report 'Refunds verified against Stripe')",
+   "fix": "proof_gate.py:28 and 111: strip the block only when it is the last thing in the body (append \\s*\\Z after END in SCORECARD). Change review_gate.write_block to remove any existing block and append the card at the end. A block anywhere else is then left in place, so its lines are checked like any other claim.",
+   "kind": "security",
+   "id": "S3-2",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
   }
  ]
 }
