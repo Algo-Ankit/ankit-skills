@@ -1,5 +1,5 @@
 {
- "seq": 24,
+ "seq": 26,
  "reviews": [
   {
    "reviewer": "quality",
@@ -24,6 +24,18 @@
    "round": 2,
    "head": "0fd8c2ae09de4cf1745cf370fdead73f0022f614",
    "seq": 12
+  },
+  {
+   "reviewer": "security",
+   "round": 3,
+   "head": "5599d01daea25126f658bf35bf1dacdd908a6208",
+   "seq": 25
+  },
+  {
+   "reviewer": "quality",
+   "round": 3,
+   "head": "5599d01daea25126f658bf35bf1dacdd908a6208",
+   "seq": 26
   }
  ],
  "findings": [
@@ -143,12 +155,11 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
    "closed_seq": 17,
-   "attempts": 1,
-   "reopened_seq": 12,
-   "check": "tests/test_attack_app.py::test_without_a_credential_a_missing_route_or_an_empty_pass_fails"
+   "attempts": 2,
+   "reopened_seq": 25
   },
   {
    "rating": "Medium",
@@ -181,10 +192,11 @@
    "id": "Q2-1",
    "reviewer": "quality",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_attack_app.py::test_ordinary_apps_do_not_fail",
-   "closed_seq": 14
+   "closed_seq": 14,
+   "attempts": 1,
+   "reopened_seq": 26
   },
   {
    "rating": "Medium",
@@ -300,10 +312,11 @@
    "id": "S2-3",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_attack_app.py::test_without_a_credential_a_missing_route_or_an_empty_pass_fails",
-   "closed_seq": 18
+   "closed_seq": 18,
+   "attempts": 1,
+   "reopened_seq": 25
   },
   {
    "rating": "Medium",
@@ -321,6 +334,104 @@
    "mechanism": "test",
    "check": "tests/test_attack_app.py::test_alive_asks_the_app_itself",
    "closed_seq": 24
+  },
+  {
+   "rating": "Low",
+   "file": "templates/agent-env/scripts/agent/verify-app.sh",
+   "line": 115,
+   "problem": "the after-attack alive check runs with no timeout and read_some has no overall deadline, so an app trickling 1 byte a second hangs verify-app until CI times out",
+   "evidence": "alive still running when timeout 20 killed it (exit 124)",
+   "failing_test": "tests/test_attack_app.py::test_a_trickling_answer_is_cut_at_the_timeout",
+   "fix": "wrap alive in timeout and give read_some a total deadline",
+   "kind": "security",
+   "id": "S3-1",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Low",
+   "file": "templates/agent-env/scripts/agent/proof_gate.py",
+   "line": 183,
+   "problem": "redact replaces only the whole AGENT_ATTACK_AUTH value, so an app log holding only the token or cookie value prints the credential in clear",
+   "evidence": "proof_gate.py redact with AGENT_ATTACK_AUTH='X-Api-Key: k3yForLocalTest99' left 'key=k3yForLocalTest99' unredacted",
+   "failing_test": "tests/test_proof_gate.py::test_the_attack_credential_value_alone_is_redacted",
+   "fix": "also redact the part after the colon and after = when 8+ characters",
+   "kind": "security",
+   "id": "S3-2",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/attack_app.py",
+   "line": 172,
+   "problem": "a stale or wrong AGENT_ATTACK_AUTH makes every signed-in and hostile call a 401 logged ok, so the pass is vacuous yet green",
+   "evidence": "stub app answering 401 to everything, auth 'Authorization: Bearer wrong': 22 probes, 0 FAIL, exit 0, no handler reached",
+   "failing_test": "tests/test_attack_app.py::test_a_refused_credential_fails",
+   "fix": "on a non-public route a signed-in 401/403 or redirect fails as 'AGENT_ATTACK_AUTH was refused'",
+   "kind": "quality",
+   "id": "Q3-1",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/attack_app.py",
+   "line": 86,
+   "problem": "read_some has no total deadline, so a stream that pings more often than every TIMEOUT seconds never ends and a sound streaming route times out the whole step",
+   "evidence": "SSE pinging every 1 s on GET /events public: still running at 120 s, killed with exit 124",
+   "failing_test": "tests/test_attack_app.py::test_ordinary_apps_do_not_fail with a heartbeat stream",
+   "fix": "stop reading after TIMEOUT seconds of wall time and judge what arrived",
+   "kind": "quality",
+   "id": "Q3-2",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Low",
+   "file": "templates/agent-env/scripts/agent/attack_app.py",
+   "line": 106,
+   "problem": "err.read inside the HTTPError branch can raise a timeout or reset out of send(), so main exits 3 and the log loses which route and why",
+   "evidence": "401 with Content-Length 100 and no body raises socket.timeout from send()",
+   "failing_test": "tests/test_attack_app.py::test_a_stalled_error_body_is_a_hang",
+   "fix": "read error bodies with read_some and map OSError",
+   "kind": "quality",
+   "id": "Q3-3",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Low",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 247,
+   "problem": "the stops-serving reason says the human reviews it but the verdict is changes, which sends it back to the builder; the attack_app docstring still describes the old 404 rule",
+   "evidence": "decide() appends the reason to reasons, not stuck; review_gate.py:250 only sets blocked when stuck",
+   "failing_test": "tests/test_review_gate.py::test_dropping_start_from_a_served_base_still_needs_the_attack_pass expects blocked",
+   "fix": "return blocked for this case and update the docstring",
+   "kind": "quality",
+   "id": "Q3-4",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Low",
+   "file": ".agent/threats/kit-09-attack-pass.json",
+   "line": 1,
+   "problem": "T11 relies on .agent/routes-in-scope being sensitive but no test checks it under DEFAULT_SENSITIVE and the template sensitive-paths file",
+   "evidence": "T11 names only the public-label test; no test asserts is_sensitive on .agent/routes-in-scope",
+   "failing_test": "tests/test_review_ledger.py::test_routes_in_scope_is_sensitive",
+   "fix": "add that check",
+   "kind": "quality",
+   "id": "Q3-5",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
   }
  ]
 }
