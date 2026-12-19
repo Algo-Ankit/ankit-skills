@@ -10,6 +10,7 @@ rules:
     pattern-either:
       - pattern: 'eval(...)'
       - pattern: 'new Function(...)'
+      - pattern: 'Function(...)'
       - pattern: 'setTimeout("...", ...)'
       - pattern: 'setInterval("...", ...)'
 
@@ -19,50 +20,73 @@ rules:
     message: A shell runs a command built at runtime, so input can add its own commands. Use execFile or spawn with an argument array and no shell option.
     patterns:
       - pattern-either:
-          - pattern-inside: |
-              $CP = require("$MOD")
-              ...
-          - pattern-inside: |
-              import * as $CP from "$MOD"
-              ...
-          - pattern-inside: |
-              import $CP from "$MOD"
-              ...
-          - pattern-inside: |
-              import { $IMPORTED } from "$MOD"
-              ...
-          - pattern-inside: |
-              const { $IMPORTED } = require("$MOD")
-              ...
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      $CP = require("$MOD")
+                      ...
+                  - pattern-inside: |
+                      import * as $CP from "$MOD"
+                      ...
+                  - pattern-inside: |
+                      import $CP from "$MOD"
+                      ...
+              - pattern-either:
+                  - patterns:
+                      - pattern-either:
+                          - pattern: '$CP.exec($CMD, ...)'
+                          - pattern: '$CP.execSync($CMD, ...)'
+                      - pattern-not: '$CP.$F("...", ...)'
+                  - pattern: '$CP.$FN($C, $ARGS, {..., shell: true, ...})'
+          - patterns:
+              - pattern-either:
+                  - pattern-inside: |
+                      const { ..., $IMP, ... } = require("$MOD")
+                      ...
+                  - pattern-inside: |
+                      import { ..., $IMP, ... } from "$MOD"
+                      ...
+                  - pattern-inside: |
+                      const { ..., $IMP: $FN, ... } = require("$MOD")
+                      ...
+                  - pattern-inside: |
+                      import { ..., $IMP as $FN, ... } from "$MOD"
+                      ...
+              - pattern-either:
+                  - patterns:
+                      - pattern: '$FN($CMD, ...)'
+                      - pattern-not: '$FN("...", ...)'
+                      - metavariable-regex:
+                          metavariable: $IMP
+                          regex: ^(exec|execSync)$
+                  - pattern: '$FN($C, $ARGS, {..., shell: true, ...})'
+          - patterns:
+              - pattern-either:
+                  - pattern: 'require("$MOD").exec($CMD, ...)'
+                  - pattern: 'require("$MOD").execSync($CMD, ...)'
+                  - pattern: 'require("$MOD").$FN($C, $ARGS, {..., shell: true, ...})'
+              - pattern-not: 'require("$MOD").$F("...", ...)'
       - metavariable-regex:
           metavariable: $MOD
           regex: ^(node:)?child_process$
-      - pattern-either:
-          - patterns:
-              - pattern-either:
-                  - pattern: '$CP.exec($CMD, ...)'
-                  - pattern: '$CP.execSync($CMD, ...)'
-                  - pattern: 'exec($CMD, ...)'
-                  - pattern: 'execSync($CMD, ...)'
-              - pattern-not: '$CP.exec("...", ...)'
-              - pattern-not: '$CP.execSync("...", ...)'
-              - pattern-not: 'exec("...", ...)'
-              - pattern-not: 'execSync("...", ...)'
-          - pattern: '$CP.$FN($C, $ARGS, {..., shell: true, ...})'
-          - pattern: '$FN($C, $ARGS, {..., shell: true, ...})'
 
   - id: js-sql-built-from-strings
     languages: [javascript, typescript]
     severity: ERROR
     message: SQL is built by joining strings, so input can change the query. Pass values as parameters ($1 or ?) or use the query builder.
-    patterns:
+    mode: taint
+    pattern-sources:
       - pattern-either:
-          - pattern: '$DB.$QUERY(`...${$X}...`, ...)'
-          - pattern: '$DB.$QUERY("..." + $X + ..., ...)'
-          - pattern: '$DB.$QUERY($Y + "...", ...)'
-      - metavariable-regex:
-          metavariable: $QUERY
-          regex: ^(query|execute|raw|unsafe|\$queryRawUnsafe|\$executeRawUnsafe|exec)$
+          - pattern: '`...${$X}...`'
+          - pattern: '"..." + $X'
+          - pattern: '$X + "..."'
+    pattern-sinks:
+      - patterns:
+          - pattern: '$DB.$QUERY($Q, ...)'
+          - focus-metavariable: $Q
+          - metavariable-regex:
+              metavariable: $QUERY
+              regex: ^(query|execute|raw|unsafe|\$queryRawUnsafe|\$executeRawUnsafe|exec)$
 
   - id: js-html-from-data
     languages: [javascript, typescript]
@@ -85,6 +109,7 @@ rules:
     message: TLS certificate checks are off, so anyone on the network can read and change this traffic. Remove the option and fix the certificate instead.
     pattern-either:
       - pattern: "{..., rejectUnauthorized: false, ...}"
+      - pattern: "{..., rejectUnauthorized: 0, ...}"
       - pattern: 'process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0"'
       - pattern: 'process.env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"'
 
@@ -105,7 +130,6 @@ rules:
           - pattern: '$SCHEMA.parse(...)'
           - pattern: '$SCHEMA.safeParse(...)'
           - pattern: 'path.basename(...)'
-          - pattern: 'String(...)'
           - pattern: 'Number(...)'
           - pattern: 'parseInt(...)'
     pattern-sinks:
@@ -143,6 +167,7 @@ rules:
     message: A shell runs a command built at runtime, so input can add its own commands. Pass an argument list to subprocess without shell=True.
     pattern-either:
       - pattern: 'subprocess.$FN(..., shell=True, ...)'
+      - pattern: 'subprocess.$FN(..., shell=1, ...)'
       - patterns:
           - pattern-either:
               - pattern: 'os.system($CMD)'
@@ -172,19 +197,25 @@ rules:
     languages: [python]
     severity: ERROR
     message: SQL is built by joining strings, so input can change the query. Pass values as parameters (cursor.execute(sql, params)) or use the ORM.
-    patterns:
+    mode: taint
+    pattern-sources:
       - pattern-either:
-          - pattern: '$C.$EXEC(f"...", ...)'
-          - pattern: '$C.$EXEC("..." % $X, ...)'
-          - pattern: '$C.$EXEC("...".format(...), ...)'
-          - pattern: '$C.$EXEC("..." + $X, ...)'
-          - pattern: '$C.$EXEC($X + "...", ...)'
-          - pattern: 'text(f"...")'
-          - pattern: 'text("..." % $X)'
-          - pattern: 'text("...".format(...))'
-      - metavariable-regex:
-          metavariable: $EXEC
-          regex: ^(execute|executemany|executescript|raw|exec_driver_sql)$
+          - pattern: 'f"..."'
+          - pattern: '"..." % $X'
+          - pattern: '"...".format(...)'
+          - pattern: '"..." + $X'
+          - pattern: '$X + "..."'
+    pattern-sinks:
+      - pattern-either:
+          - patterns:
+              - pattern: '$C.$EXEC($Q, ...)'
+              - focus-metavariable: $Q
+              - metavariable-regex:
+                  metavariable: $EXEC
+                  regex: ^(execute|executemany|executescript|raw|exec_driver_sql)$
+          - patterns:
+              - pattern: 'text($Q)'
+              - focus-metavariable: $Q
 
   - id: py-tls-check-off
     languages: [python]
@@ -192,6 +223,7 @@ rules:
     message: TLS certificate checks are off, so anyone on the network can read and change this traffic. Remove the option and fix the certificate instead.
     pattern-either:
       - pattern: '$HTTP.$METHOD(..., verify=False, ...)'
+      - pattern: '$HTTP.$METHOD(..., verify=0, ...)'
       - pattern: 'ssl._create_unverified_context(...)'
 
   - id: py-token-check-off
@@ -200,6 +232,7 @@ rules:
     message: The token is decoded without checking its signature, so anyone can forge it. Call jwt.decode with the key and an explicit algorithms list.
     pattern-either:
       - pattern: 'jwt.decode(..., options={..., "verify_signature": False, ...}, ...)'
+      - pattern: 'jwt.decode(..., options={..., "verify_signature": 0, ...}, ...)'
       - pattern: 'jwt.decode(..., verify=False, ...)'
       - pattern: 'jwt.decode(..., algorithms=[..., "none", ...], ...)'
 
@@ -207,7 +240,9 @@ rules:
     languages: [python]
     severity: ERROR
     message: The debug server lets anyone who reaches it run code. Turn debug off and read it from config for local runs only.
-    pattern: '$APP.run(..., debug=True, ...)'
+    pattern-either:
+      - pattern: '$APP.run(..., debug=True, ...)'
+      - pattern: '$APP.run(..., debug=1, ...)'
 
   - id: py-insecure-tempfile
     languages: [python]

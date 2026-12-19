@@ -10,7 +10,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 AGENT = ROOT / "templates/agent-env/scripts/agent"
 SCRIPT = AGENT / "security_scan.py"
-KIT_TOOLS = [ROOT / ".agent/tools/bin", ROOT / ".agent/tools/venv/bin"]
+TOOLS_HOME = Path(os.environ.get("AGENT_TOOLS_DIR") or Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "agent-kit-tools")
+KIT_TOOLS = [TOOLS_HOME / "bin", TOOLS_HOME / "venv/bin"]
 TOOL_PATH = os.pathsep.join([*map(str, KIT_TOOLS), os.environ.get("PATH", "")])
 TOKEN = "gh" + "p_" + "Zq8RkW2mXv7LpT4nYc9HbJd3FsAe6GuKoNi1"
 
@@ -36,9 +37,8 @@ class Repo:
         sh(self.dir, "git", "config", "user.email", "t@example.com")
         sh(self.dir, "git", "config", "user.name", "t")
         if rules:
-            target = self.dir / ".agent/security/semgrep"
-            target.mkdir(parents=True)
-            shutil.copy(ROOT / "templates/agent-env/.agent/security/semgrep/kit-web.yml", target)
+            shutil.copytree(ROOT / "templates/agent-env/.agent/security", self.dir / ".agent/security")
+        self.tools = Path(tempfile.mkdtemp())
 
     def write(self, path, text):
         target = self.dir / path
@@ -55,7 +55,7 @@ class Repo:
         return self
 
     def run(self, *args, base="main", path=TOOL_PATH):
-        env = {**os.environ, "AGENT_BASE": base, "PATH": path}
+        env = {**os.environ, "AGENT_BASE": base, "PATH": path, "AGENT_TOOLS_DIR": str(self.tools)}
         return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.dir, env=env, capture_output=True, text=True, check=False)
 
 
@@ -69,16 +69,10 @@ class AddedLinesTests(unittest.TestCase):
         )
         self.assertEqual(scan_base.added_lines(diff), {"a.py": {2, 3, 4}, "sp ace/é.py": {1}, "b.py": set()})
 
-    def test_blocking_keeps_only_findings_on_added_lines(self):
-        results = [
-            {"path": "./a.py", "start": {"line": 2}, "end": {"line": 2}},
-            {"path": "./a.py", "start": {"line": 9}, "end": {"line": 9}},
-            {"path": "./b.py", "start": {"line": 1}, "end": {"line": 3}},
-        ]
-        keep, older = scan.blocking(results, {"a.py": {2}, "b.py": {3}})
-        self.assertEqual([(r["path"], r["start"]["line"]) for r in keep], [("a.py", 2), ("b.py", 1)])
-        self.assertEqual(older, 1)
-        self.assertEqual(len(scan.blocking(results, None)[0]), 3)
+    def test_unquote_keeps_utf8_and_escapes(self):
+        self.assertEqual(scan_base.unquote('"caf\\303\\251\\"x/y\\ty.py"'), 'café"x/y\ty.py')
+        self.assertEqual(scan_base.unquote("plain.py"), "plain.py")
+
 
 
 class FailClosedTests(unittest.TestCase):
@@ -95,6 +89,24 @@ class FailClosedTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1)
         self.assertIn("no base branch found", run.stdout)
 
+    def test_scanner_inside_the_repo_is_refused(self):
+        repo = Repo().branch()
+        repo.write("bin/semgrep", "#!/bin/sh\necho '{\"results\": [], \"errors\": []}'\n")
+        os.chmod(repo.dir / "bin/semgrep", 0o755)
+        repo.write("a.py", "os.system(input())\n")
+        run = repo.run("sast", path=f"{repo.dir}/bin:/usr/bin:/bin")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("refusing", run.stdout)
+
+    def test_gitleaks_error_is_not_reported_as_a_secret(self):
+        repo = Repo().branch()
+        repo.write("a.py", "x = 1\n")
+        fake(repo, "gitleaks", 1)
+        run = repo.run("secrets", path="/usr/bin:/bin")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("gitleaks could not scan", run.stdout)
+        self.assertNotIn("rotate", run.stdout)
+
     def test_bad_usage(self):
         self.assertEqual(Repo().run("audit", "--full").returncode, 2)
         self.assertEqual(Repo().run("nope").returncode, 2)
@@ -109,6 +121,28 @@ class SastTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn("app.py:2: py-shell-command", run.stdout)
 
+    def test_nosemgrep_does_not_hide_a_finding(self):
+        repo = Repo().branch()
+        repo.write("app.py", "eval(x)  # nosemgrep\n")
+        self.assertEqual(repo.run("sast").returncode, 1)
+
+    def test_removing_a_sanitizer_above_an_old_sink_blocks(self):
+        repo = Repo()
+        repo.write("app.js", "app.get('/f', (req, res) => {\n  const p = path.basename(req.query.f);\n  res.sendFile(p);\n});\n")
+        repo.branch()
+        repo.write("app.js", "app.get('/f', (req, res) => {\n  const p = req.query.f;\n  res.sendFile(p);\n});\n")
+        run = repo.run("sast")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("js-request-to-dangerous-sink", run.stdout)
+
+    def test_large_and_non_ascii_files_are_scanned(self):
+        repo = Repo().branch()
+        repo.write("big.py", "x = 1\n" * 200000 + "eval(x)\n")
+        repo.write('caf\u00e9"x/y.py', "eval(x)\n")
+        run = repo.run("sast")
+        self.assertIn("big.py:200001", run.stdout)
+        self.assertIn('café"x/y.py:1', run.stdout)
+
     def test_old_finding_on_untouched_line_does_not_block(self):
         repo = Repo()
         repo.write("app.py", "eval(x)\n")
@@ -117,7 +151,7 @@ class SastTests(unittest.TestCase):
         repo.commit()
         run = repo.run("sast")
         self.assertEqual(run.returncode, 0, run.stdout)
-        self.assertIn("1 older finding(s)", run.stdout)
+        self.assertIn("1 finding(s) already on main", run.stdout)
         self.assertEqual(repo.run("sast", "--full").returncode, 1)
 
     def test_no_rules_fails(self):
@@ -163,6 +197,44 @@ class SecretsTests(unittest.TestCase):
         self.assertEqual(run.returncode, 1, run.stdout)
         self.assertIn("found a secret in uncommitted", run.stdout)
 
+    def test_inline_allow_marker_fails(self):
+        repo = Repo().branch()
+        repo.write("a.json", '{"t": "x", "note": "gitleaks' + ':allow"}\n')
+        run = repo.run("secrets")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("inline gitleaks allow marker", run.stdout)
+
+    def test_branch_gitleaks_config_is_ignored_and_kit_config_is_required(self):
+        repo = Repo().branch()
+        repo.write(".gitleaks.toml", '[extend]\nuseDefault = true\n[allowlist]\npaths = [".*"]\n')
+        repo.write("app.py", f'T = "{TOKEN}"\n')
+        self.assertEqual(repo.run("secrets").returncode, 1)
+        (repo.dir / ".agent/security/gitleaks.toml").unlink()
+        run = repo.run("secrets")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("gitleaks.toml is missing", run.stdout)
+
+    def test_secret_in_a_merge_commit_fails(self):
+        repo = Repo().branch()
+        sh(repo.dir, "git", "checkout", "-q", "-b", "side")
+        repo.write("side.txt", "x\n")
+        repo.commit("side")
+        sh(repo.dir, "git", "checkout", "-q", "feature")
+        sh(repo.dir, "git", "merge", "-q", "--no-ff", "--no-commit", "side")
+        repo.write("deploy.py", f'T = "{TOKEN}"\n')
+        sh(repo.dir, "git", "add", "-A")
+        sh(repo.dir, "git", "commit", "-q", "-m", "merge")
+        run = repo.run("secrets")
+        self.assertEqual(run.returncode, 1, run.stdout)
+
+    def test_secret_in_a_binary_file_fails(self):
+        repo = Repo().branch()
+        (repo.dir / "prod.env").write_bytes(f"TOKEN={TOKEN}\n\0".encode())
+        repo.commit()
+        run = repo.run("secrets")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("binary file prod.env", run.stdout)
+
     def test_secret_already_on_base_is_left_to_full_scan(self):
         repo = Repo()
         repo.write("old.py", f'T = "{TOKEN}"\n')
@@ -171,10 +243,16 @@ class SecretsTests(unittest.TestCase):
         self.assertEqual(repo.run("secrets", "--full").returncode, 1)
 
 
+def fake(repo, name, code):
+    target = repo.tools / "bin" / name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(f"#!/bin/sh\necho \"$0 $*\"\nexit {code}\n")
+    os.chmod(target, 0o755)
+
+
 class AuditTests(unittest.TestCase):
     def fake(self, repo, name, code):
-        repo.write(f".agent/tools/bin/{name}", f"#!/bin/sh\necho \"$0 $*\"\nexit {code}\n")
-        os.chmod(repo.dir / f".agent/tools/bin/{name}", 0o755)
+        fake(repo, name, code)
 
     def test_vulnerable_requirements_fail_and_clean_pass(self):
         repo = Repo()

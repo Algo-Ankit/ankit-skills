@@ -1,7 +1,12 @@
 #!/usr/bin/env bash
 # Installs the security scanners agent-check uses, at pinned versions, into
-# .agent/tools/ (gitignored). Checksums are verified before anything runs.
+# a cache outside the repo (AGENT_TOOLS_DIR, default ~/.cache/agent-kit-tools),
+# so a branch cannot ship its own scanner. The gitleaks download is checked
+# against its release checksum; Semgrep, pip-audit and every package they need
+# install only from scanner-pins.lock, each pinned by hash.
 # CI calls this from .github/actions/agent-setup; run it once locally too.
+# Regenerate the lock after a bump:
+#   uv pip compile --universal --generate-hashes --python-version 3.10 --no-header --no-annotate <(printf 'semgrep==X\npip-audit==Y\n') -o scripts/agent/scanner-pins.lock
 # Bump the pins on the schedule in docs/agent-env/SECURITY-SCANS.md.
 set -euo pipefail
 
@@ -10,8 +15,12 @@ SEMGREP_VERSION="1.190.0"
 PIP_AUDIT_VERSION="2.10.1"
 GOVULNCHECK_VERSION="v1.1.4"
 
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 root="$(git rev-parse --show-toplevel)"
-dest="$root/.agent/tools"
+dest="${AGENT_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/agent-kit-tools}"
+case "$(cd "$(dirname "$dest")" 2>/dev/null && pwd)/" in
+  "$root"/*) echo "install-scanners: AGENT_TOOLS_DIR must be outside the repo" >&2; exit 1 ;;
+esac
 mkdir -p "$dest/bin"
 
 case "$(uname -s)-$(uname -m)" in
@@ -36,9 +45,9 @@ fi
 
 if [ "$(version_of "$dest/venv/bin/semgrep" --version)" != "$SEMGREP_VERSION" ] \
     || [ "$(version_of "$dest/venv/bin/pip-audit" --version)" != "pip-audit $PIP_AUDIT_VERSION" ]; then
-  python3 -m venv "$dest/venv"
+  python3 -m venv --clear "$dest/venv"
   "$dest/venv/bin/python" -m pip install --quiet --disable-pip-version-check \
-    "semgrep==$SEMGREP_VERSION" "pip-audit==$PIP_AUDIT_VERSION"
+    --require-hashes --no-deps --only-binary :all: -r "$here/scanner-pins.lock"
 fi
 
 if [ -n "$(git -C "$root" ls-files -- go.mod '*/go.mod')" ]; then
@@ -49,4 +58,4 @@ if [ -n "$(git -C "$root" ls-files -- go.mod '*/go.mod')" ]; then
   fi
 fi
 
-echo "install-scanners: gitleaks $GITLEAKS_VERSION, semgrep $SEMGREP_VERSION, pip-audit $PIP_AUDIT_VERSION in .agent/tools"
+echo "install-scanners: gitleaks $GITLEAKS_VERSION, semgrep $SEMGREP_VERSION, pip-audit $PIP_AUDIT_VERSION in $dest"

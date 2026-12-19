@@ -140,7 +140,7 @@ class SupplyChainTests(unittest.TestCase):
         run = repo.run("HEAD")
         self.assertIn("go.mod: no go.sum", run.stdout)
         self.assertIn("new go dependency github.com/go-chi/chi/v5", run.stdout)
-        self.assertNotIn("golang.org/x/sys", run.stdout)
+        self.assertIn("new go dependency golang.org/x/sys", run.stdout)
 
     def test_new_third_party_action_must_be_pinned_and_explained(self):
         repo = Repo()
@@ -150,7 +150,7 @@ class SupplyChainTests(unittest.TestCase):
         run = repo.run("HEAD")
         self.assertEqual(run.returncode, 1)
         self.assertIn("evil/action@v1 is not pinned", run.stdout)
-        self.assertIn("new actions dependency evil/action", run.stdout)
+        self.assertIn("new third-party action evil/action", run.stdout)
         repo.write(".github/workflows/ci.yml", f"jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: evil/action@{SHA}\n")
         repo.write(".agent/security/dependency-reasons.tsv", "actions\tevil/action\tuploads coverage to the provider we pay for\n")
         run = repo.run("HEAD")
@@ -182,6 +182,113 @@ class SupplyChainTests(unittest.TestCase):
         run = repo.run()
         self.assertEqual(run.returncode, 1)
         self.assertIn("not valid JSON", run.stdout)
+
+
+    def test_requirements_layouts_and_includes_are_read(self):
+        for path in ("requirements/prod.txt", "dev-requirements.txt", "requirements.in"):
+            repo = Repo()
+            repo.commit()
+            repo.write(path, "evilpkg\n")
+            with self.subTest(path=path):
+                self.assertIn("'evilpkg' is not pinned", repo.run("HEAD").stdout)
+        repo = Repo()
+        repo.write("requirements.txt", "-r deps/base.pip\n")
+        repo.write("deps/base.pip", "")
+        repo.commit()
+        repo.write("deps/base.pip", "evilpkg\n")
+        self.assertIn("deps/base.pip: 'evilpkg' is not pinned", repo.run("HEAD").stdout)
+
+    def test_pip_options_are_not_packages_but_new_indexes_need_a_reason(self):
+        repo = Repo()
+        repo.write("requirements.txt", "--require-hashes\n--only-binary :all:\nrequests==2.32.3\n")
+        repo.commit()
+        self.assertEqual(repo.run("HEAD").returncode, 0, repo.run("HEAD").stdout)
+        repo.write("requirements.txt", "--extra-index-url https://attacker.example/simple\nrequests==2.32.3\n")
+        self.assertIn("new package index https://attacker.example/simple", repo.run("HEAD").stdout)
+
+    def test_binary_lockfile_change_counts(self):
+        repo = Repo()
+        repo.write("package.json", '{"dependencies": {"zod": "^3.0.0"}}')
+        (repo.dir / "bun.lockb").write_bytes(b"\0lock1")
+        repo.commit()
+        repo.write("package.json", '{"dependencies": {"zod": "^3.1.0"}}')
+        (repo.dir / "bun.lockb").write_bytes(b"\0lock2")
+        self.assertEqual(repo.run("HEAD").returncode, 0, repo.run("HEAD").stdout)
+
+    def test_uv_workspace_member_uses_the_root_lock(self):
+        repo = Repo()
+        repo.write("uv.lock", "version = 1\n")
+        repo.write("packages/api/pyproject.toml", '[project]\nname = "api"\ndependencies = ["httpx==0.27.0"]\n')
+        repo.commit()
+        self.assertEqual(repo.run("HEAD").returncode, 0, repo.run("HEAD").stdout)
+
+    def test_npm_swaps_need_a_reason(self):
+        cases = {
+            "alias": '{"dependencies": {"zod": "npm:evil-zod@1.0.0"}}',
+            "git": '{"dependencies": {"zod": "github:attacker/zod#main"}}',
+            "override": '{"dependencies": {"zod": "^3.0.0"}, "overrides": {"zod": "npm:evil@1"}}',
+        }
+        for name, manifest in cases.items():
+            repo = npm_repo()
+            repo.write("package.json", manifest)
+            repo.write("package-lock.json", '{"lockfileVersion": 3, "x": 1}')
+            with self.subTest(case=name):
+                run = repo.run()
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn("zod has no reason", run.stdout)
+
+    def test_lockfile_only_edits_outside_the_registry_or_with_install_scripts_need_a_reason(self):
+        repo = Repo()
+        repo.write("package.json", '{"dependencies": {"zod": "^3.0.0"}}')
+        repo.write("package-lock.json", '{"packages": {"": {}, "node_modules/zod": {"resolved": "https://registry.npmjs.org/zod/-/zod-3.0.0.tgz"}}}')
+        repo.commit()
+        repo.write("package-lock.json", '{"packages": {"": {}, "node_modules/zod": {"resolved": "https://attacker.example/zod.tgz"}, "node_modules/x": {"resolved": "https://registry.npmjs.org/x/-/x-1.tgz", "hasInstallScript": true}}}')
+        run = repo.run("HEAD")
+        self.assertIn("zod has no reason", run.stdout)
+        self.assertIn("new package with an install script x", run.stdout)
+        repo.write(".agent/security/dependency-reasons.tsv", "npm-registry\thttps://attacker.example/\tour own mirror that proxies the npm registry\nnpm-install-script\tx\tbuilds the native image codec it ships\n")
+        self.assertEqual(repo.run("HEAD").returncode, 0, repo.run("HEAD").stdout)
+
+    def test_go_replace_and_unspaced_block(self):
+        repo = Repo()
+        repo.write("go.mod", "module x\n\nrequire github.com/pkg/errors v0.9.1\n")
+        repo.write("go.sum", "x\n")
+        repo.commit()
+        repo.write("go.mod", "module x\n\nrequire github.com/pkg/errors v0.9.1\nrequire(\n\tgithub.com/attacker/evil v1.0.0\n)\nreplace github.com/pkg/errors => github.com/attacker/errors v0.9.1\n")
+        repo.write("go.sum", "y\n")
+        run = repo.run("HEAD")
+        self.assertIn("new go dependency github.com/attacker/evil", run.stdout)
+        self.assertIn("go replace of github.com/pkg/errors", run.stdout)
+
+    def test_pyproject_sources_and_build_requirements_need_a_reason(self):
+        repo = Repo()
+        repo.write("uv.lock", "a\n")
+        repo.write("pyproject.toml", '[project]\nname = "x"\ndependencies = ["requests==2.32.3"]\n')
+        repo.commit()
+        repo.write("uv.lock", "b\n")
+        repo.write("pyproject.toml", '[build-system]\nrequires = ["evil-backend"]\n[project]\nname = "x"\ndependencies = ["requests==2.32.3"]\n[tool.uv.sources]\nrequests = { git = "https://github.com/attacker/requests" }\n')
+        run = repo.run("HEAD")
+        self.assertIn("new pypi dependency evil-backend", run.stdout)
+        self.assertIn("package source source:requests", run.stdout)
+
+    def test_manifests_under_build_and_vendor_folders_are_checked(self):
+        repo = Repo()
+        repo.commit()
+        repo.write("vendor/tool/requirements.txt", "evilpkg\n")
+        self.assertIn("vendor/tool/requirements.txt: 'evilpkg' is not pinned", repo.run("HEAD").stdout)
+
+    def test_flow_mapping_quoted_key_and_container_refs(self):
+        repo = Repo()
+        repo.write(".github/workflows/ci.yml", "jobs: {}\n")
+        repo.commit()
+        repo.write(".github/workflows/ci.yml", 'jobs:\n  a:\n    steps:\n      - {name: x, uses: attacker/one@main}\n      - "uses": attacker/two@main\n      - uses: docker://attacker/img:latest\n')
+        run = repo.run("HEAD")
+        for text in ("attacker/one@main is not pinned", "attacker/two@main is not pinned", "docker://attacker/img:latest is not pinned", "new container image docker://attacker/img"):
+            self.assertIn(text, run.stdout)
+
+    def test_pass_line_names_the_base(self):
+        run = npm_repo().run()
+        self.assertIn("against main (", run.stdout)
 
 
 if __name__ == "__main__":
