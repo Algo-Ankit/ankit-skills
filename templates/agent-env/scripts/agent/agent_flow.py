@@ -30,7 +30,7 @@ PROTECTED_PREFIXES = (".github/", "scripts/agent/", ".claude/", ".agent/setup", 
 PROTECTED_NAMES = ("/.gitattributes", "/CLAUDE.md", "/CLAUDE.local.md", "/AGENTS.md", "/GEMINI.md", "/.agent/project.md")
 PROTECTED_LOWER = tuple(p.lower() for p in PROTECTED_PREFIXES)
 NAMES_LOWER = tuple(n.lower() for n in PROTECTED_NAMES)
-NO_DELETIONS = (".agent/checks", ".agent/banned-patterns.tsv")
+NO_DELETIONS = (".agent/checks", ".agent/banned-patterns.tsv", ".agent/required-checks", ".agent/sensitive-paths")
 
 
 def blockers(body: str | None) -> set[int]:

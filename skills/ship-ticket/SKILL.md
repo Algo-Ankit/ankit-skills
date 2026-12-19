@@ -5,7 +5,21 @@ description: Ship one ticket from code to a reviewed draft PR. Acceptance criter
 
 # Ship a Ticket
 
-Inputs: a ticket ID and the repo (default: this one). Read AGENTS.md, `.agent/project.md` and the ticket in `.claude/TICKETS.md` (or its issue). You own the ticket from code to PR, including reviewing your own work. Use the strongest model you have for the build and for both reviewers (Opus in Claude Code).
+Inputs: a ticket ID and the repo (default: this one). Read AGENTS.md, `.agent/project.md` and the ticket in `.claude/TICKETS.md` (or its issue). You own the ticket from code to PR, including reviewing your own work.
+
+## Models and usage: scripts decide, review stays strong
+Scripts are free; model turns cost. agent-check and `review_gate.py` decide everything a tool can, and each agent gets one sharp task with only the context it needs.
+
+| Role | Model (Claude) | Gets only |
+| --- | --- | --- |
+| Reviewers, every round | Opus, a fresh one each round | ticket, diff, one checklist, findings form |
+| Owner: build and fix | `review_gate.py route` decides: Sonnet, or Opus when a changed path is in `.agent/sensitive-paths` | ticket, AGENTS.md, files found by graph or `rg -l` |
+| Fixing one finding | `review_gate.py route --finding <ID>`: Opus for Critical, security, your corrections, sensitive files, or a fix reopened once | the finding's `fix`, `file:line` and failing test |
+
+- Reviewers write the exact fix, so the builder only applies it.
+- Round 2 and 3 re-review only the kinds the verdict names, with only the fix diff. A round with a green gate and no findings ends the loop.
+- Run the one failing check while fixing, then agent-check once before the verdict. Never paste whole files, logs or old rounds into an agent.
+- Other agent tools: same roles, their large model for reviewers.
 
 If `.agent/project.md` still shows `{{...}}`, ask the human once for the missing values and fill them in.
 
@@ -22,20 +36,25 @@ Fix each mistake at the highest layer that can stop it coming back:
 4. Review: the loop below, then the human.
 5. Verification: run the real flow and attach proof (commands, responses, test names).
 
+`G=python3 scripts/agent/review_gate.py` below.
+
 ## Build
+0. Pick the builder model: `rg -l <ticket terms> | $G route` (the files the ticket will touch). Use what it prints; again at fix time with `git diff --name-only origin/<default>...HEAD | $G route`.
 1. Branch off the default branch: `<ticket-id-lowercase>-<short-slug>`.
 2. Write the acceptance criteria and edge cases first: empty and maximum input, duplicate or retried request, two writers at once, another tenant's id, an unauthorised user, an AI agent attempting a sensitive write.
 3. If behaviour, money or a sensitive write is unclear, ask before building. With no one there, pick the safest choice and ask in the PR.
 4. Failing tests first, then the code. No new comments.
 
 ## Self-review loop, before the PR
-1. `bash scripts/agent/agent-check.sh` is green. Commit.
-2. Two reviewers, each a fresh subagent that sees only the ticket, `git diff origin/<default>...HEAD` and one checklist: `.agent/checklists/quality.md` or `.agent/checklists/security.md` (with project.md). They never edit. Without subagents, do two separate passes and say so in the PR.
-3. Each finding gets Critical, High, Medium or Low, file:line and how it breaks. For each real Critical, High or Medium: a failing test, a fix at the cause, and the check that would have caught it (correction-to-check).
-4. Run the checks again and review only the new commits (`git diff <last-reviewed>..HEAD`). At most 3 rounds, until no Critical, High or Medium is left. If one is still open, keep the PR draft and say so.
+Scripts decide, not you.
+1. Commit, then `bash scripts/agent/agent-check.sh` until green on that commit (it records HEAD and whether the tree is clean).
+2. Round 1: two fresh reviewers, each given only the ticket, `git diff origin/<default>...HEAD`, one checklist (`.agent/checklists/quality.md` or `security.md` with project.md) and `.agent/checklists/findings-form.md`. Rounds 2 and 3: a fresh reviewer only for each kind the verdict names, given only the diff since that kind last reviewed (the verdict prints it) and the findings it closes. Each writes `.agent/review/r<N>-<name>.json` and never edits. Light mode: one `combined` reviewer with both checklists.
+3. `$G add .agent/review/r<N>-<name>.json --head "$(git rev-parse HEAD)"` for each. It refuses a malformed form or a finding without a fix, and drops findings without evidence.
+4. For each Critical, High or Medium, on the model `$G route --finding <ID>` names: apply the `fix` test-first, then the check that stops it coming back (correction-to-check), then `$G resolve <ID> fixed --check <path>::<name> --mechanism test|type|lint|banned-pattern|check-step`. Not real: `$G resolve <ID> rejected --reason "<why, with file:line>"`; a fresh reviewer must confirm it. A user correction at any time: `$G correct "<their words>"`, handled the same way; only the user can drop it.
+5. Commit, rerun agent-check, then `$G verdict --head "$(git rev-parse HEAD)" --body .agent/evidence/pr.md --write`. It prints `Verdict:` and writes the scorecard into the PR body. "needs changes" lists exactly what is missing: do that, back to step 2. After round 3, "blocked" keeps the PR draft and asks the human.
 
 ## PR
 - One draft PR into the default branch, title starting with the ticket ID.
-- Body: check summary, proof it works, rounds run, findings fixed, findings rejected with reasons, Low findings left, open questions about behaviour, money or sensitive writes.
+- Body: `.agent/evidence/pr.md` with the Evidence section (prove-it), the review-gate scorecard, and open questions about behaviour, money or sensitive writes. Open it only after the verdict says ready for you, or blocked with the question.
 - Never merge, force-push or deploy unless the human says so for this PR.
 - In an interactive run, set the ticket's row in `.claude/TICKETS.md` to in-review with the PR link. Unattended runs leave that file alone.

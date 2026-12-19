@@ -1,7 +1,9 @@
+import io
 import importlib.util
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 SPEC = importlib.util.spec_from_file_location(
@@ -133,6 +135,38 @@ class StdinPathTests(unittest.TestCase):
 
     def test_empty_stdin_means_no_files(self):
         self.assertEqual(guard.paths_from_stdin("", Path(".")), [])
+
+
+class SizeTests(unittest.TestCase):
+    def test_flags_source_files_over_the_limit_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "big.ts").write_text("x\n" * 401)
+            (root / "ok.py").write_text("x\n" * 400)
+            (root / "notes.md").write_text("x\n" * 900)
+            files = [root / n for n in ("big.ts", "ok.py", "notes.md")]
+            found = guard.find_oversized(files, root, 400)
+            self.assertEqual(len(found), 1)
+            self.assertTrue(found[0].startswith("big.ts: 401 lines"))
+
+    def test_exclude_glob_skips_listed_debt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "legacy").mkdir()
+            (root / "legacy/old.go").write_text("x\n" * 500)
+            self.assertEqual(guard.find_oversized([root / "legacy/old.go"], root, 400, ("legacy/*",)), [])
+
+    def test_covers_web_and_sql_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for name in ("a.vue", "b.php", "c.svelte", "d.sql", "e.css"):
+                (root / name).write_text("x\n" * 401)
+            self.assertEqual(len(guard.find_oversized(sorted(root.iterdir()), root, 400)), 5)
+
+    def test_unknown_flag_or_bad_number_is_a_usage_error(self):
+        with mock.patch("sys.stdin", io.StringIO("")):
+            self.assertEqual(guard.main(["size", "--max-line", "400"]), 2)
+            self.assertEqual(guard.main(["size", "--max-lines", "lots"]), 2)
 
 
 if __name__ == "__main__":

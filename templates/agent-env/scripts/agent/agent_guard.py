@@ -3,6 +3,7 @@
 banned   [paths...]  Fail on any line matching a rule in .agent/banned-patterns.tsv.
 banned --stdin       Same, for the NUL-separated paths on stdin (git ls-files -z -co --exclude-standard).
 comments [--exclude GLOB ...]  Read a unified diff on stdin and fail on newly added comment lines.
+size [--max-lines N] [--exclude GLOB ...]  Fail on source files (NUL-separated paths on stdin) over N lines (default 400).
 
 Plain standard library only: no subprocess, no network.
 """
@@ -20,6 +21,7 @@ RULES_FILE = Path(".agent/banned-patterns.tsv")
 SKIP_DIRS = {".git", "node_modules", "dist", "build", ".venv", "venv", "vendor", ".agent", "__pycache__", ".next"}
 HASH_COMMENT = {".py", ".rb", ".sh", ".bash"}
 SLASH_COMMENT = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".swift", ".c", ".h", ".cc", ".cpp", ".cs", ".scala", ".dart"}
+SOURCE_FILES = HASH_COMMENT | SLASH_COMMENT | {".php", ".vue", ".svelte", ".html", ".css", ".scss", ".sql", ".ex", ".exs", ".lua", ".pl"}
 ALLOWED_MARKERS = ("noqa", "type: ignore", "pyright:", "eslint-disable", "@ts-expect-error", "nolint", "#!", "SPDX-", "go:generate", "go:build", "pragma", "istanbul ignore", "prettier-ignore")
 
 
@@ -136,8 +138,35 @@ def find_new_comments(diff_text: str, exclude: tuple[str, ...] = ()) -> list[str
     return problems
 
 
+def find_oversized(files: list[Path], root: Path, max_lines: int, exclude: tuple[str, ...] = ()) -> list[str]:
+    problems = []
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        if path.suffix not in SOURCE_FILES or any(fnmatch.fnmatch(rel, g) for g in exclude):
+            continue
+        with path.open("rb") as handle:
+            count = sum(1 for _ in handle)
+        if count > max_lines:
+            problems.append(f"{rel}: {count} lines, limit {max_lines}. Split it by responsibility into smaller modules.")
+    return problems
+
+
+def options(args: list[str], allowed: set[str]) -> tuple[dict[str, str], list[str]]:
+    found: dict[str, str] = {}
+    exclude: list[str] = []
+    while args:
+        if args[0] not in allowed | {"--exclude"} or len(args) < 2:
+            raise ValueError(f"unknown option {args[0]}; allowed: {', '.join(sorted(allowed | {'--exclude'}))} VALUE")
+        if args[0] == "--exclude":
+            exclude.append(args[1])
+        else:
+            found[args[0]] = args[1]
+        args = args[2:]
+    return found, exclude
+
+
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in {"banned", "comments"}:
+    if not argv or argv[0] not in {"banned", "comments", "size"}:
         print(__doc__)
         return 2
     if argv[0] == "banned":
@@ -146,11 +175,21 @@ def main(argv: list[str]) -> int:
         root = Path.cwd()
         files = paths_from_stdin(sys.stdin.read(), root) if argv[1:] == ["--stdin"] else iter_files(root, argv[1:])
         problems = find_banned(parse_rules(RULES_FILE.read_text(encoding="utf-8")), files, root)
+    elif argv[0] == "size":
+        try:
+            found, exclude = options(argv[1:], {"--max-lines"})
+            limit = int(found.get("--max-lines", "400"))
+        except ValueError as err:
+            print(f"size: {err}", file=sys.stderr)
+            return 2
+        root = Path.cwd()
+        problems = find_oversized(paths_from_stdin(sys.stdin.read(), root), root, limit, tuple(exclude))
     else:
-        args, exclude = argv[1:], []
-        while args[:1] == ["--exclude"] and len(args) > 1:
-            exclude.append(args[1])
-            args = args[2:]
+        try:
+            _found, exclude = options(argv[1:], set())
+        except ValueError as err:
+            print(f"comments: {err}", file=sys.stderr)
+            return 2
         problems = find_new_comments(sys.stdin.read(), tuple(exclude))
     for problem in problems:
         print(problem)

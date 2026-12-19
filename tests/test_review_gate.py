@@ -1,0 +1,276 @@
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+from gate_fixtures import BODY, GREEN, HEAD, finding, gate, led, ledger_with, review
+
+
+class VerdictTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "tests").mkdir()
+        (self.root / "tests/cart.test.ts").write_text("it('rejects client price', () => {})\n")
+        (self.root / ".agent").mkdir()
+        (self.root / ".agent/checks").write_text("".join(f"{n}: run-{n}\n" for n in led.DEFAULT_REQUIRED))
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def decide(self, ledger, checks=GREEN, body=BODY, head=HEAD, required=led.DEFAULT_REQUIRED):
+        return gate.decide(ledger, checks, head, required, body, self.root)
+
+    def clean(self):
+        return ledger_with(review("quality"), review("security"))
+
+    def test_ready_when_green_reviewed_and_proven(self):
+        self.assertEqual(self.decide(self.clean())[0], "ready")
+
+    def test_light_mode_combined_review_is_enough(self):
+        self.assertEqual(self.decide(ledger_with(review("combined")))[0], "ready")
+
+    def test_missing_reviewer_needs_changes(self):
+        verdict, reasons = self.decide(ledger_with(review("quality")))
+        self.assertEqual(verdict, "changes")
+        self.assertTrue(any("security" in r for r in reasons))
+
+    def test_failed_or_missing_checks_need_changes(self):
+        for checks in ("", GREEN + "- FAIL: tests\n", GREEN.replace(HEAD, "b" * 40), GREEN.replace("dirty: no", "dirty: yes")):
+            with self.subTest(checks=checks[-30:]):
+                self.assertEqual(self.decide(self.clean(), checks=checks)[0], "changes")
+
+    def test_required_check_missing_needs_changes(self):
+        verdict, reasons = self.decide(self.clean(), checks=GREEN.replace("- ok: dead-code (1s)\n", ""))
+        self.assertEqual(verdict, "changes")
+        self.assertTrue(any("dead-code" in r for r in reasons))
+
+    def test_required_names_match_exactly(self):
+        self.assertEqual(gate.missing_required(["lint", "types"], ["lint", "types"]), [])
+        self.assertEqual(gate.missing_required(["py-lint", "lint-staged", "unlinted"], ["lint"]), ["lint"])
+
+    def test_one_step_cannot_stand_in_for_many(self):
+        self.assertEqual(gate.missing_required(["lint-types"], ["lint", "types"]), ["lint", "types"])
+
+    def test_open_medium_needs_changes_open_low_does_not(self):
+        ledger = ledger_with(review("quality", findings=[finding(rating="Medium")]), review("security"))
+        self.assertEqual(self.decide(ledger)[0], "changes")
+        ledger = ledger_with(review("quality", findings=[finding(rating="Low")]), review("security"))
+        self.assertEqual(self.decide(ledger)[0], "ready")
+
+    def test_open_high_after_three_rounds_is_blocked(self):
+        ledger = ledger_with(review("quality", 1, [finding()]), review("security", 1), review("quality", 2), review("quality", 3))
+        self.assertEqual(self.decide(ledger)[0], "blocked")
+
+    def test_fix_must_be_re_reviewed_by_a_fresh_round(self):
+        ledger = ledger_with(review("quality", 1, [finding()]), review("security", 1))
+        led.resolve(ledger, "Q1-1", "fixed", check="tests/cart.test.ts::rejects client price", mechanism="test")
+        self.assertEqual(self.decide(ledger)[0], "changes")
+        led.add(ledger, review("quality", 2), HEAD)
+        self.assertEqual(self.decide(ledger)[0], "ready")
+
+    def test_fix_is_re_reviewed_by_the_same_kind_of_reviewer(self):
+        ledger = ledger_with(review("quality", 1), review("security", 1, [finding()]))
+        led.resolve(ledger, "S1-1", "fixed", check="tests/cart.test.ts::rejects client price", mechanism="test")
+        led.add(ledger, review("quality", 2), HEAD)
+        self.assertEqual(self.decide(ledger)[0], "changes")
+        led.add(ledger, review("security", 2), HEAD)
+        self.assertEqual(self.decide(ledger)[0], "ready")
+
+    def test_fixed_check_must_exist(self):
+        ledger = ledger_with(review("quality", 1, [finding()]), review("security", 1))
+        led.resolve(ledger, "Q1-1", "fixed", check="tests/cart.test.ts::no such test", mechanism="test")
+        led.add(ledger, review("quality", 2), HEAD)
+        verdict, reasons = self.decide(ledger)
+        self.assertEqual(verdict, "changes")
+        self.assertTrue(any("Q1-1" in r for r in reasons))
+
+    def test_fixed_check_cannot_escape_the_repo(self):
+        ledger = ledger_with(review("quality", 1, [finding()]), review("security", 1))
+        with self.assertRaises(ValueError):
+            led.resolve(ledger, "Q1-1", "fixed", check="../outside.ts", mechanism="test")
+
+    def test_open_correction_needs_changes(self):
+        ledger = self.clean()
+        led.correct(ledger, "Use integer paise")
+        self.assertEqual(self.decide(ledger)[0], "changes")
+
+    def test_missing_proof_needs_changes(self):
+        for body in ("", "## Evidence\n- [ ] agent-check green\n", "## Evidence\n- Not run: no browser\n",
+                     "## Evidence\n<!-- paste here -->\n## Risk\n- low\n"):
+            with self.subTest(body=body):
+                self.assertEqual(self.decide(self.clean(), body=body)[0], "changes")
+
+
+class ScorecardTests(unittest.TestCase):
+    def test_block_is_inserted_then_replaced(self):
+        ledger = ledger_with(review("quality", findings=[finding(rating="Low")]), review("security"))
+        card = gate.scorecard("ready", [], ledger, GREEN)
+        body = gate.write_block("## What changed\nx\n", card)
+        self.assertIn(gate.START, body)
+        again = gate.write_block(body, gate.scorecard("changes", ["checks red"], ledger, GREEN))
+        self.assertEqual(again.count(gate.START), 1)
+        self.assertIn("needs changes", again)
+        self.assertIn("## What changed", again)
+
+    def test_reviewer_text_cannot_break_the_table_or_block(self):
+        ledger = ledger_with(review("quality", findings=[finding(rating="Low", problem="a | b\n" + gate.END + " <script>")]), review("security"))
+        card = gate.scorecard("ready", [], ledger, GREEN)
+        self.assertEqual(card.count(gate.END), 1)
+        self.assertNotIn("<script>", card)
+        self.assertNotIn("a | b", card)
+
+
+class CliTests(unittest.TestCase):
+    def test_round_trip_through_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger_path = root / "findings.json"
+            for name in ("quality", "security"):
+                (root / f"{name}.json").write_text(review(name))
+                self.assertEqual(gate.main(["add", str(root / f"{name}.json"), "--head", HEAD], ledger_path=ledger_path), 0)
+            (root / "checks.md").write_text(GREEN)
+            (root / "pr.md").write_text(BODY)
+            code = gate.main(["verdict", "--head", HEAD, "--checks", str(root / "checks.md"), "--body", str(root / "pr.md"),
+                              "--root", str(root), "--write"], ledger_path=ledger_path)
+            self.assertEqual(code, 0)
+            self.assertIn(gate.START, (root / "pr.md").read_text())
+
+    def test_usage_error_is_not_ready(self):
+        self.assertEqual(gate.main([], ledger_path=Path("unused.json")), 3)
+
+
+class HardeningTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        (self.root / "tests").mkdir()
+        (self.root / "tests/cart.test.ts").write_text("it('rejects client price', () => {})\n")
+        (self.root / "README.md").write_text("it works\n")
+        (self.root / ".agent").mkdir()
+        (self.root / ".agent/checks").write_text("".join(f"{n}: run-{n}\n" for n in led.DEFAULT_REQUIRED) + "lint-extra: true\n")
+        (self.root / ".agent/banned-patterns.tsv").write_text("console\\.log\\(\t*\tUse the logger.\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def decide(self, ledger, head=HEAD):
+        return gate.decide(ledger, GREEN.replace(HEAD, head), head, led.DEFAULT_REQUIRED, BODY, self.root)
+
+    def test_review_needs_the_commit_it_saw(self):
+        with self.assertRaises(ValueError):
+            led.add(led.empty_ledger(), review(), "")
+
+    def test_each_kind_must_have_seen_head(self):
+        ledger = ledger_with(review("quality", 1), review("security", 1), head="c" * 40)
+        led.add(ledger, review("quality", 2), HEAD)
+        verdict, reasons = self.decide(ledger)
+        self.assertEqual(verdict, "changes")
+        self.assertTrue(any("security" in r and "HEAD" in r for r in reasons))
+        led.add(ledger, review("security", 2), HEAD)
+        self.assertEqual(self.decide(ledger)[0], "ready")
+
+    def test_latest_review_must_cover_head(self):
+        ledger = ledger_with(review("quality"), review("security"), head="c" * 40)
+        verdict, reasons = self.decide(ledger)
+        self.assertEqual(verdict, "changes")
+        self.assertTrue(any("HEAD" in r for r in reasons))
+
+    def test_re_review_recorded_before_the_fix_does_not_count(self):
+        ledger = ledger_with(review("quality", 1, [finding(rating="Critical")]), review("security", 1), review("quality", 2))
+        led.resolve(ledger, "Q1-1", "fixed", check="tests/cart.test.ts::rejects client price", mechanism="test")
+        self.assertEqual(self.decide(ledger)[0], "changes")
+        led.add(ledger, review("quality", 3), HEAD)
+        self.assertEqual(self.decide(ledger)[0], "ready")
+
+    def test_rejecting_a_blocking_finding_needs_a_fresh_review(self):
+        ledger = ledger_with(review("quality", 1, [finding()]), review("security", 1))
+        led.resolve(ledger, "Q1-1", "rejected", reason="the price comes from the catalog on line 9")
+        self.assertEqual(self.decide(ledger)[0], "changes")
+        led.add(ledger, review("quality", 2), HEAD)
+        self.assertEqual(self.decide(ledger)[0], "ready")
+
+    def test_human_correction_cannot_be_rejected_or_closed_with_prose(self):
+        ledger = ledger_with(review("quality"), review("security"))
+        led.correct(ledger, "Use integer paise")
+        with self.assertRaises(ValueError):
+            led.resolve(ledger, "H-1", "rejected", reason="disagree")
+        with self.assertRaises(ValueError):
+            led.resolve(ledger, "H-1", "fixed", mechanism="prose", reason="noted")
+
+    def test_prose_cannot_close_critical_or_high(self):
+        ledger = ledger_with(review("quality", 1, [finding(rating="Critical"), finding(rating="Medium")]))
+        with self.assertRaises(ValueError):
+            led.resolve(ledger, "Q1-1", "fixed", mechanism="prose", reason="hard to check")
+        led.resolve(ledger, "Q1-2", "fixed", mechanism="prose", reason="naming is a judgment call")
+
+    def test_fix_after_the_last_round_is_blocked(self):
+        ledger = ledger_with(review("quality", 1), review("security", 1), review("quality", 2), review("quality", 3, [finding()]))
+        led.resolve(ledger, "Q3-1", "fixed", check="tests/cart.test.ts::rejects client price", mechanism="test")
+        self.assertEqual(self.decide(ledger)[0], "blocked")
+
+    def test_check_must_fit_its_mechanism(self):
+        (self.root / "tests/test_cart.py").write_text("def test_rejects_client_price(self):\n    pass\n# test_ghost\n")
+        (self.root / "ruff.toml").write_text("select = ['C901']\n")
+        (self.root / "tsconfig.json").write_text('{"strict": true}\n')
+        cases = [("README.md::it", "test", False), ("tests/cart.test.ts", "test", False),
+                 ("tests/cart.test.ts::rejects client price", "test", True),
+                 ("tests/cart.test.ts::rejects", "test", False),
+                 ("tests/test_cart.py::test_rejects_client_price", "test", True),
+                 ("tests/test_cart.py::test_ghost", "test", False),
+                 (".agent/banned-patterns.tsv::console\\.log\\(", "banned-pattern", True),
+                 (".agent/banned-patterns.tsv::console", "banned-pattern", False), ("README.md::it", "banned-pattern", False),
+                 ("tests/test_cart.py::pass", "type", False), ("tests/test_cart.py::test_rejects_client_price", "type", True),
+                 (".agent/banned-patterns.tsv::logger", "banned-pattern", False),
+                 (".agent/checks::lint", "check-step", True), (".agent/checks::nope", "check-step", False),
+                 (".agent/checks::lint-extra", "check-step", False),
+                 ("README.md", "lint", False), ("README.md::the", "lint", False), ("README.md::e", "type", False),
+                 ("ruff.toml::C901", "lint", True), ("ruff.toml::C90", "lint", False), ("tsconfig.json::strict", "type", True)]
+        for check, mechanism, ok in cases:
+            with self.subTest(check=check, mechanism=mechanism):
+                self.assertEqual(gate.check_exists(check, mechanism, self.root), ok)
+
+    def test_no_op_required_step_does_not_count(self):
+        for command in ("true", "/bin/true", "exit", "exit 0", ": ok", "echo skipped", "npm test || echo skipped",
+                        "npm test || true", "true # todo", "npm test; exit 0"):
+            with self.subTest(command=command):
+                self.write_tests_step(command)
+                verdict, reasons = self.decide(ledger_with(review("quality"), review("security")))
+                self.assertEqual(verdict, "changes")
+                self.assertTrue(any("tests" in r and "does nothing" in r for r in reasons))
+
+    def test_real_command_that_echoes_is_not_a_no_op(self):
+        for command in ("echo start && npm test", "npm test | tee out.log", "pytest -q", "npm test || exit", "npm test; exit",
+                        ": && npm test"):
+            with self.subTest(command=command):
+                self.write_tests_step(command)
+                self.assertEqual(self.decide(ledger_with(review("quality"), review("security")))[0], "ready")
+
+    def test_no_op_check_is_linear_on_long_lines(self):
+        line = "echo" + " " * 200000 + ";x"
+        start = time.monotonic()
+        gate.NO_OP.search(line)
+        self.assertLess(time.monotonic() - start, 0.5)
+
+    def write_tests_step(self, command):
+        steps = "".join(f"{n}: run-{n}\n" for n in led.DEFAULT_REQUIRED if n != "tests")
+        (self.root / ".agent/checks").write_text(steps + f"tests: {command}\n")
+
+    def test_malformed_ledger_is_a_usage_error(self):
+        for content in ("{}", "[]", '{"reviews": 1, "findings": []}', "nope",
+                        '{"reviews": [{"reviewer": "quality", "round": 1}], "findings": []}',
+                        '{"reviews": [], "findings": [{"id": "Q1-1"}]}'):
+            with self.subTest(content=content):
+                path = self.root / "findings.json"
+                path.write_text(content)
+                self.assertEqual(gate.main(["correct", "x"], ledger_path=path), 3)
+
+    def test_reviewer_markdown_is_shown_as_code(self):
+        ledger = ledger_with(review("quality", findings=[finding(rating="Low", problem="ping @boss see [x](http://evil) ![i](http://t)")]), review("security"))
+        card = gate.scorecard("ready", [], ledger, GREEN)
+        line = next(l for l in card.splitlines() if "Q1-1" in l)
+        self.assertIn("`ping @boss see [x](http://evil) ![i](http://t)`", line)
+
+
+if __name__ == "__main__":
+    unittest.main()

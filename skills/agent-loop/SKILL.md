@@ -21,6 +21,7 @@ Load only the skill the request needs. Do not load the others. Skills marked `/`
 | Stop now, continue in another session | `night-handoff` | |
 | The user corrected an agent, or a reviewer flagged a repeat mistake | `correction-to-check` | |
 | Review a PR | `evidence-review` | `code-review` for a standards pass |
+| Is this PR ready? | `python3 scripts/agent/review_gate.py verdict --head "$(git rev-parse HEAD)"` | never judge readiness by feel |
 | Weekly, or runs keep failing, or the loop feels slow | `loop-retro` | `/retro` for one session |
 
 ## The loop
@@ -35,4 +36,5 @@ Load only the skill the request needs. Do not load the others. Skills marked `/`
 ## Always
 - Find with the code graph (Graphify) or `rg -l` before reading; read line ranges.
 - Run checks through `bash scripts/agent/agent-check.sh`; it prints only failures.
+- Reviewers fill `.agent/checklists/findings-form.md`; `review_gate.py` decides ready, changes or blocked.
 - One ticket, one branch, one draft PR, title starting with the ticket ID. Nothing merges without the human.
