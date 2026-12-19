@@ -1,5 +1,5 @@
 {
- "seq": 54,
+ "seq": 55,
  "reviews": [
   {
    "reviewer": "quality",
@@ -12,6 +12,12 @@
    "round": 1,
    "head": "dd03e367b0db3cfeb39e9107becba1511c154e6d",
    "seq": 2
+  },
+  {
+   "reviewer": "quality",
+   "round": 2,
+   "head": "caf1327ba661cd34150a60b697e17a638986bff4",
+   "seq": 55
   }
  ],
  "findings": [
@@ -316,10 +322,11 @@
    "id": "S1-6",
    "reviewer": "security",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_supply_chain.py::test_npm_swaps_need_a_reason",
-   "closed_seq": 46
+   "closed_seq": 46,
+   "attempts": 1,
+   "reopened_seq": 55
   },
   {
    "rating": "High",
@@ -456,6 +463,146 @@
    "mechanism": "test",
    "check": "tests/test_supply_chain.py::test_flow_mapping_quoted_key_and_container_refs",
    "closed_seq": 54
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/security_scan.py",
+   "line": 72,
+   "problem": "secrets walks only first-parent commits, so a secret added and then removed on a merged-in side branch passes, in branch mode and --full, while SECURITY-SCANS.md promises 'also one added and then deleted'",
+   "evidence": "/tmp/r2q/j: feat merges topic (--no-ff); topic commit 'leak' adds cfg.py with a ghp_ token, 'unleak' replaces it. `secrets` -> 'no secrets in 2 added line(s)' exit 0; `secrets --full` -> exit 0; `gitleaks git --log-opts=origin/main..HEAD` on the same repo reports 1 leak. The token is in pushed history.",
+   "failing_test": "",
+   "fix": "security_scan.py:72: drop --first-parent so every commit in base..HEAD is walked, and use --diff-merges=first-parent (instead of -m) so merges are still diffed once; regression test: a merged topic branch that adds then deletes a secret fails.",
+   "kind": "quality",
+   "id": "Q2-1",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/security_scan.py",
+   "line": 80,
+   "problem": "Feeding gitleaks through stdin drops every file path: path-only rules no longer fire (a committed .p12/.pfx passes), and [allowlist] paths in the kit's gitleaks.toml, the one place SECURITY-SCANS.md says to accept a false positive, are ignored",
+   "evidence": "/tmp/r2q/e: commit prod.p12 -> `secrets` 'no secrets' exit 0, while `gitleaks dir prod.p12` and `gitleaks git` both report 1 leak (pkcs12-file rule). /tmp/r2q/g: base gitleaks.toml has [allowlist] paths=['^tests/fixtures/']; branch adds tests/fixtures/fake.py with a fake ghp_ token -> `secrets` exit 1 'allowed only by a human, in the [allowlist]', while `gitleaks git --config .agent/security/gitleaks.toml` says no leaks.",
+   "failing_test": "",
+   "fix": "security_scan.py secrets(): write the added lines (allow markers stripped) into a temp tree that mirrors each source path (one file per path, plus a line map back to commit/line) and run `gitleaks dir <tmp> --config <kit config>`; also run it on each added file path even when it has no text lines. Regression tests: a committed .p12 fails; a fixture under an allowlisted path passes.",
+   "kind": "quality",
+   "id": "Q2-2",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/scan_base.py",
+   "line": 26,
+   "problem": "git() decodes output as strict UTF-8, and secrets now runs `git log -p --text`, so any branch that commits a binary file (an image) or a non-UTF-8 text file crashes secrets with a traceback instead of scanning it",
+   "evidence": "/tmp/r2q/a: `head -c 3000 /dev/urandom > logo.png`, commit, `AGENT_BASE=origin/main security_scan.py secrets` -> 'UnicodeDecodeError: utf-8 codec can't decode byte 0xb5' traceback from scan_base.py:26, exit 1. The existing binary test uses 'TOKEN=...\\n\\0', which is valid UTF-8, so it does not catch this. Every PR that adds a PNG is blocked with no actionable message.",
+   "failing_test": "",
+   "fix": "scan_base.git(): run with text=False and decode stdout with errors='replace' (or surrogateescape) for the patch reads in secrets; regression test committing random bytes as logo.png passes secrets and a ghp_ token inside a file with invalid UTF-8 bytes still fails.",
+   "kind": "quality",
+   "id": "Q2-3",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/security_scan.py",
+   "line": 40,
+   "problem": "added_stream splits the patch with str.splitlines(), which also breaks on form feed, \\x0b, \\x1c-\\x1e, \\x85, U+2028 and U+2029; the text after such a character loses its '+' prefix and is dropped, so a secret after it is never scanned",
+   "evidence": "/tmp/r2q/b: commit conf.py = 'x = 1\\x0cTOKEN = \"ghp_...\"' and conf2.py = 'y = 2\\u2028TOKEN = \"ghp_...\"' -> `secrets` 'no secrets in 2 added line(s)' exit 0. The same token on its own line (conf3.py) is reported as github-pat.",
+   "failing_test": "",
+   "fix": "security_scan.py:40 (and scan_base.added_lines, new_file_stream): split on '\\n' only (patch.split('\\n'), stripping a trailing '\\r'); regression test with a form feed and U+2028 before a token.",
+   "kind": "quality",
+   "id": "Q2-4",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/dep_parsers.py",
+   "line": 27,
+   "problem": "is_requirements now matches *.in, so a pip-tools repo (requirements.in with ranges, compiled requirements.txt with == pins) fails supply-chain on every PR, even one that only edits README",
+   "evidence": "/tmp/r2q/l: main has requirements.in 'flask>=3' and compiled requirements.txt 'flask==3.0.3 / werkzeug==3.0.4'; branch adds README.md only -> \"requirements.in: 'flask>=3' is not pinned. Pin it with ==\" exit 1. Pinning the .in defeats pip-tools; there is no waiver.",
+   "failing_test": "",
+   "fix": "supply_chain.requirements(): require == pins in a .in file only when an installed file includes it (-r/-c) or no compiled sibling <stem>.txt exists; still check new names and sources in it. Regression test: pip-tools layout with a README-only branch passes; S1-8's -r deps/base.in case still fails.",
+   "kind": "quality",
+   "id": "Q2-5",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/supply_chain.py",
+   "line": 160,
+   "problem": "pyproject: an existing dependency moved to a direct URL or git source needs no reason (PEP 508 'name @ url' in project.dependencies, or a poetry {git=...} table); only new names are checked, unlike the npm fix for the same swap",
+   "evidence": "/tmp/r2q/h: base has dependencies=['requests>=2.31'] and uv.lock; branch changes it to 'requests @ https://attacker.example/requests-2.31-py3-none-any.whl' and edits uv.lock -> 'supply-chain: lockfiles pinned, no unexplained new dependencies' exit 0.",
+   "failing_test": "",
+   "fix": "supply_chain.pyproject(): like npm(), call need('pypi-source', name, ...) when an existing name's spec changes and the new spec contains '@' (direct reference) or a poetry table with git/url/path; regression test for both forms.",
+   "kind": "quality",
+   "id": "Q2-6",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/supply_chain.py",
+   "line": 137,
+   "problem": "Reopens S1-6: only package-lock.json and npm-shrinkwrap.json are parsed for sources, so a lockfile-only edit of yarn.lock or pnpm-lock.yaml that points an existing package at another host passes, though the docstring and SECURITY-SCANS.md say 'a lockfile entry outside the registry' needs a reason",
+   "evidence": "/tmp/r2q/h: base web/package.json lodash ^4.17.21 with web/yarn.lock resolved https://registry.yarnpkg.com/lodash/-/lodash-4.17.21.tgz; branch changes only that resolved line to https://attacker.example/lodash.tgz -> 'supply-chain: lockfiles pinned, no unexplained new dependencies' exit 0 (npm_lock returns early for any name but package-lock.json/npm-shrinkwrap.json).",
+   "failing_test": "",
+   "fix": "Add yarn.lock (resolved lines, yarnpkg/npmjs registries allowed) and pnpm-lock.yaml (resolution.tarball and non-registry resolutions) parsers to dep_parsers.py and route them through npm_lock's outside-registry check; regression test with the yarn.lock edit above and a pnpm tarball resolution.",
+   "kind": "quality",
+   "id": "Q2-7",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/security_scan.py",
+   "line": 136,
+   "problem": "sast fingerprints include the path and the diff uses --no-renames, so a pure file move reports every legacy finding in the moved file as new and blocks the PR",
+   "evidence": "/tmp/r2q/k: base app.py has os.system(input()) (an older finding); branch only runs `git mv app.py src/app.py` -> 'src/app.py:2: py-shell-command ... sast: 1 new finding(s)' exit 1. Adding a line above the sink in place is correctly 'already on origin/main'.",
+   "failing_test": "",
+   "fix": "base_findings(): read renames with `git diff --find-renames --name-status -z base` and scan the old blob for a renamed target, fingerprinting it under the new path; regression test: a git mv of a file with an old finding passes.",
+   "kind": "quality",
+   "id": "Q2-8",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/dep_parsers.py",
+   "line": 68,
+   "problem": "'-e .' (and any -e local path) in a requirements file is reported as \"not pinned. Pin it with == to an exact version from the registry\", which cannot be done for the project itself, and no reason or waiver clears it; Q1-8's hint asked for its own message",
+   "evidence": "/tmp/r2q/i: requirements-dev.txt '-e .' + 'pytest==8.3.3' -> \"requirements-dev.txt: '-e .' is not pinned. Pin it with == ...\" exit 1. The check runs on every present file, so a repo with this common line on main fails every PR.",
+   "failing_test": "",
+   "fix": "dep_parsers.parse_requirements: treat '-e'/'--editable' with a local path (., ./x, ../x, file:) as a local install with its own message, waivable through a 'no-lockfile' or 'local' reason for that path; keep -e with a URL or VCS spec as unpinned. Regression test for '-e .'.",
+   "kind": "quality",
+   "id": "Q2-9",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Low",
+   "file": "templates/agent-env/scripts/agent/scan_base.py",
+   "line": 70,
+   "problem": "Dead code left by the fixes: added_lines, changes, base_commit and PLAIN have no caller in scripts (added_lines is kept alive only by a unit test)",
+   "evidence": "grep over templates/agent-env/scripts and tests: changes( and base_commit( are only defined; PLAIN is used only inside changes; added_lines only in tests/test_security_scan.py:70.",
+   "failing_test": "",
+   "fix": "Delete added_lines, changes, base_commit and PLAIN from scan_base.py and the test at tests/test_security_scan.py:70 (move its unquote assertions to their own test).",
+   "kind": "quality",
+   "id": "Q2-10",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
   }
  ]
 }
