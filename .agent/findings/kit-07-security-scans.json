@@ -1,5 +1,5 @@
 {
- "seq": 56,
+ "seq": 77,
  "reviews": [
   {
    "reviewer": "quality",
@@ -141,11 +141,12 @@
    "id": "Q1-7",
    "reviewer": "quality",
    "round": 1,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 35,
+   "closed_seq": 77,
    "attempts": 1,
-   "reopened_seq": 56
+   "reopened_seq": 56,
+   "check": "tests/test_security_scan.py::test_requirements_folders_are_audited_against_the_public_index"
   },
   {
    "rating": "Medium",
@@ -244,11 +245,12 @@
    "id": "S1-1",
    "reviewer": "security",
    "round": 1,
-   "status": "open",
-   "mechanism": "test",
-   "closed_seq": 41,
+   "status": "fixed",
+   "mechanism": "check-step",
+   "closed_seq": 75,
    "attempts": 1,
-   "reopened_seq": 56
+   "reopened_seq": 56,
+   "check": ".agent/checks::e2e-security-job"
   },
   {
    "rating": "High",
@@ -330,11 +332,12 @@
    "id": "S1-6",
    "reviewer": "security",
    "round": 1,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 46,
+   "closed_seq": 76,
    "attempts": 1,
-   "reopened_seq": 55
+   "reopened_seq": 55,
+   "check": "tests/test_supply_chain.py::test_other_lockfiles_and_package_manager_configs_cannot_add_a_host"
   },
   {
    "rating": "High",
@@ -484,7 +487,10 @@
    "id": "Q2-1",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_security_scan.py::test_secret_added_and_removed_on_a_merged_side_branch_fails",
+   "closed_seq": 57
   },
   {
    "rating": "High",
@@ -498,7 +504,10 @@
    "id": "Q2-2",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_security_scan.py::test_path_rules_and_allowlist_paths_apply",
+   "closed_seq": 58
   },
   {
    "rating": "High",
@@ -512,7 +521,10 @@
    "id": "Q2-3",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_security_scan.py::test_non_utf8_files_are_scanned_without_crashing",
+   "closed_seq": 59
   },
   {
    "rating": "High",
@@ -526,7 +538,10 @@
    "id": "Q2-4",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_security_scan.py::test_header_like_lines_and_odd_separators_do_not_hide_a_secret",
+   "closed_seq": 60
   },
   {
    "rating": "High",
@@ -540,7 +555,10 @@
    "id": "Q2-5",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_supply_chain.py::test_pip_tools_inputs_need_no_pins_when_compiled",
+   "closed_seq": 61
   },
   {
    "rating": "High",
@@ -554,7 +572,10 @@
    "id": "Q2-6",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_supply_chain.py::test_pyproject_dependency_moved_to_a_url_or_git_needs_a_reason",
+   "closed_seq": 62
   },
   {
    "rating": "High",
@@ -568,7 +589,10 @@
    "id": "Q2-7",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_supply_chain.py::test_other_lockfiles_and_package_manager_configs_cannot_add_a_host",
+   "closed_seq": 63
   },
   {
    "rating": "Medium",
@@ -582,7 +606,10 @@
    "id": "Q2-8",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_security_scan.py::test_moved_file_keeps_its_old_findings",
+   "closed_seq": 64
   },
   {
    "rating": "Medium",
@@ -596,7 +623,10 @@
    "id": "Q2-9",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_supply_chain.py::test_local_editable_install_is_fine_but_a_vcs_one_is_not",
+   "closed_seq": 65
   },
   {
    "rating": "Low",
@@ -610,7 +640,10 @@
    "id": "Q2-10",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_security_scan.py::test_added_by_file_counts_hunks_and_keeps_header_like_content",
+   "closed_seq": 66
   },
   {
    "rating": "Critical",
@@ -624,7 +657,10 @@
    "id": "S2-1",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-security-job",
+   "closed_seq": 67
   },
   {
    "rating": "High",
@@ -638,7 +674,10 @@
    "id": "S2-2",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_security_scan.py::test_added_by_file_counts_hunks_and_keeps_header_like_content",
+   "closed_seq": 68
   },
   {
    "rating": "High",
@@ -652,7 +691,10 @@
    "id": "S2-3",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_security_scan.py::test_header_like_lines_and_odd_separators_do_not_hide_a_secret",
+   "closed_seq": 69
   },
   {
    "rating": "High",
@@ -666,7 +708,10 @@
    "id": "S2-4",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_security_scan.py::test_secret_added_and_removed_on_a_merged_side_branch_fails",
+   "closed_seq": 70
   },
   {
    "rating": "High",
@@ -680,7 +725,10 @@
    "id": "S2-5",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_supply_chain.py::test_same_version_with_a_new_integrity_hash_needs_a_reason",
+   "closed_seq": 71
   },
   {
    "rating": "High",
@@ -694,7 +742,10 @@
    "id": "S2-6",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_supply_chain.py::test_other_lockfiles_and_package_manager_configs_cannot_add_a_host",
+   "closed_seq": 72
   },
   {
    "rating": "Medium",
@@ -708,7 +759,10 @@
    "id": "S2-7",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_security_scan.py::test_npm_audit_ignores_the_branch_registry",
+   "closed_seq": 73
   },
   {
    "rating": "Medium",
@@ -722,7 +776,10 @@
    "id": "S2-8",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_security_scan.py::test_requirements_folders_are_audited_against_the_public_index",
+   "closed_seq": 74
   }
  ]
 }
