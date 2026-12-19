@@ -237,8 +237,8 @@ class WideningTests(unittest.TestCase):
         led.resolve(ledger, "Q1-1", "fixed", check="tests/cart.test.ts::rejects client price", mechanism="test")
         return ledger
 
-    def plan(self, ledger, pending):
-        return gate.plan(ledger, [], HEAD, led.DEFAULT_SENSITIVE, self.root, [(0, p) for p in pending])[0]
+    def plan(self, ledger, paths, kinds=("quality", "security")):
+        return gate.plan(ledger, [], HEAD, led.DEFAULT_SENSITIVE, self.root, [(k, p) for k in kinds for p in paths])[0]
 
     def problems(self, ledger, records):
         return gate.review_problems(ledger, self.root, HEAD, [], led.DEFAULT_SENSITIVE, records)[0]
@@ -258,26 +258,36 @@ class WideningTests(unittest.TestCase):
     def test_verdict_refuses_a_lone_checker_on_a_widened_fix(self):
         ledger = self.ledger()
         led.add(ledger, review("combined", 2), HEAD)
-        seq = ledger["reviews"][-1]["seq"]
-        self.assertEqual(self.problems(ledger, [(seq, "src/ui/list.ts")]), [])
-        self.assertTrue(any("scope or a guardrail" in p for p in self.problems(ledger, [(seq, "src/ui/list.ts"), (seq, "AGENTS.md")])))
+        self.assertEqual(self.problems(ledger, [("quality", "src/ui/list.ts"), ("security", "src/ui/list.ts")]), [])
+        bad = self.problems(ledger, [("quality", "src/ui/list.ts"), ("security", "AGENTS.md")])
+        self.assertTrue(any("last security review changed scope or a guardrail" in p for p in bad))
 
     def test_a_widened_fix_stays_widened_after_a_later_lone_checker(self):
         ledger = self.ledger()
         led.add(ledger, review("combined", 2), HEAD)
-        widened = ledger["reviews"][-1]["seq"]
         led.add(ledger, review("combined", 3), HEAD)
-        later = ledger["reviews"][-1]["seq"]
-        records = [(widened, "src/orders.ts"), (later, "src/ui/list.ts")]
+        records = [("quality", "src/orders.ts"), ("security", "src/orders.ts")]
         self.assertTrue(any("scope or a guardrail" in p for p in self.problems(ledger, records)))
 
-    def test_two_fresh_reviewers_after_the_widened_fix_clear_it(self):
+    def test_lone_quality_review_does_not_clear_widening(self):
+        ledger = self.ledger()
+        led.add(ledger, review("quality", 2), HEAD)
+        led.add(ledger, review("combined", 2), HEAD)
+        records = [("security", "src/lib2.py")]
+        self.assertTrue(any("security review changed scope" in p for p in self.problems(ledger, records)))
+        self.assertEqual(self.plan(ledger, ["src/lib2.py"], kinds=("security",)), "quality+security")
+
+    def test_widening_ignores_paths_the_pr_does_not_change(self):
+        records = [("quality", "src/from_main.ts"), ("security", "src/from_main.ts")]
+        problems = gate.review_problems(self.ledger(), self.root, "c" * 40, ["src/ui/list.ts"], led.DEFAULT_SENSITIVE, records)[0]
+        self.assertFalse(any("scope or a guardrail" in p for p in problems))
+
+    def test_fresh_reviewers_of_both_kinds_clear_it(self):
         ledger = self.ledger()
         led.add(ledger, review("combined", 2), HEAD)
-        records = [(ledger["reviews"][-1]["seq"], "src/orders.ts")]
         led.add(ledger, review("quality", 3), HEAD)
         led.add(ledger, review("security", 3), HEAD)
-        self.assertEqual(self.problems(ledger, records), [])
+        self.assertEqual(self.problems(ledger, []), [])
 
     def test_round_labels_cannot_go_back(self):
         ledger = self.ledger()

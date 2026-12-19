@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Writes the paths the review gate judges, NUL-separated, into OUT:
 #   OUT/changed      every path the PR changes since its merge base with BASE
-#   OUT/fix-changed  for each combined review after an earlier one: "SEQ<TAB>PATH"
-#                    for every path changed between the review before it and it;
-#                    SEQ 0 is the fix not yet reviewed: newest review to HEAD.
-#                    A range whose ends are not commits on HEAD's history is
-#                    written as "(unknown fix range)", which widens the review.
+#   OUT/fix-changed  "KIND<TAB>PATH" for KIND quality and security: every path
+#                    changed since the newest review of exactly that kind (or the
+#                    first review, if none), so a combined checker never stands in
+#                    for that kind on code that widens the fix. A range whose start
+#                    is not a commit on HEAD's history is "(unknown fix range)".
 # Used by ci-gate.sh and by ship-ticket before plan and verdict, so both agree.
 # usage: review-paths.sh BASE HEAD LEDGER_FILE OUT
 set -euo pipefail
@@ -24,18 +24,16 @@ try:
     reviews = sorted(json.load(open(sys.argv[1]))["reviews"], key=lambda r: r["seq"])
 except Exception:
     sys.exit(0)  # the verdict refuses a malformed ledger itself
-for before, review in zip(reviews, reviews[1:]):
-    if isinstance(review, dict) and review.get("reviewer") == "combined":
-        print(review["seq"], before.get("head", "-"), review.get("head", "-"))
-if reviews and isinstance(reviews[-1], dict):
-    print(0, reviews[-1].get("head", "-"), sys.argv[2])
-' "$ledger" "$head" | while read -r seq from to; do
-  hex='^[0-9a-f]{7,64}$'
-  if [[ "$from" =~ $hex && "$to" =~ $hex ]] && git cat-file -e "$from^{commit}" 2>/dev/null \
-    && git cat-file -e "$to^{commit}" 2>/dev/null && git merge-base --is-ancestor "$from" "$to" \
-    && git merge-base --is-ancestor "$to" "$head"; then
-    diffz "$from" "$to" | while IFS= read -r -d '' path; do printf '%s\t%s\0' "$seq" "$path"; done
+for kind in ("quality", "security"):
+    own = [r for r in reviews if isinstance(r, dict) and r.get("reviewer") == kind]
+    start = own[-1] if own else (reviews[0] if reviews else None)
+    if isinstance(start, dict):
+        print(kind, start.get("head", "-"))
+' "$ledger" | while read -r kind from; do
+  if [[ "$from" =~ ^[0-9a-f]{7,64}$ ]] && git cat-file -e "$from^{commit}" 2>/dev/null \
+    && git merge-base --is-ancestor "$from" "$head"; then
+    diffz "$from" "$head" | while IFS= read -r -d '' path; do printf '%s\t%s\0' "$kind" "$path"; done
   else
-    printf '%s\t(unknown fix range)\0' "$seq"
+    printf '%s\t(unknown fix range)\0' "$kind"
   fi
 done >> "$out/fix-changed"

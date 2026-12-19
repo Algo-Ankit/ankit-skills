@@ -8,7 +8,8 @@ route [--finding ID]                  builder model: changed paths on stdin vs .
                                       or one finding (Critical, security, human, sensitive file, failed fix) -> opus, else sonnet
 plan --head SHA [--changed F] [--fix-changed F]
                                       next review: quality+security, combined, fix, none or human
-                                      (review-paths.sh writes both files; without --changed, paths come on stdin)
+                                      (review-paths.sh writes both files; without --changed, paths come on stdin;
+                                      --fix-changed lists paths changed since the last review of each kind)
 history OLD NEW                       refuse a ledger change that rewrites or drops what was recorded
 verdict --head SHA [--code-head SHA] [--checks F | --checks-conclusion C] [--body F] [--root D]
         [--required F] [--sensitive F] [--changed F] [--fix-changed F] [--write]
@@ -173,17 +174,14 @@ def widening(ledger: dict, fix_changed: list[str], sensitive=led.DEFAULT_SENSITI
     return found
 
 
-def unconfirmed_widening(ledger: dict, fix_records, sensitive=led.DEFAULT_SENSITIVE) -> list[str]:
-    by_seq: dict[int, list[str]] = {}
-    for seq, path in fix_records:
-        by_seq.setdefault(seq, []).append(path)
-    reviews = ledger["reviews"]
-    wide: list[str] = []
-    for r in reviews:
-        found = widening(ledger, by_seq.get(r["seq"], []), sensitive) if r["reviewer"] == "combined" else []
-        later = {x["reviewer"] for x in reviews if x["seq"] > r["seq"]}
-        if found and not {"quality", "security"} <= later:
-            wide += [p for p in found if p not in wide]
+def unconfirmed_widening(ledger: dict, fix_records, sensitive=led.DEFAULT_SENSITIVE, changed=()) -> dict[str, list[str]]:
+    keep = set(changed)
+    wide = {}
+    for kind in ("quality", "security"):
+        paths = [p for k, p in fix_records if k == kind and (not keep or p in keep or p == UNKNOWN_RANGE)]
+        found = widening(ledger, paths, sensitive)
+        if found:
+            wide[kind] = found
     return wide
 
 
@@ -198,9 +196,8 @@ def plan(ledger: dict, changed: list[str], head: str, sensitive, root: Path = Pa
     if unreal:
         return "fix", "make the checks real for " + ", ".join(unreal[:5]) + ": no reviewer can clear that"
     problems, stuck = review_problems(ledger, root, head, changed, sensitive, fix_changed)
-    pending = widening(ledger, [path for seq, path in fix_changed if seq == 0], sensitive)
-    wide = unconfirmed_widening(ledger, fix_changed, sensitive) + pending
-    if not problems and not pending:
+    wide = unconfirmed_widening(ledger, fix_changed, sensitive, changed)
+    if not problems and not wide:
         return "none", "nothing to confirm and the reviews saw HEAD: run the verdict"
     if stuck or max(r["round"] for r in reviews) >= led.MAX_ROUNDS:
         return "human", "all rounds used: the human reviews what changed"
@@ -213,7 +210,8 @@ def plan(ledger: dict, changed: list[str], head: str, sensitive, root: Path = Pa
         need |= {"quality", "security"}
     touched = sensitive_touched(changed, sensitive)
     if need or touched or wide:
-        return "quality+security", "two fresh strong reviewers: " + ", ".join(sorted(need) + touched + wide)[:300]
+        widened = sorted({p for paths in wide.values() for p in paths})
+        return "quality+security", "two fresh strong reviewers: " + ", ".join(sorted(need) + touched + widened)[:300]
     return "combined", "one fresh strong checker on the fix diff, with both checklists"
 
 
@@ -237,10 +235,9 @@ def review_problems(ledger: dict, root: Path, head: str, changed=(), sensitive=l
         if newest_security is None or newest_security["head"] != head:
             stuck = stuck or last >= led.MAX_ROUNDS
             problems.append(f"the PR touches sensitive paths ({', '.join(touched[:3])}): a separate security review must have seen HEAD")
-    wide = unconfirmed_widening(ledger, fix_changed, sensitive)
-    if wide:
+    for kind, found in unconfirmed_widening(ledger, fix_changed, sensitive, changed).items():
         stuck = stuck or last >= led.MAX_ROUNDS
-        problems.append("the last fix changed scope or a guardrail (" + ", ".join(wide[:3]) + "): two fresh reviewers must confirm it")
+        problems.append(f"the fix since the last {kind} review changed scope or a guardrail ({', '.join(found[:3])}): a fresh {kind} reviewer must see it")
     open_blocking = [f for f in ledger["findings"] if f["status"] == "open" and f["rating"] in led.BLOCKING]
     problems += [f"open {f['rating']}: {f['id']}" for f in open_blocking]
     stuck = stuck or (bool(open_blocking) and last >= led.MAX_ROUNDS)

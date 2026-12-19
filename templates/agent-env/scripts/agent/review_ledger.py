@@ -244,12 +244,12 @@ def read_paths(name: str | None) -> list[str]:
     return [p for p in (text.split("\0") if "\0" in text else text.splitlines()) if p]
 
 
-def read_fix_records(name: str | None) -> list[tuple[int, str]]:
+def read_fix_records(name: str | None) -> list[tuple[str, str]]:
     records = []
     for item in read_paths(name):
-        seq, sep, path = item.partition("\t")
-        if sep and seq.isdigit() and path:
-            records.append((int(seq), path))
+        kind, sep, path = item.partition("\t")
+        if sep and kind in ("quality", "security") and path:
+            records.append((kind, path))
     return records
 
 
