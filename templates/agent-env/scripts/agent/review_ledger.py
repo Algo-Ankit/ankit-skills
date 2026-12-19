@@ -60,7 +60,7 @@ def text(value: object, field: str, required: bool = True) -> str:
     return value.strip()
 
 
-def parse_finding(raw: object) -> dict | None:
+def parse_finding(raw: object, reviewer: str) -> dict | None:
     if not isinstance(raw, dict):
         raise ValueError("each finding must be an object")
     rating = raw.get("rating")
@@ -76,8 +76,11 @@ def parse_finding(raw: object) -> dict | None:
         "problem": text(raw.get("problem"), "problem"),
         "evidence": text(raw.get("evidence"), "evidence", required=False),
         "failing_test": text(raw.get("failing_test"), "failing_test", required=False),
-        "fix": text(raw.get("fix"), "fix (what to change, and where, so the builder only applies it)"),
+        "fix": text(raw.get("fix"), "fix (a suggested change and where; a hint, the failing test is the proof)"),
+        "kind": raw.get("kind") if reviewer == "combined" else reviewer,
     }
+    if item["kind"] not in ("quality", "security"):
+        raise ValueError("a combined reviewer's finding needs kind: quality or security")
     if len(item["evidence"]) < MIN_EVIDENCE and not item["failing_test"]:
         return None
     return item
@@ -114,7 +117,9 @@ def add(ledger: dict, raw_text: str, head: str) -> list[str]:
         raise ValueError(f"findings must be a list of at most {MAX_FINDINGS}")
     if any(r["reviewer"] == reviewer and r["round"] == round_ for r in ledger["reviews"]):
         raise ValueError(f"{reviewer} round {round_} is already recorded; a new round needs a fresh reviewer")
-    parsed = [parse_finding(item) for item in raw]
+    if round_ < max((r["round"] for r in ledger["reviews"]), default=1):
+        raise ValueError(f"round {round_} is lower than a round already recorded")
+    parsed = [parse_finding(item, reviewer) for item in raw]
     seq = next_seq(ledger)
     reopen(ledger, doc.get("reopens", []), seq)
     dropped = [f"dropped {i + 1}: no evidence (give {MIN_EVIDENCE}+ characters or a failing_test)" for i, f in enumerate(parsed) if f is None]
@@ -173,7 +178,7 @@ def route_paths(paths: list[str], globs) -> str:
 
 def route_finding(ledger: dict, fid: str, globs=DEFAULT_SENSITIVE) -> str:
     item = find(ledger, fid)
-    hard = item.get("attempts", 0) >= ESCALATE_AFTER or item["rating"] == "Critical" or item["reviewer"] in ("security", "human")
+    hard = item.get("attempts", 0) >= ESCALATE_AFTER or item["rating"] == "Critical" or item["reviewer"] == "human" or item.get("kind", item["reviewer"]) == "security"
     return ESCALATED_MODEL if hard or (item["file"] and route_paths([item["file"]], globs) == ESCALATED_MODEL) else BUILDER_MODEL
 
 
@@ -200,7 +205,11 @@ def well_formed(ledger: object) -> bool:
         return False
     review_types = {"reviewer": str, "round": int, "seq": int, "head": str}
     finding_types = {"id": str, "status": str, "rating": str, "reviewer": str, "round": int, "file": str, "problem": str}
-    return all(isinstance(r, dict) and all(isinstance(r.get(k), t) for k, t in review_types.items()) for r in ledger["reviews"]) and all(
+    if not all(isinstance(r, dict) and all(isinstance(r.get(k), t) for k, t in review_types.items()) and SHA.match(r["head"])
+               for r in ledger["reviews"]):
+        return False
+    rounds = [r["round"] for r in sorted(ledger["reviews"], key=lambda r: r["seq"])]
+    return rounds == sorted(rounds) and all(
         isinstance(f, dict) and all(isinstance(f.get(k), t) for k, t in finding_types.items()) for f in ledger["findings"])
 
 
@@ -209,3 +218,45 @@ def globs(root: Path, name: str, default) -> list[str]:
     if not path.is_file():
         return list(default)
     return [s.strip() for s in read_capped(path).splitlines() if s.strip() and not s.startswith("#")]
+
+
+FROZEN = ("reviewer", "round", "rating", "file", "line", "problem", "evidence", "failing_test", "fix", "kind")
+
+
+def append_only(old: dict, new: dict) -> list[str]:
+    problems = []
+    if new["reviews"][:len(old["reviews"])] != old["reviews"]:
+        problems.append("a recorded review was changed or removed")
+    current = {f["id"]: f for f in new["findings"]}
+    for f in old["findings"]:
+        now = current.get(f["id"])
+        if now is None:
+            problems.append(f"{f['id']} was removed from the ledger")
+        elif any(now.get(k) != f.get(k) for k in FROZEN):
+            problems.append(f"{f['id']}: what the reviewer wrote was changed")
+        elif f["reviewer"] == "human" and now["status"] not in ("open", "fixed"):
+            problems.append(f"{f['id']} is the human's correction and can only be fixed")
+    return problems
+
+
+def read_paths(name: str | None) -> list[str]:
+    text = read_capped(Path(name)) if name else ""
+    return [p for p in (text.split("\0") if "\0" in text else text.splitlines()) if p]
+
+
+def read_fix_records(name: str | None) -> list[tuple[str, str]]:
+    records = []
+    for item in read_paths(name):
+        kind, sep, path = item.partition("\t")
+        if sep and kind in ("quality", "security") and path:
+            records.append((kind, path))
+    return records
+
+
+def option(args: list[str], name: str) -> str | None:
+    if name in args:
+        i = args.index(name)
+        if i + 1 < len(args):
+            return args[i + 1]
+        raise ValueError(f"{name} needs a value")
+    return None

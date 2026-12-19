@@ -1,0 +1,84 @@
+name: agent-gate
+
+# The review gate, recomputed by CI. It runs only base-branch code: this file
+# and scripts/agent/ci-gate.sh come from the default branch (workflow_run and
+# pull_request_target never use the PR's copies), and the PR is read as data.
+# It reports a check run named "agent-gate" on the PR head. Only GitHub Apps
+# can create check runs, so a personal token cannot fake it; require it in
+# branch protection with GitHub Actions as its source. A PR that adds its own
+# workflow could still report under that name, which is why the gate fails
+# any PR that edits CI: review .github/ changes yourself (CODEOWNERS helps).
+# A push to main re-judges every open PR, so a verdict holds only for the
+# exact pair of PR head and main it was made on. Every open PR's check is set
+# back to in progress first, so one this run never reaches cannot merge on the
+# old verdict. Also turn on "Require branches to be up to date before merging"
+# (or a merge queue): that setting is the real guard.
+# A PR without a review ledger fails unless AGENT_GATE_SKIP_NO_LEDGER is "true".
+# Fork PRs stay red: GitHub lists no pull request on a fork's workflow runs.
+# Anyone with write access can still push a workflow on a branch that is never
+# opened as a PR and report a check named agent-gate; only a GitHub App token
+# held in a protected environment closes that (KIT-04).
+
+on:
+  workflow_run:
+    workflows: [agent-pr]
+    types: [completed]
+  pull_request_target:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [main]   # your default branch, if it is not main
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: write
+  actions: read
+
+concurrency:
+  group: agent-gate-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      EVENT_PR: ${{ github.event.pull_request.number }}
+      RUN_EVENT: ${{ github.event.workflow_run.event }}
+      RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
+      EVENT_NAME: ${{ github.event_name }}
+      AGENT_GATE_SKIP_NO_LEDGER: ${{ vars.AGENT_GATE_SKIP_NO_LEDGER }}
+      AGENT_GATE_ALLOW_BEHIND: ${{ vars.AGENT_GATE_ALLOW_BEHIND }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Judge the PR, or every open PR after a push to main
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            gh api --paginate "repos/$REPO/pulls?state=open&base=$DEFAULT_BRANCH&per_page=100" \
+              --jq '.[] | "\(.number) \(.head.sha)"' > open-prs.txt
+            while read -r _ sha; do
+              gh api -X POST "repos/$REPO/check-runs" -f name=agent-gate -f head_sha="$sha" -f status=in_progress \
+                -f "output[title]=Waiting for a fresh verdict" -f "output[summary]=$DEFAULT_BRANCH moved; the old verdict no longer counts." > /dev/null
+            done < open-prs.txt
+            failed=0
+            while read -r pr _; do
+              bash scripts/agent/gate-pr.sh "$pr" || failed=$((failed + 1))
+            done < open-prs.txt
+            echo "Re-judged $(wc -l < open-prs.txt) open PRs against the new $DEFAULT_BRANCH; $failed not ready or not judged."
+            exit 0
+          fi
+          pr="$EVENT_PR"
+          if [ -z "$pr" ]; then
+            [ "$RUN_EVENT" = "pull_request" ] || { echo "Not a pull request run."; exit 0; }
+            pr="$(gh api "repos/$REPO/commits/$RUN_HEAD/pulls" --jq '.[0].number // empty')"
+            [ -n "$pr" ] || { echo "No open PR for $RUN_HEAD."; exit 0; }
+          fi
+          bash scripts/agent/gate-pr.sh "$pr"

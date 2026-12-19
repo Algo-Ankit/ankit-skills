@@ -6,10 +6,16 @@ resolve ID rejected --reason TEXT     close a finding; fixed ones must name the 
 correct TEXT                          record a human correction as an open High
 route [--finding ID]                  builder model: changed paths on stdin vs .agent/sensitive-paths,
                                       or one finding (Critical, security, human, sensitive file, failed fix) -> opus, else sonnet
-verdict --head SHA [--checks F] [--body F] [--root D] [--write]
+plan --head SHA [--changed F] [--fix-changed F]
+                                      next review: quality+security, combined, fix, none or human
+                                      (review-paths.sh writes both files; without --changed, paths come on stdin;
+                                      --fix-changed lists paths changed since the last review of each kind)
+history OLD NEW                       refuse a ledger change that rewrites or drops what was recorded
+verdict --head SHA [--code-head SHA] [--checks F | --checks-conclusion C] [--body F] [--root D]
+        [--required F] [--sensitive F] [--changed F] [--fix-changed F] [--write]
                                       ready (0) | changes (1) | blocked (2); usage error 3
 
-The ledger is .agent/review/findings.json (AGENT_FINDINGS overrides it).
+The ledger is $AGENT_FINDINGS; ship-ticket commits it as .agent/findings/<branch>.json for CI.
 Plain standard library only: no subprocess, no network.
 """
 from __future__ import annotations
@@ -66,7 +72,8 @@ def no_op_required(root: Path, required) -> list[str]:
     if not path.is_file():
         return []
     steps = check_steps(led.read_capped(path))
-    return [f"required check {r} does nothing in .agent/checks: give it a real command" for r in required if r in steps and NO_OP.search(steps[r])]
+    problems = [f"required check {r} is not in .agent/checks, so its result cannot be trusted" for r in required if r not in steps]
+    return problems + [f"required check {r} does nothing in .agent/checks: give it a real command" for r in required if r in steps and NO_OP.search(steps[r])]
 
 
 def check_problems(checks: str, head: str, required) -> list[str]:
@@ -126,39 +133,131 @@ def check_exists(check: str, mechanism: str, root: Path) -> bool:
     return False
 
 
-def review_problems(ledger: dict, root: Path, head: str) -> tuple[list[str], bool]:
+def confirming_kinds(f: dict) -> set[str]:
+    kind = f.get("kind") or f["reviewer"]
+    if f["reviewer"] == "human":
+        return {"quality", "security"}
+    if kind == "security":
+        return {"security"}
+    if f["rating"] == "Critical":
+        return {kind}
+    return {kind, "combined"}
+
+
+def is_confirmed(f: dict, reviews: list[dict]) -> bool:
+    return any(r["reviewer"] in confirming_kinds(f) and r["seq"] > f.get("closed_seq", 0) for r in reviews)
+
+
+def sensitive_touched(changed: list[str], sensitive) -> list[str]:
+    return [p for p in changed if not p.startswith(".agent/findings/") and led.route_paths([p], sensitive) == led.ESCALATED_MODEL]
+
+
+GUARDRAILS = (".github/", "scripts/agent/", ".agent/", ".claude/", "AGENTS.md", "CLAUDE.md", "GEMINI.md", ".mcp.json")
+
+
+TEST_FILE = re.compile(r"(^(tests?|spec)/|(^|/)__tests__/|(^|/)test_[^/]*\.py$|_test\.[^/]+$|\.(test|spec)\.[^/]+$)")
+UNKNOWN_RANGE = "(unknown fix range)"
+
+
+def widening(ledger: dict, fix_changed: list[str], sensitive=led.DEFAULT_SENSITIVE) -> list[str]:
+    named = {f["file"] for f in ledger["findings"] if f["file"]}
+    found = []
+    for path in fix_changed:
+        if path.startswith(".agent/findings/"):
+            continue
+        if path.startswith(GUARDRAILS) or path in GUARDRAILS:
+            found.append(f"{path} (guardrail)")
+        elif sensitive_touched([path], sensitive):
+            found.append(f"{path} (sensitive)")
+        elif path not in named and not TEST_FILE.search(path.lower()):
+            found.append(f"{path} (outside the findings)")
+    return found
+
+
+def unconfirmed_widening(ledger: dict, fix_records, sensitive=led.DEFAULT_SENSITIVE, changed=()) -> dict[str, list[str]]:
+    keep = set(changed)
+    wide = {}
+    for kind in ("quality", "security"):
+        paths = [p for k, p in fix_records if k == kind and (not keep or p in keep or p == UNKNOWN_RANGE)]
+        found = widening(ledger, paths, sensitive)
+        if found:
+            wide[kind] = found
+    return wide
+
+
+def plan(ledger: dict, changed: list[str], head: str, sensitive, root: Path = Path("."), fix_changed=()) -> tuple[str, str]:
+    reviews = ledger["reviews"]
+    if not reviews:
+        return "quality+security", "first pass: two fresh strong reviewers, the whole diff"
+    if any(f["status"] == "open" and f["rating"] in led.BLOCKING for f in ledger["findings"]):
+        return "fix", "fix the open Critical, High and Medium findings first"
+    unreal = [f["id"] for f in ledger["findings"] if f["status"] == "fixed" and f.get("mechanism") != "prose"
+              and not check_exists(f.get("check", ""), f.get("mechanism", ""), root)]
+    if unreal:
+        return "fix", "make the checks real for " + ", ".join(unreal[:5]) + ": no reviewer can clear that"
+    problems, stuck = review_problems(ledger, root, head, changed, sensitive, fix_changed)
+    wide = unconfirmed_widening(ledger, fix_changed, sensitive, changed)
+    if not problems and not wide:
+        return "none", "nothing to confirm and the reviews saw HEAD: run the verdict"
+    if stuck or max(r["round"] for r in reviews) >= led.MAX_ROUNDS:
+        return "human", "all rounds used: the human reviews what changed"
+    need: set[str] = set()
+    for f in ledger["findings"]:
+        if f["status"] != "open" and f["rating"] in led.BLOCKING and not is_confirmed(f, reviews) and "combined" not in confirming_kinds(f):
+            need |= confirming_kinds(f)
+    reviewers = {r["reviewer"] for r in reviews}
+    if not reviewers & {"quality", "combined"} or not reviewers & {"security", "combined"}:
+        need |= {"quality", "security"}
+    touched = sensitive_touched(changed, sensitive)
+    if need or touched or wide:
+        widened = sorted({p for paths in wide.values() for p in paths})
+        return "quality+security", "two fresh strong reviewers: " + ", ".join(sorted(need) + touched + widened)[:300]
+    return "combined", "one fresh strong checker on the fix diff, with both checklists"
+
+
+def review_problems(ledger: dict, root: Path, head: str, changed=(), sensitive=led.DEFAULT_SENSITIVE,
+                    fix_changed=()) -> tuple[list[str], bool]:
     reviews = ledger["reviews"]
     reviewers = {r["reviewer"] for r in reviews}
     problems, stuck = [], False
+    last = max((r["round"] for r in reviews), default=0)
     if "combined" not in reviewers:
         problems += [f"no {name} review recorded" for name in ("quality", "security") if name not in reviewers]
     kinds = ["combined"] if "combined" in reviewers and not reviewers & {"quality", "security"} else ["quality", "security"]
     for kind in kinds:
         newest = max((r for r in reviews if r["reviewer"] in {kind, "combined"}), key=lambda r: r["seq"], default=None)
         if newest and newest["head"] != head:
+            stuck = stuck or last >= led.MAX_ROUNDS
             problems.append(f"the {kind} review saw {newest['head'][:12]}, not HEAD: a fresh {kind} reviewer gets git diff {newest['head'][:12]}..HEAD")
-    last = max((r["round"] for r in reviews), default=0)
+    touched = sensitive_touched(list(changed), sensitive)
+    if touched and reviews:
+        newest_security = max((r for r in reviews if r["reviewer"] == "security"), key=lambda r: r["seq"], default=None)
+        if newest_security is None or newest_security["head"] != head:
+            stuck = stuck or last >= led.MAX_ROUNDS
+            problems.append(f"the PR touches sensitive paths ({', '.join(touched[:3])}): a separate security review must have seen HEAD")
+    for kind, found in unconfirmed_widening(ledger, fix_changed, sensitive, changed).items():
+        stuck = stuck or last >= led.MAX_ROUNDS
+        problems.append(f"the fix since the last {kind} review changed scope or a guardrail ({', '.join(found[:3])}): a fresh {kind} reviewer must see it")
     open_blocking = [f for f in ledger["findings"] if f["status"] == "open" and f["rating"] in led.BLOCKING]
     problems += [f"open {f['rating']}: {f['id']}" for f in open_blocking]
-    stuck = bool(open_blocking) and last >= led.MAX_ROUNDS
+    stuck = stuck or (bool(open_blocking) and last >= led.MAX_ROUNDS)
     for f in ledger["findings"]:
         if f["status"] == "fixed" and f.get("mechanism") != "prose" and not check_exists(f.get("check", ""), f.get("mechanism", ""), root):
             problems.append(f"{f['id']} is fixed but its check {f.get('check')!r} is not a real {f.get('mechanism')} in the repo")
-        if f["status"] == "open" or f["rating"] not in led.BLOCKING:
+        if f["status"] == "open" or f["rating"] not in led.BLOCKING or is_confirmed(f, reviews):
             continue
-        kinds = set(led.REVIEWERS) if f["reviewer"] == "human" else {f["reviewer"], "combined"}
-        if any(r["reviewer"] in kinds and r["seq"] > f.get("closed_seq", 0) for r in reviews):
-            continue
+        who = " or ".join(sorted(confirming_kinds(f)))
         if last >= led.MAX_ROUNDS:
             stuck = True
             problems.append(f"{f['id']} was closed after the last round: the human reviews it")
         else:
-            problems.append(f"{f['id']} was closed: a fresh {'reviewer' if f['reviewer'] == 'human' else f['reviewer']} review must confirm it")
+            problems.append(f"{f['id']} was closed: a fresh {who} review must confirm it")
     return problems, stuck
 
 
-def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path) -> tuple[str, list[str]]:
-    reasons, stuck = review_problems(ledger, root, head)
+def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path, code_head: str | None = None,
+           changed=(), sensitive=led.DEFAULT_SENSITIVE, fix_changed=()) -> tuple[str, list[str]]:
+    reasons, stuck = review_problems(ledger, root, code_head or head, changed, sensitive, fix_changed)
     reasons = check_problems(checks, head, required) + no_op_required(root, required) + reasons
     if not has_proof(body):
         reasons.append("no proof in the PR body's Evidence section")
@@ -200,43 +299,64 @@ def write_block(body: str, card: str) -> str:
     return body.rstrip("\n") + "\n\n" + card
 
 
-def option(args: list[str], name: str) -> str | None:
-    if name in args:
-        i = args.index(name)
-        if i + 1 < len(args):
-            return args[i + 1]
-        raise ValueError(f"{name} needs a value")
-    return None
+def ci_checks(root: Path, head: str, conclusion: str) -> str:
+    if conclusion != "success":
+        return f"# Checks\n\nhead: {head}\ndirty: no\n\n- FAIL: the checks job ended {conclusion or 'missing'}\n"
+    path = root / ".agent/checks"
+    steps = check_steps(led.read_capped(path)) if path.is_file() else {}
+    return f"# Checks\n\nhead: {head}\ndirty: no\n\n" + "".join(f"- ok: {name} (ci)\n" for name in steps)
 
 
 def run(argv: list[str], ledger_path: Path) -> int:
     command, args = argv[0], argv[1:]
     if command == "verdict":
-        head = option(args, "--head") or ""
-        root = Path(option(args, "--root") or ".")
-        checks_path = Path(option(args, "--checks") or root / os.environ.get("AGENT_EVIDENCE_DIR", ".agent/evidence") / "checks.md")
-        body_path = Path(option(args, "--body") or root / ".agent/evidence/pr.md")
-        ledger, checks, body = led.load(ledger_path), led.read_capped(checks_path), led.read_capped(body_path)
-        verdict, reasons = decide(ledger, checks, head, led.globs(root, ".agent/required-checks", led.DEFAULT_REQUIRED), body, root)
-        card = scorecard(verdict, reasons, ledger, checks, led.globs(root, ".agent/sensitive-paths", led.DEFAULT_SENSITIVE))
+        head = led.option(args, "--head") or ""
+        root = Path(led.option(args, "--root") or ".")
+        checks_path = Path(led.option(args, "--checks") or root / os.environ.get("AGENT_EVIDENCE_DIR", ".agent/evidence") / "checks.md")
+        body_path = Path(led.option(args, "--body") or root / ".agent/evidence/pr.md")
+        conclusion = led.option(args, "--checks-conclusion")
+        checks = ci_checks(root, head, conclusion) if conclusion is not None else led.read_capped(checks_path)
+        ledger, body = led.load(ledger_path), led.read_capped(body_path)
+        required_file = led.option(args, "--required")
+        required = led.globs(Path(required_file).parent, Path(required_file).name, led.DEFAULT_REQUIRED) if required_file else led.globs(root, ".agent/required-checks", led.DEFAULT_REQUIRED)
+        changed = led.read_paths(led.option(args, "--changed"))
+        sensitive_file = Path(led.option(args, "--sensitive") or root / ".agent/sensitive-paths")
+        sensitive = led.globs(sensitive_file.parent, sensitive_file.name, led.DEFAULT_SENSITIVE)
+        fix_changed = led.read_fix_records(led.option(args, "--fix-changed"))
+        verdict, reasons = decide(ledger, checks, head, required, body, root, led.option(args, "--code-head"), changed, sensitive, fix_changed)
+        card = scorecard(verdict, reasons, ledger, checks, sensitive)
         if "--write" in args:
             body_path.write_text(write_block(body, card), encoding="utf-8")
         print(f"Verdict: {VERDICT_TEXT[verdict]}")
         for reason in reasons:
             print(f"- {reason}")
         return EXIT[verdict]
+    if command == "plan":
+        ledger = led.load(ledger_path)
+        sensitive = led.globs(Path("."), ".agent/sensitive-paths", led.DEFAULT_SENSITIVE)
+        listed = led.read_paths(led.option(args, "--changed")) if "--changed" in args else re.split(r"[\0\n]", sys.stdin.read())
+        changed = [p for p in listed if p and not p.startswith(".agent/findings/")]
+        fix_changed = led.read_fix_records(led.option(args, "--fix-changed"))
+        choice, why = plan(ledger, changed, led.option(args, "--head") or "", sensitive, Path("."), fix_changed)
+        print(f"{choice}: {why}")
+        return 0
+    if command == "history" and len(args) == 2:
+        problems = led.append_only(led.load(Path(args[0])), led.load(Path(args[1])))
+        for problem in problems:
+            print(problem)
+        return 1 if problems else 0
     ledger = led.load(ledger_path)
     if command == "route":
-        fid = option(args, "--finding")
+        fid = led.option(args, "--finding")
         paths = re.split(r"[\0\n]", sys.stdin.read()) if fid is None else []
         sensitive = led.globs(Path("."), ".agent/sensitive-paths", led.DEFAULT_SENSITIVE)
         print(led.route_finding(ledger, fid, sensitive) if fid else led.route_paths([p for p in paths if p], sensitive))
         return 0
     if command == "add" and len(args) == 3:
-        for note in led.add(ledger, led.read_capped(Path(args[0])), option(args, "--head") or ""):
+        for note in led.add(ledger, led.read_capped(Path(args[0])), led.option(args, "--head") or ""):
             print(note)
     elif command == "resolve" and len(args) >= 2:
-        led.resolve(ledger, args[0], args[1], option(args, "--check"), option(args, "--mechanism"), option(args, "--reason"))
+        led.resolve(ledger, args[0], args[1], led.option(args, "--check"), led.option(args, "--mechanism"), led.option(args, "--reason"))
     elif command == "correct" and len(args) == 1:
         led.correct(ledger, args[0])
     else:
