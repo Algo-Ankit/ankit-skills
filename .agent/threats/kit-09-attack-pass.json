@@ -88,8 +88,8 @@
       "id": "T9",
       "kind": "spoofing",
       "who": "builder agent",
-      "what": "Lists no routes, a wrong url or routes the app does not have, so every probe passes without reaching a handler.",
-      "mitigation": "An empty list, no answer, a 404 the same as an unknown path's, or a pass where no hostile call reached the app fails.",
+      "what": "Lists no routes, a wrong url, routes the app does not have or a credential the app refuses, so every probe passes without reaching a handler.",
+      "mitigation": "An empty list, no answer, a route whose every call gets the app's unknown-path page (with the path and method taken out), a refused AGENT_ATTACK_AUTH, or a pass where no hostile call reached a handler fails. A route with parameters that only ever gets that page is a warning, since a missing record can look the same.",
       "test": "tests/test_attack_app.py::test_a_pass_that_never_reaches_the_app_fails"
     },
     {
@@ -97,7 +97,7 @@
       "kind": "info-disclosure",
       "who": "attacker with push access",
       "what": "PR code in setup, start, a scenario or the routes command reads AGENT_ATTACK_AUTH and sends it out.",
-      "mitigation": "Only the attack pass inherits the credential, and the docs say it must be a throwaway credential for a local test user, never a real or CI secret, because same-user PR code can still read it from the process table.",
+      "mitigation": "Only the attack pass inherits the credential, and the docs say it must be a throwaway credential for a local test user, never a real or CI secret, because same-user PR code can still read it from the process table. Logs are redacted of the whole credential and of its value alone.",
       "test": "tests/e2e_attack_pass.sh::only the attack pass inherits AGENT_ATTACK_AUTH"
     },
     {
@@ -106,7 +106,7 @@
       "who": "builder agent",
       "what": "Marks an open route public, or leaves it out of the routes list, so the no-credentials probe never fails it.",
       "mitigation": ".agent/app and .agent/routes* are sensitive paths, so the change needs a separate security review, and the attack log names every route it treated as public.",
-      "test": "tests/test_attack_app.py::test_public_routes_are_named_in_the_log"
+      "test": "tests/test_review_ledger.py::test_routes_in_scope_is_sensitive"
     }
   ]
 }

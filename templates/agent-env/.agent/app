@@ -6,7 +6,7 @@
 # A served app also gets the attack pass on the routes in scope: url is where
 # it answers (local only), and routes is a command that prints one
 # "METHOD /path" per line, with "public" after a route anyone may call.
-# AGENT_ATTACK_AUTH="Authorization: Bearer ..." lets the hostile calls past sign-in.
+# AGENT_ATTACK_AUTH="Authorization: Bearer ..." lets the hostile calls past sign-in; the pass fails if the app refuses it.
 # Only the attack pass inherits it, but PR code running as the same user can
 # read it, so use a throwaway credential for a local test user, never a real
 # or CI secret. Without it, a list of only signed-in routes fails: no hostile

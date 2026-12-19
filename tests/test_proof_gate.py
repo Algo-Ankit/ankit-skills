@@ -114,6 +114,13 @@ class HardeningTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "does nothing"):
                     pg.scenarios(f"smoke: {command}\n")
 
+    def test_the_attack_credential_value_alone_is_redacted(self):
+        for auth, value in (("X-Api-Key: k3yForLocalTest99", "k3yForLocalTest99"), ("Cookie: theme=dark; sid=s1d4LocalTest", "s1d4LocalTest")):
+            with self.subTest(auth=auth):
+                out = pg.redact(f"got key={value} from client", {"AGENT_ATTACK_AUTH": auth})
+                self.assertNotIn(value, out)
+                self.assertIn("from client", out)
+
     def test_redact_hides_common_secret_names_and_shapes(self):
         env = {"DATABASE_URL": "postgres://app:hunter2pass@db/prod", "STRIPE_KEY": "rk_live_51abcdefghijkl",
                "NPM_AUTH": "npmauthvalue12345", "SESSION_SECRET": "s3ss10nvalue", "HOME": "/home/user1234"}

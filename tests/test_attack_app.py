@@ -29,14 +29,41 @@ def make_handler(flaws: set[str]):
             self.end_headers()
             self.wfile.write(data)
 
+        def not_found(self, flaws):
+            if "echo-404" in flaws:
+                return self.reply(404, f"<pre>Cannot {self.command} {self.path}</pre>", "text/html")
+            if "framework-404" in flaws:
+                return self.reply(404, "<h1>Not Found</h1>", "text/html")
+            return self.reply(404, '{"error": "no such route"}')
+
+        def drip(self, flaws):
+            self.send_response(401 if "stall-401" in flaws else 200)
+            self.send_header("Content-Type", "text/event-stream" if "heartbeat" in flaws else "text/plain")
+            if "heartbeat" not in flaws:
+                self.send_header("Content-Length", "100000")
+            self.end_headers()
+            try:
+                for _ in range(150):
+                    if "stall-401" not in flaws:
+                        self.wfile.write(b": ping\n\n" if "heartbeat" in flaws else b"x")
+                        self.wfile.flush()
+                    __import__("time").sleep(0.2)
+            except OSError:
+                pass
+            return None
+
         def handle_any(self):
             url = urlparse(self.path)
             length = int(self.headers.get("Content-Length") or 0)
             body = self.rfile.read(length) if length else b""
             if url.path == "/health":
                 return self.reply(200, "ok", "text/plain")
-            if "all-404" in flaws or url.path.startswith("/__agent"):
-                return self.reply(404, '{"error": "no such route"}')
+            if "trickle" in flaws or "stall-401" in flaws or "heartbeat" in flaws and url.path == "/events" and not url.query:
+                return self.drip(flaws)
+            if "echo-404" in flaws or url.path.startswith("/__agent") and "framework-404" not in flaws or "all-404" in flaws:
+                return self.not_found(flaws)
+            if "framework-404" in flaws and (url.path.startswith("/__agent") or url.path.startswith("/orders/")):
+                return self.not_found(flaws)
             if "missing-record" in flaws and url.path.rstrip("/").split("/")[-1] == "1":
                 return self.reply(404, '{"error": "no such order"}')
             if "stream" in flaws and url.path == "/events":
@@ -192,11 +219,14 @@ class AttackTests(unittest.TestCase):
         self.assertTrue(any("route not found" in line for line in lines), lines)
 
     def test_ordinary_apps_do_not_fail(self):
-        cases = {"missing-record": "GET /orders/:id\nDELETE /orders/:id\nGET /products/:id public\n", "stream": "GET /events public\n"}
+        cases = {"missing-record": "GET /orders/:id\nDELETE /orders/:id\nGET /products/:id public\n", "stream": "GET /events public\n",
+                 "heartbeat": "GET /events public\n"}
         for flaw, routes in cases.items():
             with self.subTest(flaw=flaw):
+                started = __import__("time").monotonic()
                 lines = self.attack(self.serve({flaw}), routes=routes)
                 self.assertFalse(any(line.startswith("FAIL") for line in lines), lines)
+                self.assertLess(__import__("time").monotonic() - started, len(lines) * (aa.TIMEOUT + 1))
         with unittest.mock.patch.dict(os.environ, {"APP_URL": "http://127.0.0.1:3000"}):
             lines = self.attack(self.serve({"own-url"}))
         self.assertFalse(any(line.startswith("FAIL") for line in lines), lines)
@@ -208,6 +238,34 @@ class AttackTests(unittest.TestCase):
         routes.write_text("POST /cart\n")
         with unittest.mock.patch.dict(os.environ, {"AGENT_ATTACK_AUTH": ""}):
             self.assertEqual(aa.main([self.serve(), str(routes)]), 1)
+
+    def test_a_404_page_that_echoes_the_path_still_counts_as_missing(self):
+        url = self.serve({"echo-404"})
+        lines = self.attack(url, routes="POST /orders\nGET /feed public\n")
+        self.assertTrue(any(line.startswith("FAIL") and "route not found" in line for line in lines), lines)
+        routes = Path(tempfile.mkdtemp()) / "routes.txt"
+        routes.write_text("GET /orders/:id public\n")
+        self.assertEqual(aa.main([url, str(routes)]), 1)
+
+    def test_a_missing_record_with_the_framework_404_page_passes(self):
+        lines = self.attack(self.serve({"framework-404"}), routes="GET /orders/:id\nGET /health public\n")
+        self.assertFalse(any(line.startswith("FAIL") for line in lines), lines)
+        self.assertTrue(any(line.startswith("warn") and "/orders/:id" in line for line in lines), lines)
+
+    def test_a_refused_credential_fails(self):
+        lines = self.attack(self.serve(), auth="Bearer wrong")
+        self.assertTrue(any(line.startswith("FAIL") and "AGENT_ATTACK_AUTH was refused" in line for line in lines), lines)
+
+    def test_a_stalled_error_body_is_a_hang(self):
+        lines = self.attack(self.serve({"stall-401"}), routes="GET /orders/:id\n", auth=None)
+        self.assertTrue(any(line.startswith("FAIL") and "no answer within" in line for line in lines), lines)
+
+    def test_a_trickling_answer_is_cut_at_the_timeout(self):
+        url = self.serve({"trickle"})
+        started = __import__("time").monotonic()
+        self.assertEqual(aa.send(url + "/", "GET", None, {})[0], aa.HUNG)
+        self.assertEqual(aa.main(["alive", url]), 1)
+        self.assertLess(__import__("time").monotonic() - started, 4 * aa.TIMEOUT + 4)
 
     def test_public_routes_are_named_in_the_log(self):
         lines = self.attack(self.serve())

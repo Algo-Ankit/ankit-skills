@@ -243,12 +243,13 @@ def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path
     reasons = check_problems(checks, head, required) + no_op_required(root, required) + reasons
     head_app = led.read_capped(root / ".agent/app")
     app = head_app + "\n" + base_app
-    if pg.served(base_app) and not pg.served(head_app):
+    unserved = pg.served(base_app) and not pg.served(head_app)
+    if unserved:
         reasons.append("the PR stops serving the app (start removed from .agent/app), so no attack pass ran: the human reviews it")
     hold = pg.proof_problems(proof, acceptance, code_head or head, logs, app)
     hold += pg.evidence_problems(body, checks_steps(checks)[0], pg.passed_scenarios(proof, acceptance, code_head or head, logs, app))
-    if stuck:
-        return "blocked", reasons + hold + [f"all {led.MAX_ROUNDS} rounds used: keep the PR draft and ask the human"]
+    if stuck or unserved:
+        return "blocked", reasons + hold + ([f"all {led.MAX_ROUNDS} rounds used: keep the PR draft and ask the human"] if stuck else [])
     if reasons:
         return "changes", reasons + hold
     return ("hold" if hold else "ready"), hold

@@ -175,9 +175,24 @@ def evidence_problems(body: str, passed_checks, passed_scenarios_) -> list[str]:
     return problems
 
 
+HEADER_VALUE = re.compile(r"^[A-Za-z][\w-]*:(?!//)\s*(.+)$")
+
+
+def value_parts(value: str) -> list[str]:
+    match = HEADER_VALUE.match(value)
+    if not match:
+        return []
+    parts = [match.group(1).strip()]
+    for piece in re.split(r"[;,]", match.group(1)):
+        parts += [piece.partition("=")[2].strip(), piece.strip().rpartition(" ")[2]]
+    return parts
+
+
 def secret_values(env) -> list[str]:
-    return [value for name, value in env.items()
-            if SECRET_NAME.search(name) and len(value) >= 8 and (not name.upper().endswith("_URL") or "@" in value)]
+    found = [value for name, value in env.items()
+             if SECRET_NAME.search(name) and len(value) >= 8 and (not name.upper().endswith("_URL") or "@" in value)]
+    found += [part for value in list(found) for part in value_parts(value) if len(part) >= 8]
+    return sorted(set(found), key=len, reverse=True)
 
 
 def redact(text: str, env=os.environ) -> str:

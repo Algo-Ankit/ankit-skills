@@ -112,7 +112,7 @@ if [ -n "$start" ]; then
   fi
   name=attack
   run_step python3 -I "$here/attack_app.py" "$url" "$work/routes.txt"
-  if ! kill -0 "$app_pid" 2> /dev/null || ! python3 -I "$here/attack_app.py" alive "$url" > /dev/null 2>&1 \
+  if ! kill -0 "$app_pid" 2> /dev/null || ! timeout 30 python3 -I "$here/attack_app.py" alive "$url" > /dev/null 2>&1 \
       || { [ -n "$ready" ] && ! probe "$ready"; }; then
     redacted_tail "$work/app.log"
     echo "verify-app: the app stopped answering during the scenarios or the attack pass, so they did not test it"

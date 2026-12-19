@@ -183,6 +183,13 @@ class TemplateTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(led.globs(self.TEMPLATE.parent, f".agent/{name}", ()), list(default))
 
+    def test_routes_in_scope_is_sensitive(self):
+        template = led.globs(self.TEMPLATE.parent, ".agent/sensitive-paths", ())
+        for globs in (led.DEFAULT_SENSITIVE, template):
+            for path in (".agent/routes-in-scope", ".agent/app"):
+                with self.subTest(path=path):
+                    self.assertEqual(led.route_paths([path], globs), led.ESCALATED_MODEL)
+
 
 if __name__ == "__main__":
     unittest.main()
