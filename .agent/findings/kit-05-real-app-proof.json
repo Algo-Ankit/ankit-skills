@@ -1,5 +1,5 @@
 {
- "seq": 2,
+ "seq": 17,
  "reviews": [
   {
    "reviewer": "quality",
@@ -27,7 +27,10 @@
    "id": "Q1-1",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-verify-app",
+   "closed_seq": 3
   },
   {
    "rating": "High",
@@ -41,7 +44,10 @@
    "id": "Q1-2",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-verify-app",
+   "closed_seq": 4
   },
   {
    "rating": "High",
@@ -55,7 +61,10 @@
    "id": "Q1-3",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_claims_under_a_subheading_numbered_quoted_or_plain_need_a_citation",
+   "closed_seq": 10
   },
   {
    "rating": "Medium",
@@ -69,7 +78,10 @@
    "id": "Q1-4",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-verify-app",
+   "closed_seq": 5
   },
   {
    "rating": "Medium",
@@ -83,7 +95,10 @@
    "id": "Q1-5",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-verify-app",
+   "closed_seq": 6
   },
   {
    "rating": "Medium",
@@ -97,7 +112,10 @@
    "id": "Q1-6",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_write_reads_at_most_the_cap_and_keeps_the_tail",
+   "closed_seq": 12
   },
   {
    "rating": "Medium",
@@ -111,7 +129,10 @@
    "id": "Q1-7",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_a_no_op_scenario_is_not_proof",
+   "closed_seq": 14
   },
   {
    "rating": "Medium",
@@ -125,7 +146,10 @@
    "id": "Q1-8",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-verify-app",
+   "closed_seq": 7
   },
   {
    "rating": "High",
@@ -139,7 +163,10 @@
    "id": "S1-1",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_review_gate.py::test_the_verdict_reads_proof_only_from_the_run_it_is_given",
+   "closed_seq": 17
   },
   {
    "rating": "Medium",
@@ -153,7 +180,10 @@
    "id": "S1-2",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_a_no_op_scenario_is_not_proof",
+   "closed_seq": 15
   },
   {
    "rating": "Medium",
@@ -167,7 +197,10 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_claims_under_a_subheading_numbered_quoted_or_plain_need_a_citation",
+   "closed_seq": 11
   },
   {
    "rating": "Medium",
@@ -181,7 +214,10 @@
    "id": "S1-4",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-verify-app",
+   "closed_seq": 8
   },
   {
    "rating": "Medium",
@@ -195,7 +231,10 @@
    "id": "S1-5",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_redact_hides_common_secret_names_and_shapes",
+   "closed_seq": 16
   },
   {
    "rating": "Medium",
@@ -209,7 +248,10 @@
    "id": "S1-6",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_write_reads_at_most_the_cap_and_keeps_the_tail",
+   "closed_seq": 13
   },
   {
    "rating": "Medium",
@@ -223,7 +265,10 @@
    "id": "S1-7",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-verify-app",
+   "closed_seq": 9
   }
  ]
 }
