@@ -21,6 +21,13 @@ git commit -qm kit
 out="$(bash scripts/agent/verify-app.sh)" || fail "a branch with no acceptance file failed: $out"
 echo "ok   a branch with no acceptance file passes the check and proves nothing"
 git switch -q -c inv-5
+mkdir -p .agent/acceptance
+git rm -q .agent/app
+printf 'library-call: python3 -c "print(1)"\n' > "$(bash scripts/agent/acceptance-path.sh)"
+git add -A
+git commit -qm "inv-5: a library with no app to start"
+bash scripts/agent/verify-app.sh > "$work/run.txt" || { cat "$work/run.txt"; fail "a project with no .agent/app could not prove a scenario"; }
+echo "ok   a library with no .agent/app runs its scenarios on their own"
 cat > app.py <<PY
 import http.server, socketserver
 class Handler(http.server.BaseHTTPRequestHandler):

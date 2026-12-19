@@ -28,7 +28,7 @@ if [ ! -f "$acceptance" ]; then
   echo "verify-app: no $acceptance at ${rev:0:12}, so nothing is proven; the review gate holds any PR without it"
   exit 0
 fi
-key() { sed -n "s/^$1:[[:space:]]*//p" .agent/app 2> /dev/null | head -1; }
+key() { [ ! -f .agent/app ] || sed -n "s/^$1:[[:space:]]*//p" .agent/app | head -1; }
 start="$(key start)"
 if [ -n "$start" ]; then
   setsid bash -c "$start" > "$work/app.log" 2>&1 &
