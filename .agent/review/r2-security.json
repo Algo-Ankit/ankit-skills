@@ -1,0 +1,84 @@
+{
+ "reviewer": "security",
+ "round": 2,
+ "findings": [
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/design_functions.py",
+   "line": 17,
+   "problem": "Template literal substitutions are blanked as string text, so any amount of executing code inside `${...}` (an IIFE, a .map callback) is hidden from function-lines, complexity, params and nesting",
+   "evidence": "/tmp/kit10/s2/hidden/t1.ts: export const report = (a) => `${(() => { 70 if-branches, 74 lines })()}`; (tsc --noEmit passes; node runs the same shape and prints 1). In /tmp/kit10/s2/repo `AGENT_BASE=main bash scripts/agent/design-check.sh complexity` prints nothing for t1.ts and exits 0; the same body as a plain function (src/ctl.ts) reports lines 74, complexity 71, params 7. BACKTICK (line 17) swallows everything between the backticks, including the ${} code.",
+   "failing_test": "",
+   "fix": "design_functions.py strip_code: lex template literals with a small state machine that blanks only the literal text and hands each ${ ... } (tracking brace depth and nested templates) back to the code scanner; test that a 15-branch arrow inside ${(() => {...})()} reports complexity 16"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/design_functions.py",
+   "line": 17,
+   "problem": "One backtick that is not a JS template delimiter (JSX text, or inside a Rust, Kotlin, Swift, C++ or Java raw/multi-line string) opens BACKTICK, which runs to end of file via \\Z; at top level the stack is empty, so the file reads as balanced and every later function is hidden. Reopens Q1-1 and S1-3",
+   "evidence": "/tmp/kit10/s2/hidden: t2.tsx `export const Tick = () => <code>`</code>;` then a 7-param, 74-line, complexity-71 function evil (tsc --jsx preserve passes); t3.rs `pub const HELP: &str = r#\"say \"hi`\"#;` then the same evil in Rust (rustc --crate-type lib passes); t4.kt `val help = \"\"\"say \"hi`\"\"\"` then evil. design-check.sh complexity on all three: no output, exit 0. Control src/ctl.ts with the same function: 3 problems, exit 1. The unbalanced-brace fail-closed never fires because the blanked tail holds every brace.",
+   "failing_test": "",
+   "fix": "design_functions.py strip_code: fail closed (parse problem) when any string, template or block comment is unterminated, i.e. drop the \\Z alternatives and report a literal that reaches EOF; use BACKTICK only for JS and Go (Kotlin backtick identifiers are single-line), and add the raw-string forms per language (Rust r#\"..\"#, C++ R\"d(..)d\", Kotlin/Java/Swift/C# triple quotes, C# @\"..\") so their content cannot open a literal; test t2/t3/t4 shapes report evil"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/design_functions.py",
+   "line": 19,
+   "problem": "REGEX_LITERAL accepts `/` right after `}`, so the common JSX text `{done}/{total}` is read as a regex and blanks the rest of the line, hiding a one-line function with any complexity. Part of Q1-1",
+   "evidence": "/tmp/kit10/s2/hidden/t5.tsx: `return <span>{done}/{items.map(function (i) { let n = 0; if (i > 0) { n += 0; } ... 15 ifs ... return n; })}</span>;` (tsc passes). design-check.sh complexity reports nothing for the inner function (complexity 16, limit 10); only Count would be measured and it is under the limit. The lexer blanks `/{items.map(...)}</` as a regex literal.",
+   "failing_test": "",
+   "fix": "design_functions.py:19: drop `}` from the lookbehind set for .jsx/.tsx (a regex at statement start after a block is already covered by ^ on a new line), or treat JSX children text as text; test that `<span>{a}/{xs.map(function(i){...15 ifs...})}</span>` reports the inner function"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/design_gate.py",
+   "line": 60,
+   "problem": "A tracked symlink with a source suffix is skipped without a word, so the code it points at (an in-repo file with a non-source suffix) is compiled and run but never measured by any gate. Reopens Q1-7, whose evidence named symlinked files",
+   "evidence": "/tmp/kit10/s2/repo: assets/evil.txt holds a 15-branch function, src/evil.ts -> ../assets/evil.txt (git mode 120000), src/use.ts imports ./evil. `tsc --noEmit src/use.ts` exits 0 (compiles the hidden code); `AGENT_BASE=main bash scripts/agent/design-check.sh complexity` prints nothing and exits 0. _read and repo_texts (lines 60, 74) return None for is_symlink() and no problem is recorded.",
+   "failing_test": "",
+   "fix": "design_gate.py repo_texts: for a SOURCE-suffix symlink, resolve it; if the target is a regular file inside the repo root, measure the target text under the link's path, otherwise (outside the repo, dangling, or a loop) emit a blocking parse problem 'is a symlink the gate cannot follow'; never read outside the root; test both cases"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/design_functions.py",
+   "line": 10,
+   "problem": "TypeScript module files (.mts, .cts) and common C++ suffixes (.hpp, .hh, .cxx) are not in BRACE_LANGS, so no design gate reads them and nothing says so; a PR can put all new code in .mts",
+   "evidence": "/tmp/kit10/s2/hidden/t6.mts: the 7-param, 74-line, complexity-71 evil (tsc --module nodenext passes). design-check.sh complexity: no output, exit 0. design_deps.JS_SOURCE_FOR already maps .mjs to .mts, but known only holds SOURCE suffixes, so .mts imports also never resolve for boundaries or cycles.",
+   "failing_test": "",
+   "fix": "design_functions.py:10 and JS_LANGS, design_deps.JS_SUFFIXES and design_dead's JS suffix list: add .mts and .cts; add .hpp .hh .cxx .hxx to BRACE_LANGS; test that evil in a.mts is reported"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/design_limits.py",
+   "line": 22,
+   "problem": "import-alias is not ratcheted, so a PR can re-point or shadow an alias the base relies on; the import then resolves to nothing and the boundary rule and cycle check pass",
+   "evidence": "/tmp/kit10/s2/repo base: import-alias @/=src/, rule `src/ui/*  src/db/*`, src/ui/a.ts imports \"@/db/x\" -> boundaries reports 'src/ui/a.ts:1: imports src/db/x.ts' exit 1. PR changes only the line to `import-alias: @/db/=nowhere/, @/=src/`: boundaries prints nothing, exit 0. ratchet() calls loosened(), which skips NOT_RATCHETED = {aliases}.",
+   "failing_test": "",
+   "fix": "design_limits.loosened: compare aliases with the base; any base prefix=path pair that is removed or changed, or a new prefix that is a longer form of a base prefix (so it wins first match in _js_stem), is looser; new unrelated prefixes stay allowed; test the shadowing case above"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/design_deps.py",
+   "line": 12,
+   "problem": "JS_IMPORT misses ordinary valid imports: a quote or semicolon in a comment inside the import list, a named list over 500 characters, or a backtick specifier in require/import(); each one silently passes boundary rules and hides the edge from cycle detection",
+   "evidence": "/tmp/kit10/s2/repo with base rule src/ui/* must not import src/db/*: (a) `import {\\n  q, // don't remove\\n} from \"@/db/x\";` -> boundaries exit 0; (b) a 60-name import list (712-byte file) from \"@/db/x\" -> exit 0; (c) `const { q } = require(`@/db/x`);` -> exit 0. The original `import { q } from \"@/db/x\"` reports the boundary and exits 1.",
+   "failing_test": "",
+   "fix": "design_deps._js_edges: run the import scan on text with comments blanked (strip_code without the string alternatives), find import/export statements and take the first `from '<spec>'` after the balanced {...} list instead of the 500-char bounded prefix, and accept backtick specifiers that contain no ${; test the three shapes above"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/design_functions.py",
+   "line": 14,
+   "problem": "The lexer and scanner are still quadratic on crafted input, so one 1 MiB file holds the complexity gate for about 50 to 105 minutes (past the 20 min CI job timeout; local agent-check has none). Reopens S1-6; its test only covers ARROW_NAME and 'import ' repetition",
+   "evidence": "design_gate.py complexity --stdin, one file each: '\"' + '\\\\\"'*40000 (80 KB) 17.9 s; '(/['*20000 (60 KB) 20.7 s; doubling input quadruples time (DOUBLE 10/20/40 KB: 0.24/0.98/4.04 s; REGEX_LITERAL 15/30/60 KB: 1.14/4.88/18.8 s), so 1 MiB is ~51 min and ~105 min. Scanner `if x` + ' a;'*n: 0.14/0.54/2.15 s at 15/30/60 KB (CONTROL.match(''.join(self.buf)) on every ';', line 260), ~11 min at 1 MiB. boundaries on 'import (\\n'*20000 (180 KB .go): 7.8 s via GO_BLOCK [^)]*, ~4.5 min at 1 MiB. Scripts /tmp/kit10/s2/one.py, two.py.",
+   "failing_test": "",
+   "fix": "design_functions.strip_code: replace the alternation regex with one linear index loop (on an opening quote or / scan once to its close or newline and continue after it, never retrying inner positions); _Scanner.feed: remember whether the current statement starts with a control word when buf starts instead of joining buf on each ';'; design_deps GO_BLOCK: find each `import (` and its first ')' with str.find from the match end; extend test_s1_6 with 1 MiB of each pattern above, under 5 s"
+  }
+ ],
+ "reopens": [
+  "Q1-1",
+  "S1-3",
+  "Q1-7",
+  "S1-6"
+ ]
+}
