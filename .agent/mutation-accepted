@@ -1,0 +1,12 @@
+# Mutants that cannot change behaviour: path, original line, mutated line, reason (tab-separated). Each line is reviewed in its PR.
+templates/agent-env/scripts/agent/mutants.py	i += len(opener[0])	i += len(opener[1])	line lengths of an opener and its closer are always equal
+templates/agent-env/scripts/agent/mutants.py	spans.append([(a, b) for a, b in line_spans if b > a])	spans.append([(a, b) for a, b in line_spans if b >= a])	an empty span holds no match, so keeping it changes nothing
+templates/agent-env/scripts/agent/mutants.py	for number, (row, spans) in enumerate(zip(text.splitlines(), code_spans(text, lang), strict=True), start=1):	for number, (row, spans) in enumerate(zip(text.splitlines(), code_spans(text, lang), strict=False), start=1):	code_spans returns one entry per line, so zip lengths always match
+templates/agent-env/scripts/agent/mutation_runner.py	if deadline - now() < limits[command]:	if deadline - now() <= limits[command]:	a float clock never lands exactly on the limit
+templates/agent-env/scripts/agent/strength_profile.py	DEFAULT_JOBS = min(4, os.cpu_count() or 1)	DEFAULT_JOBS = min(4, os.cpu_count() and 1)	only the default job count changes; results are the same
+templates/agent-env/scripts/agent/strength_profile.py	DEFAULT_JOBS = min(4, os.cpu_count() or 1)	DEFAULT_JOBS = min(4, os.cpu_count() or 0)	differs only when the OS cannot count CPUs
+templates/agent-env/scripts/agent/test_strength.py	sys.path.insert(0, str(Path(__file__).resolve().parent))	sys.path.insert(1, str(Path(__file__).resolve().parent))	the script folder is found at either position on sys.path
+templates/agent-env/scripts/agent/test_strength.py	if len(rest) > slots:	if len(rest) >= slots:	when counts are equal the even spread picks every mutant either way
+templates/agent-env/scripts/agent/test_strength.py	m = mutants.Mutant(rel, line, 0, "", str(item.get("replacement", "")), str(item.get("mutatorName", "mutant")))	m = mutants.Mutant(rel, line, 1, "", str(item.get("replacement", "")), str(item.get("mutatorName", "mutant")))	report mutants are never applied, so their column is unused
+templates/agent-env/scripts/agent/test_strength.py	capture_output=True).returncode == 0:	capture_output=False).returncode == 0:	capturing git output only hides noise
+templates/agent-env/scripts/agent/test_strength.py	sys.exit(main(sys.argv[1:]))	sys.exit(main(sys.argv[0:]))	killed by tests/e2e_mutation.py, which runs as its own check

@@ -1,0 +1,40 @@
+# Test strength profile, read by scripts/agent/test_strength.py ("key: value", one per line).
+# mutate: plants small bugs in the lines a PR changes; the PR fails unless its tests catch enough of them.
+# boundaries: a changed input-boundary file needs a property or fuzz test that names it.
+# The agent-env-setup skill fills this in. List keys repeat: one glob per line, or "none".
+
+# builtin mutates Python and C-family files (JS, TS, Go, Rust, Java...) in a throwaway copy of the repo.
+# report runs any tool that writes a mutation-testing-elements JSON report: Stryker (JS/TS, C#, Scala),
+# Infection (PHP) and others. {mutate} becomes the changed line ranges, for example src/a.ts:3-9,src/b.ts:4-4.
+runner: builtin
+test-command: <fill in>
+# runner: report
+# report-command: npx stryker run --mutate {mutate} --reporters json
+# report-file: reports/mutation/mutation.json
+
+# Faster runs: a file's mutants can use a narrower test command (first match wins).
+# test-for: src/money/* = npx vitest run tests/money
+
+source: src/*
+test: tests/*
+test: *.test.*
+test: *_test.*
+test: test_*.py
+test: */test_*.py
+
+# Key invariants: money math, tenant scoping, permission checks, stock movements. Every mutant on a
+# changed line here must be killed. Write "invariant: none" only if the project has none.
+invariant: <fill in>
+
+# Input boundaries: routes, handlers, webhooks, parsers, schemas. A changed file here needs a property or
+# fuzz test (fast-check, Hypothesis, go test -fuzz, proptest, jqwik, Jazzer) that names it.
+boundary: <fill in>
+
+threshold: 80
+invariant-threshold: 100
+max-mutants: 60
+min-mutants: 10
+time-budget: 300
+# Folders the tests need but git ignores, linked into the throwaway copy.
+share: node_modules
+share: .venv

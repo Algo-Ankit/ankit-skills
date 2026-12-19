@@ -1,0 +1,18 @@
+runner: builtin
+test-command: python3 -m unittest discover -s tests -q
+source: templates/agent-env/scripts/agent/*.py
+source: scripts/*.py
+test: tests/*
+invariant: templates/agent-env/scripts/agent/review_gate.py
+invariant: templates/agent-env/scripts/agent/review_ledger.py
+invariant: templates/agent-env/scripts/agent/agent_guard.py
+boundary: none
+threshold: 80
+invariant-threshold: 100
+max-mutants: 150
+min-mutants: 10
+time-budget: 300
+test-for: templates/agent-env/scripts/agent/mutants.py = python3 -m unittest -q tests.test_mutants
+test-for: templates/agent-env/scripts/agent/strength_profile.py = python3 -m unittest -q tests.test_test_strength
+test-for: templates/agent-env/scripts/agent/test_strength.py = python3 -m unittest -q tests.test_test_strength tests.test_test_strength_io
+test-for: templates/agent-env/scripts/agent/mutation_runner.py = python3 -m unittest -q tests.test_test_strength_io

@@ -26,7 +26,7 @@ Lauren Tan (Grok Bot, author of pstack) ships thousands of agent PRs a month. Sh
 | 8b. Feedback loop | Red checks, review findings and your requested changes go back to an agent, at most 2 rounds for automatic feedback and 2 more for your requested changes, and repeat mistakes become checks. Agent branches cannot change CI, guards or hooks, or remove checks | `address-feedback` skill, `agent-pr.yml` fix jobs |
 | 9. Thin prose | Rules and skills are the last resort and stay short | `templates/agent-env/AGENTS.md` (under 40 lines) |
 | 10. Unattended runs | One task to one draft PR on a budget | `overnight-run` skill, `agent-nightly.yml` |
-| 11. Formal and property checks | For flows where a bug is expensive | add as a line in `.agent/checks` when a flow earns it |
+| 11. Tests that prove themselves | Mutants planted in changed lines must be killed; changed input boundaries need property or fuzz tests | `test_strength.py`, `.agent/test-strength`, `.agent/mutation-accepted` |
 
 ## One day
 

@@ -31,7 +31,7 @@ If `.agent/project.md` still shows `{{...}}`, ask the human once for the missing
 ## Quality stack, strongest layer first
 Fix each mistake at the highest layer that can stop it coming back:
 1. Code design: make the wrong thing impossible. One way to do each thing, clear module boundaries, strict types. No workarounds, delete unused code, never copy a bad pattern. Clean legacy you touch before you automate around it.
-2. Static checks and tests: types, lint, banned patterns, tests that fail when behaviour breaks, property tests for money math.
+2. Static checks and tests: types, lint, banned patterns, tests that fail when behaviour breaks (the `mutation` check proves it on changed lines), property or fuzz tests at every input boundary (`property-tests`) and for money math.
 3. Rules and skills: AGENTS.md and skills, only for what code and checks cannot enforce.
 4. Review: the loop below, then the human.
 5. Verification: run the real flow and attach proof (commands, responses, test names).

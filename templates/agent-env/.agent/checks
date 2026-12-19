@@ -13,3 +13,5 @@ size: git ls-files -z -co --exclude-standard | python3 scripts/agent/agent_guard
 # tests: npm test --silent   (or: pytest -q -x --no-header)
 # secrets: gitleaks detect --no-banner --redact
 # deps-audit: npm audit --audit-level=high   (or: pip-audit)
+# mutation: python3 scripts/agent/test_strength.py mutate   (fill .agent/test-strength first)
+# property-tests: python3 scripts/agent/test_strength.py boundaries

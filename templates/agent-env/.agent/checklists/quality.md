@@ -17,3 +17,4 @@ The bar: a principal engineer would approve this without comments.
 12. Scale: no query or call inside a loop, no unbounded list, no full table read where an index or page fits.
 13. Waste: duplicated or dead code, needless abstraction, new comments (fix the cause instead).
 14. Legacy: a bad pattern copied from old code instead of cleaned up.
+15. Test strength: every line added to `.agent/mutation-accepted` is a mutant that cannot change any output. A real survivor hidden there is a High finding.
