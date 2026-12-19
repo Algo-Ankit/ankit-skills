@@ -23,7 +23,7 @@ DEFAULT_SENSITIVE = ("*auth*", "*login*", "*session*", "*token*", "*secret*", "*
                      "*[/_.-]order*", "order*", "*[/_.-]tax[/_.s-]*", "tax[/_.s-]*", "*[/_.-]cart[/_.s-]*", "cart[/_.s-]*", "*[/_.-]role[/_.s-]*", "role[/_.s-]*",
                      "*[/_.-]pric*", "pric*")
 SHA = re.compile(r"^[0-9a-f]{7,64}$")
-DEFAULT_REQUIRED = ("lint", "types", "boundaries", "tests", "secrets", "deps-audit", "dead-code", "complexity", "size", "no-new-comments")
+DEFAULT_REQUIRED = ("lint", "types", "boundaries", "tests", "secrets", "deps-audit", "dead-code", "complexity", "size", "no-new-comments", "acceptance")
 MAX_ROUNDS = 3
 MAX_FINDINGS = 50
 MAX_TEXT = 2000
@@ -260,3 +260,11 @@ def option(args: list[str], name: str) -> str | None:
             return args[i + 1]
         raise ValueError(f"{name} needs a value")
     return None
+
+
+def read_json(path: Path):
+    text = read_capped(path)
+    try:
+        return json.loads(text) if text else None
+    except json.JSONDecodeError:
+        return {}

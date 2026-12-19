@@ -1,0 +1,181 @@
+"""Proof rules: a PR is ready only on evidence a script can check.
+
+The branch's acceptance file lists scenarios as "name: command". verify-app.sh runs
+each one against the real app on the exact commit and writes proof.json with the
+exit code and a hash of every log. Every Evidence bullet in the PR body must name
+a check or a proof that passed, as [check: NAME] or [proof: NAME].
+Plain standard library only: no subprocess, no network.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+LINE = re.compile(r"^([a-z0-9][a-z0-9-]{0,62}):\s*(\S.*)$")
+REF = re.compile(r"\[(check|proof):\s*([A-Za-z0-9_.-]{1,64})\s*\]")
+HEADING = re.compile(r"^\s*#{1,6}\s+(.*)$")
+SCORECARD = re.compile(r"<!-- review-gate:start -->.*?<!-- review-gate:end -->", re.DOTALL)
+MAX_SCENARIOS = 50
+MAX_LOG_BYTES = 1_000_000
+SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|CREDENTIAL", re.IGNORECASE)
+SECRET_VALUE = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
+                          r"|xox[abprs]-[A-Za-z0-9-]{10,}|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
+
+
+def sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def scenarios(text: str) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#"):
+            continue
+        match = LINE.match(line)
+        if not match:
+            raise ValueError(f"acceptance line is not 'name: command' with a lower-case name: {line[:80]}")
+        if match.group(1) in found:
+            raise ValueError(f"acceptance scenario {match.group(1)} is listed twice")
+        found[match.group(1)] = match.group(2)
+    if len(found) > MAX_SCENARIOS:
+        raise ValueError(f"more than {MAX_SCENARIOS} acceptance scenarios")
+    return found
+
+
+def ci_proof(acceptance: str, head: str, passed: bool) -> dict | None:
+    if not passed:
+        return None
+    entries = [{"name": name, "command_sha256": sha256(command), "exit": 0} for name, command in scenarios(acceptance).items()]
+    return {"tool": "ci", "head": head, "acceptance_sha256": sha256(acceptance), "scenarios": entries}
+
+
+def log_ok(entry: dict, logs: Path) -> bool:
+    name = entry.get("log")
+    if not isinstance(name, str) or "/" in name or "\\" in name or name.startswith("."):
+        return False
+    path = logs / name
+    return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == entry.get("log_sha256")
+
+
+def proof_problems(proof, acceptance: str, head: str, logs: Path | None) -> list[str]:
+    try:
+        wanted = scenarios(acceptance)
+    except ValueError as err:
+        return [str(err)]
+    if not wanted:
+        return ["no acceptance scenario: list at least one 'name: command' in the branch's acceptance file"]
+    if proof is None:
+        return ["no proof: run bash scripts/agent/verify-app.sh on this commit"]
+    if not isinstance(proof, dict) or not isinstance(proof.get("scenarios"), list):
+        return ["proof is malformed: rerun bash scripts/agent/verify-app.sh"]
+    problems = []
+    if proof.get("head") != head:
+        problems.append("proof ran on another commit: rerun verify-app.sh on HEAD")
+    if proof.get("acceptance_sha256") != sha256(acceptance):
+        problems.append("the acceptance file changed after the proof ran: rerun verify-app.sh")
+    ran = {e.get("name"): e for e in proof["scenarios"] if isinstance(e, dict)}
+    for name, command in wanted.items():
+        entry = ran.get(name)
+        if entry is None:
+            problems.append(f"{name} has no proof")
+        elif entry.get("command_sha256") != sha256(command):
+            problems.append(f"{name} ran another command than the acceptance file lists")
+        elif entry.get("exit") != 0:
+            problems.append(f"{name} failed (exit {entry.get('exit')})")
+        elif logs is not None and not log_ok(entry, logs):
+            problems.append(f"{name} log is missing or was changed after the run")
+    return problems
+
+
+def passed_scenarios(proof, acceptance: str, head: str, logs: Path | None) -> list[str]:
+    if proof_problems(proof, acceptance, head, logs):
+        return []
+    return list(scenarios(acceptance))
+
+
+def evidence_items(body: str) -> list[str]:
+    body = SCORECARD.sub("", re.sub(r"<!--(?!\s*review-gate:).*?-->", "", body, flags=re.DOTALL))
+    items, inside = [], False
+    for line in body.splitlines():
+        heading = HEADING.match(line)
+        if heading:
+            inside = heading.group(1).strip().lower().startswith("evidence")
+            continue
+        item = line.strip()
+        if inside and re.match(r"^[-*+]\s+\S", item):
+            text = item[1:].strip()
+            if not (text.startswith("[ ]") or text.lower().startswith("not run")):
+                items.append(text)
+    return items
+
+
+def evidence_problems(body: str, passed_checks, passed_scenarios_) -> list[str]:
+    items = evidence_items(body)
+    if not items:
+        return ["no proof in the PR body's Evidence section"]
+    known = {"check": set(passed_checks), "proof": set(passed_scenarios_)}
+    problems = []
+    for text in items:
+        refs = REF.findall(text)
+        if not refs:
+            problems.append(f"Evidence claim cannot be checked (add [check: NAME] or [proof: NAME]): {text[:80]}")
+        for kind, name in refs:
+            if name not in known[kind]:
+                problems.append(f"Evidence names {kind} {name}, which did not pass on this commit")
+    return problems
+
+
+def redact(text: str, env=os.environ) -> str:
+    for name, value in env.items():
+        if SECRET_NAME.search(name) and len(value) >= 8:
+            text = text.replace(value, "[redacted]")
+    return SECRET_VALUE.sub("[redacted]", text)
+
+
+def write(acceptance_file: Path, head: str, runs: Path, out: Path) -> int:
+    acceptance = acceptance_file.read_text(encoding="utf-8")
+    logs = out / "proof"
+    logs.mkdir(parents=True, exist_ok=True)
+    entries, failed = [], 0
+    for name, command in scenarios(acceptance).items():
+        raw = (runs / f"{name}.raw").read_bytes()[:MAX_LOG_BYTES].decode("utf-8", errors="replace")
+        exit_text = (runs / f"{name}.exit").read_text().strip()
+        code = int(exit_text) if exit_text.isdigit() else -1
+        log = redact(raw).encode("utf-8")
+        (logs / f"{name}.log").write_bytes(log)
+        failed += code != 0
+        entries.append({"name": name, "command_sha256": sha256(command), "exit": code,
+                        "log": f"{name}.log", "log_sha256": hashlib.sha256(log).hexdigest()})
+    doc = {"tool": "verify-app.sh", "head": head, "acceptance_sha256": sha256(acceptance), "scenarios": entries}
+    (out / "proof.json").write_text(json.dumps(doc, indent=1) + "\n", encoding="utf-8")
+    if not entries:
+        print("verify-app: no acceptance scenario to run")
+        return 1
+    print(f"verify-app: {len(entries) - failed} of {len(entries)} scenarios passed on {head[:12]}")
+    return 1 if failed else 0
+
+
+def main(argv: list[str]) -> int:
+    try:
+        if len(argv) == 2 and argv[0] == "names":
+            print("\n".join(scenarios(Path(argv[1]).read_text(encoding="utf-8"))))
+            return 0
+        if len(argv) == 3 and argv[0] == "command":
+            print(scenarios(Path(argv[1]).read_text(encoding="utf-8"))[argv[2]])
+            return 0
+        if len(argv) == 5 and argv[0] == "write":
+            return write(Path(argv[1]), argv[2], Path(argv[3]), Path(argv[4]))
+    except (OSError, ValueError, KeyError) as err:
+        print(f"proof_gate: {err}", file=sys.stderr)
+        return 3
+    print("usage: proof_gate.py names FILE | command FILE NAME | write FILE HEAD RUNS OUT", file=sys.stderr)
+    return 3
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

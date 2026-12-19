@@ -27,6 +27,7 @@ complexity: python3 -m py_compile src/cart.py
 dead-code: python3 -m py_compile src/cart.py
 deps-audit: python3 -c "import pathlib, sys; sys.exit(pathlib.Path('requirements.txt').exists())"
 tests: python3 -m unittest discover -s tests -q
+acceptance: bash scripts/agent/verify-app.sh
 EOF
 mkdir -p src tests
 printf '__pycache__/\n' > .gitignore
@@ -47,7 +48,7 @@ verdict() {
   local code=0 paths="$work/paths"
   bash scripts/agent/review-paths.sh main HEAD "$AGENT_FINDINGS" "$paths"
   $G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --body "$work/pr.md" \
-    --changed "$paths/changed" --fix-changed "$paths/fix-changed" > "$work/verdict.txt" || code=$?
+    --acceptance "$(bash scripts/agent/acceptance-path.sh)" --changed "$paths/changed" --fix-changed "$paths/fix-changed" > "$work/verdict.txt" || code=$?
   echo "$code"
 }
 expect() {
@@ -58,6 +59,9 @@ expect() {
 }
 critical='{"rating": "Critical", "file": "src/cart.py", "line": 1, "problem": "Total trusts a client price", "evidence": "total(-5, 2) returns -10 and charges a negative amount", "fix": "src/cart.py:1 refuse a price below zero with ValueError", "failing_test": "tests/test_cart.py::test_rejects_negative_price"}'
 
+mkdir -p .agent/acceptance
+printf '%s\n' "cart-total: python3 -c \"import sys; sys.path.insert(0, 'src'); import cart; assert cart.total(5, 2) == 10\"" \
+  > "$(bash scripts/agent/acceptance-path.sh)"
 code_change "" "inv-1: total"
 checks "round 1"
 printf '## Evidence\n- [ ] agent-check green\n' > "$work/pr.md"
@@ -76,9 +80,12 @@ expect 1 "$(verdict)" "Q1-1 was closed: a fresh quality review must confirm it" 
 form quality 2
 expect 1 "$(verdict)" "the security review saw" "a reviewer kind that missed the fix commit blocks"
 form security 2
-expect 1 "$(verdict)" "no proof" "missing proof blocks"
+expect 4 "$(verdict)" "no proof" "missing proof holds"
 
-printf '## Evidence\n- python3 -m unittest discover -s tests -q: 2 tests pass, including test_rejects_negative_price\n' > "$work/pr.md"
+printf '## Evidence\n- the claim with no reference: all tests pass\n- the cart total is right [proof: cart-total]\n' > "$work/pr.md"
+expect 4 "$(verdict)" "cannot be checked" "an Evidence claim with no check or proof holds"
+
+printf '## Evidence\n- 2 tests pass, including test_rejects_negative_price [check: tests]\n- the cart total is right on the real code [proof: cart-total]\n' > "$work/pr.md"
 expect 0 "$(verdict)" "" "green, reviewed and proven is ready"
 
 git add "$AGENT_FINDINGS"

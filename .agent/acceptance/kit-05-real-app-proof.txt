@@ -1,0 +1,4 @@
+# KIT-05: each scenario drives the kit on a fresh sample repo, the way a user's project runs it.
+real-app-proof: bash tests/e2e_verify_app.sh
+no-proof-holds: bash tests/e2e_gate.sh
+ci-runs-the-scenarios: bash tests/e2e_gate_attacks.sh

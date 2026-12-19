@@ -1,0 +1,5 @@
+# How verify-app.sh runs the real app before it runs the acceptance scenarios.
+# Leave start out for a library or CLI: the scenarios then run on their own.
+# start: npm run start
+# ready: curl -fsS http://localhost:3000/health
+# ready-timeout: 60

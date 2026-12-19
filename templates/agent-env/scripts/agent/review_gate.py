@@ -12,8 +12,8 @@ plan --head SHA [--changed F] [--fix-changed F]
                                       --fix-changed lists paths changed since the last review of each kind)
 history OLD NEW                       refuse a ledger change that rewrites or drops what was recorded
 verdict --head SHA [--code-head SHA] [--checks F | --checks-conclusion C] [--body F] [--root D]
-        [--required F] [--sensitive F] [--changed F] [--fix-changed F] [--write]
-                                      ready (0) | changes (1) | blocked (2); usage error 3
+        [--required F] [--sensitive F] [--changed F] [--fix-changed F] [--acceptance F] [--proof F] [--write]
+                                      ready (0) | changes (1) | blocked (2) | hold, no proof (4); usage error 3
 
 The ledger is $AGENT_FINDINGS; ship-ticket commits it as .agent/findings/<branch>.json for CI.
 Plain standard library only: no subprocess, no network.
@@ -27,13 +27,13 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import proof_gate as pg
 import review_ledger as led
 
 START = "<!-- review-gate:start -->"
 END = "<!-- review-gate:end -->"
-VERDICT_TEXT = {"ready": "ready for you", "changes": "needs changes", "blocked": "blocked"}
-EXIT = {"ready": 0, "changes": 1, "blocked": 2}
-HEADING = re.compile(r"^\s*#{1,6}\s+(.*)$")
+VERDICT_TEXT = {"ready": "ready for you", "changes": "needs changes", "blocked": "blocked", "hold": "hold: no proof yet"}
+EXIT = {"ready": 0, "changes": 1, "blocked": 2, "hold": 4}
 NO_OP = re.compile(r"^\s*(?:(?::|(?:echo|printf)\b)[^;&|]*|(?:((/usr)?/bin/)?true|exit(\s+0)?)\s*(#.*)?)$"
                    r"|(\|\||;)\s*(?:(?:echo|printf)\b.*|(?:((/usr)?/bin/)?true|:|exit\s+0)\s*(#.*)?)$")
 TEST_PATH = re.compile(r"(^|[/._-])(tests?|spec)([/._-]|$)")
@@ -88,24 +88,6 @@ def check_problems(checks: str, head: str, required) -> list[str]:
         problems.append("checks ran with uncommitted changes: commit, then rerun agent-check")
     problems += [f"required check missing from .agent/checks: {r}" for r in missing_required(ok + failed, required)]
     return problems
-
-
-def has_proof(body: str) -> bool:
-    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
-    in_evidence = False
-    for line in body.splitlines():
-        heading = HEADING.match(line)
-        if heading:
-            in_evidence = heading.group(1).strip().lower().startswith("evidence")
-            continue
-        item = line.strip()
-        if not in_evidence or not re.match(r"^[-*+]\s+\S", item):
-            continue
-        item = item[1:].strip()
-        if item.startswith("[ ]") or item.lower().startswith("not run"):
-            continue
-        return True
-    return False
 
 
 def check_exists(check: str, mechanism: str, root: Path) -> bool:
@@ -256,14 +238,17 @@ def review_problems(ledger: dict, root: Path, head: str, changed=(), sensitive=l
 
 
 def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path, code_head: str | None = None,
-           changed=(), sensitive=led.DEFAULT_SENSITIVE, fix_changed=()) -> tuple[str, list[str]]:
+           changed=(), sensitive=led.DEFAULT_SENSITIVE, fix_changed=(), acceptance: str = "", proof=None,
+           logs: Path | None = None) -> tuple[str, list[str]]:
     reasons, stuck = review_problems(ledger, root, code_head or head, changed, sensitive, fix_changed)
     reasons = check_problems(checks, head, required) + no_op_required(root, required) + reasons
-    if not has_proof(body):
-        reasons.append("no proof in the PR body's Evidence section")
+    hold = pg.proof_problems(proof, acceptance, code_head or head, logs)
+    hold += pg.evidence_problems(body, checks_steps(checks)[0], [] if hold else list(pg.scenarios(acceptance)))
     if stuck:
-        return "blocked", reasons + [f"all {led.MAX_ROUNDS} rounds used: keep the PR draft and ask the human"]
-    return ("changes" if reasons else "ready"), reasons
+        return "blocked", reasons + hold + [f"all {led.MAX_ROUNDS} rounds used: keep the PR draft and ask the human"]
+    if reasons:
+        return "changes", reasons + hold
+    return ("hold" if hold else "ready"), hold
 
 
 def clean(value: str, limit: int = 120) -> str:
@@ -323,7 +308,18 @@ def run(argv: list[str], ledger_path: Path) -> int:
         sensitive_file = Path(led.option(args, "--sensitive") or root / ".agent/sensitive-paths")
         sensitive = led.globs(sensitive_file.parent, sensitive_file.name, led.DEFAULT_SENSITIVE)
         fix_changed = led.read_fix_records(led.option(args, "--fix-changed"))
-        verdict, reasons = decide(ledger, checks, head, required, body, root, led.option(args, "--code-head"), changed, sensitive, fix_changed)
+        code_head = led.option(args, "--code-head") or head
+        acceptance_file = led.option(args, "--acceptance")
+        acceptance = led.read_capped(Path(acceptance_file)) if acceptance_file else ""
+        proof_path = Path(led.option(args, "--proof") or root / ".agent/evidence/proof.json")
+        if conclusion is not None:
+            steps = check_steps(led.read_capped(root / ".agent/checks"))
+            ran = conclusion == "success" and "acceptance" in required and "acceptance" in steps
+            proof, logs = pg.ci_proof(acceptance, code_head, ran), None
+        else:
+            proof, logs = led.read_json(proof_path), proof_path.parent / "proof"
+        verdict, reasons = decide(ledger, checks, head, required, body, root, code_head, changed, sensitive, fix_changed,
+                                  acceptance, proof, logs)
         card = scorecard(verdict, reasons, ledger, checks, sensitive)
         if "--write" in args:
             body_path.write_text(write_block(body, card), encoding="utf-8")

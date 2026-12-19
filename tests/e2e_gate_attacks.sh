@@ -14,8 +14,8 @@ fresh() {
   git config user.email gate@example.invalid
   git config user.name gate
   bash "$here/scripts/install-agent-env.sh" "$app" > /dev/null
-  printf 'tests: python3 -m unittest discover -s tests -q\n' > .agent/checks
-  printf 'tests\n' > .agent/required-checks
+  printf 'tests: python3 -m unittest discover -s tests -q\nacceptance: bash scripts/agent/verify-app.sh\n' > .agent/checks
+  printf 'tests\nacceptance\n' > .agent/required-checks
   [ -z "${1:-}" ] || printf '%s\n' "$1" >> .agent/sensitive-paths
   mkdir -p src tests
   printf '__pycache__/\n' > .gitignore
@@ -24,9 +24,12 @@ fresh() {
   git add -A
   git commit -qm base
   git switch -q -c inv-2
+  mkdir -p .agent/acceptance
+  printf 'cart-total: python3 -c "import sys; sys.path.insert(0, %s); import cart; assert cart.total(5, 2) == 10"\n' "'src'" \
+    > "$(bash scripts/agent/acceptance-path.sh)"
   AGENT_FINDINGS="$(bash scripts/agent/ledger-path.sh)"
   export AGENT_FINDINGS
-  printf '## Evidence\n- unittest: 1 test passes\n' > "$work/pr.md"
+  printf '## Evidence\n- unittest: 1 test passes [check: tests]\n- the cart total is right [proof: cart-total]\n' > "$work/pr.md"
 }
 commit() { git add -A; git commit -qm "$1"; }
 form() {
@@ -95,4 +98,17 @@ done
 fresh 'src/pay/*'; mkdir -p src/pay; printf 'R = 1\n' > "src/pay/réfund.py"; commit "non-ASCII sensitive file"
 form combined 1
 ci "a non-ASCII file name still counts as sensitive" "touches sensitive paths"
+fresh; printf 'X = 1\n' > src/list.py; commit "first change"; form quality 1; form security 1
+printf 'tests: python3 -m unittest discover -s tests -q\n' > .agent/checks; commit "drop the acceptance step"
+form combined 2
+code=0
+bash scripts/agent/ci-gate.sh main "$(git rev-parse HEAD)" inv-2 "$work/pr.md" success > "$work/verdict.txt" 2>&1 || code=$?
+if [ "$code" = 0 ] || ! grep -q "no proof" "$work/verdict.txt"; then cat "$work/verdict.txt"; fail "CI passed a PR whose checks job never ran the acceptance scenarios"; fi
+echo "ok   CI holds a PR whose checks job never ran the acceptance scenarios"
+
+fresh; printf 'X = 1\n' > src/list.py; rm .agent/acceptance/*; commit "no acceptance"; form quality 1; form security 1
+code=0
+bash scripts/agent/ci-gate.sh main "$(git rev-parse HEAD)" inv-2 "$work/pr.md" success > "$work/verdict.txt" 2>&1 || code=$?
+if [ "$code" = 0 ] || ! grep -q "no acceptance scenario" "$work/verdict.txt"; then cat "$work/verdict.txt"; fail "CI passed a PR with no acceptance scenario"; fi
+echo "ok   CI holds a PR with no acceptance scenario"
 echo "e2e_gate_attacks: all scenarios passed"

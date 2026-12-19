@@ -134,20 +134,21 @@ flowchart TD
     RT -- no --> B["Owner agent on Sonnet<br/>criteria, edge cases, failing tests, code<br/>L1 design, L3 tests"]
     RT -- money, auth, data --> BO["Owner agent on Opus"]
     BO --> C
-    B --> C{"agent-check on HEAD<br/>L2: lint, types, boundaries, complexity, size,<br/>dead code, no new comments, secrets, deps audit, tests"}
+    B --> C{"agent-check on HEAD<br/>L2: lint, types, boundaries, complexity, size,<br/>dead code, no new comments, secrets, deps audit, tests<br/>L3: verify-app.sh runs each acceptance scenario on the real app"}
     C -- red --> B
     C -- green --> PL{"review_gate.py plan"}
-    PL -- "first pass, Critical, security, sensitive" --> R["Two fresh Opus reviewers: quality + security<br/>fixed form: rating, file:line, evidence, fix, failing test<br/>L5 review"]
+    PL -- "first pass, Critical, security, sensitive" --> R["Two fresh Opus reviewers: quality + security<br/>each reruns verify-app.sh, may read related code<br/>fixed form: rating, file:line, evidence, fix hint, failing test<br/>L5 review"]
     PL -- small fix --> R1["One fresh Opus checker, fix diff only"]
     PL -- nothing left --> V
     R1 --> A
     R --> A["review_gate.py add<br/>refuses no fix, drops no evidence"]
     A --> F["Builder applies each Critical, High, Medium fix test-first<br/>and lands a check: L2/L3, AGENTS.md only for judgment (L4)<br/>Critical, security, sensitive or reopened fixes move to Opus"]
-    F --> V{"review_gate.py verdict<br/>green on HEAD, required checks real, no open C/H/M,<br/>closed ones confirmed by a fresh reviewer, checks exist, proof"}
+    F --> V{"review_gate.py verdict<br/>green on HEAD, required checks real, no open C/H/M,<br/>closed ones confirmed by a fresh reviewer, checks exist,<br/>proof from a real run on this commit, every Evidence line cites it"}
     V -- needs changes, rounds left --> PL
+    V -- "hold: no proof" --> C
     V -- blocked after 3 rounds --> H[Draft PR asks you]
     V -- ready for you --> P["Draft PR with proof and scorecard<br/>L5 human review"]
-    P --> G{"agent-gate workflow, base-branch code only:<br/>CI checks passed, no CI or guard edits, ledger append-only,<br/>verdict recomputed from the PR as data,<br/>branch up to date with main, revert rate shown"}
+    P --> G{"agent-gate workflow, base-branch code only:<br/>CI checks passed, no CI or guard edits, ledger append-only,<br/>verdict recomputed from the PR as data,<br/>acceptance run by the CI checks job,<br/>branch up to date with main, revert rate shown"}
     G -- not ready --> R
     G -- ready --> M[You merge]
     M -. your correction .-> X["review_gate.py correct<br/>only you can drop it"] -.-> F
