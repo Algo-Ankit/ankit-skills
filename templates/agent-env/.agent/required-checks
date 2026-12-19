@@ -1,0 +1,12 @@
+# review_gate.py blocks a PR until agent-check ran a step named for each line.
+# A step matches when its name contains the word, so py-lint covers lint.
+lint
+types
+boundaries
+tests
+secrets
+deps-audit
+dead-code
+complexity
+size
+no-new-comments

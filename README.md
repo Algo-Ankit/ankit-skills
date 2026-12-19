@@ -126,6 +126,26 @@ Let agents ship PRs overnight on a small token budget, modeled on Lauren Tan's l
 | [`address-feedback`](skills/address-feedback/SKILL.md) | Fix an agent PR from red checks or review findings, turning repeats into checks |
 | [`night-handoff`](skills/night-handoff/SKILL.md) | 40-line HANDOFF.md so a cold cloud run starts cheap |
 
+### The ship loop: scripts decide, agents do the work
+
+```mermaid
+flowchart TD
+    T[You write a ticket] --> B["Owner agent: criteria, edge cases, failing tests, code<br/>L1 design · L3 tests"]
+    B --> C{"agent-check<br/>L2: lint, types, boundaries, complexity, size,<br/>dead code, no new comments, secrets, deps audit, tests"}
+    C -- red --> B
+    C -- green --> R["Fresh reviewers each round: quality + security<br/>L5 review, fixed findings form"]
+    R --> A["review_gate.py add<br/>drops findings with no evidence"]
+    A --> F["Owner fixes Critical, High, Medium test-first<br/>each fix lands as a check: L2/L3, AGENTS.md only for judgment (L4)"]
+    F --> V{"review_gate.py verdict<br/>green on HEAD + required checks + no open C/H/M<br/>+ fixes re-reviewed + checks exist + proof"}
+    V -- needs changes, rounds left --> R
+    V -- blocked after 3 rounds --> H[Draft PR asks you]
+    V -- ready for you --> P["Draft PR with proof and scorecard<br/>L5 human review"]
+    P --> M[You merge]
+    M -. your correction .-> X["review_gate.py correct<br/>becomes a check"] -.-> C
+```
+
+Layers: L1 code design, L2 static checks, L3 tests and runtime proof, L4 written rules, L5 review. Every PR body gets a scorecard (checks, findings by rating, rounds, verdict) written by `review_gate.py verdict --write`.
+
 How it all fits, and the human's part: [`OPERATING_MODEL.md`](OPERATING_MODEL.md). Layers and token rules: [`docs/agent-env/README.md`](docs/agent-env/README.md). Setup: [`docs/agent-env/SETUP.md`](docs/agent-env/SETUP.md). Personal pattern: [`ENGINEERING_PRINCIPLES.md`](ENGINEERING_PRINCIPLES.md).
 
 ---

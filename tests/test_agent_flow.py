@@ -111,9 +111,10 @@ class ProtectedTests(unittest.TestCase):
             "1\t0\t.gitattributes",
             "1\t0\tsrc/.gitattributes",
             "-\t-\t.agent/banned-patterns.tsv",
+            "0\t1\t.agent/required-checks",
         ]) + "\0"
         problems = flow.protected(numstat)
-        self.assertEqual(len(problems), 8)
+        self.assertEqual(len(problems), 9)
         self.assertFalse(any(p.startswith(".agent/checks") for p in problems))
 
     def test_flags_files_that_steer_agents(self):

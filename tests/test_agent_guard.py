@@ -135,5 +135,25 @@ class StdinPathTests(unittest.TestCase):
         self.assertEqual(guard.paths_from_stdin("", Path(".")), [])
 
 
+class SizeTests(unittest.TestCase):
+    def test_flags_source_files_over_the_limit_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "big.ts").write_text("x\n" * 401)
+            (root / "ok.py").write_text("x\n" * 400)
+            (root / "notes.md").write_text("x\n" * 900)
+            files = [root / n for n in ("big.ts", "ok.py", "notes.md")]
+            found = guard.find_oversized(files, root, 400)
+            self.assertEqual(len(found), 1)
+            self.assertTrue(found[0].startswith("big.ts: 401 lines"))
+
+    def test_exclude_glob_skips_listed_debt(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "legacy").mkdir()
+            (root / "legacy/old.go").write_text("x\n" * 500)
+            self.assertEqual(guard.find_oversized([root / "legacy/old.go"], root, 400, ("legacy/*",)), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,6 @@
+# review_gate.py needs a step named for each line before a PR here is ready.
+banned-patterns
+skills
+tests
+shell
+workflows

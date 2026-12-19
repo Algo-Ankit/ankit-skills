@@ -5,7 +5,7 @@ description: Turn a correction of an agent mistake into a deterministic check (t
 
 # Correction to Check
 
-A prose rule costs tokens on every turn and is still ignored sometimes. A check costs nothing until it fires and is never ignored.
+A prose rule costs tokens on every turn and is still ignored sometimes. A check costs nothing until it fires and is never ignored. Every accepted review finding and every user correction goes through this skill: the review gate will not pass a fix without one.
 
 ## Pick the strongest mechanism that fits, in this order
 1. **Make it impossible:** a type, schema, or API shape that cannot express the mistake.
@@ -21,7 +21,7 @@ A prose rule costs tokens on every turn and is still ignored sometimes. A check 
 3. Prove it: show the check failing on the bad code and passing on the fixed code. Run only the affected check, not the whole suite.
 4. Run `bash scripts/agent/agent-check.sh` once to confirm nothing else broke. If existing code violates the new check, fix it in the same change or scope the check with globs and list the debt.
 5. Remove any prose rule this check replaces.
-6. Add a line under "Corrections turned into checks" in the PR body.
+6. Record it: `python3 scripts/agent/review_gate.py resolve <ID> fixed --check <path>::<name> --mechanism <type|lint|banned-pattern|test|check-step|prose>` (a user correction first gets an ID with `review_gate.py correct "<their words>"`). The verdict refuses a fix whose check is not in the repo, and lists it in the PR scorecard.
 
 ## Output
 The check, the proof (fail then pass, a few lines each), and the removed prose if any.

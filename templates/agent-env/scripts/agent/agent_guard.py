@@ -3,6 +3,7 @@
 banned   [paths...]  Fail on any line matching a rule in .agent/banned-patterns.tsv.
 banned --stdin       Same, for the NUL-separated paths on stdin (git ls-files -z -co --exclude-standard).
 comments [--exclude GLOB ...]  Read a unified diff on stdin and fail on newly added comment lines.
+size [--max-lines N] [--exclude GLOB ...]  Fail on source files (NUL-separated paths on stdin) over N lines (default 400).
 
 Plain standard library only: no subprocess, no network.
 """
@@ -136,8 +137,33 @@ def find_new_comments(diff_text: str, exclude: tuple[str, ...] = ()) -> list[str
     return problems
 
 
+def find_oversized(files: list[Path], root: Path, max_lines: int, exclude: tuple[str, ...] = ()) -> list[str]:
+    problems = []
+    for path in files:
+        rel = path.relative_to(root).as_posix()
+        if path.suffix not in HASH_COMMENT | SLASH_COMMENT or any(fnmatch.fnmatch(rel, g) for g in exclude):
+            continue
+        with path.open("rb") as handle:
+            count = sum(1 for _ in handle)
+        if count > max_lines:
+            problems.append(f"{rel}: {count} lines, limit {max_lines}. Split it by responsibility into smaller modules.")
+    return problems
+
+
+def options(args: list[str]) -> tuple[dict[str, str], list[str]]:
+    found: dict[str, str] = {}
+    exclude: list[str] = []
+    while len(args) > 1 and args[0].startswith("--"):
+        if args[0] == "--exclude":
+            exclude.append(args[1])
+        else:
+            found[args[0]] = args[1]
+        args = args[2:]
+    return found, exclude
+
+
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in {"banned", "comments"}:
+    if not argv or argv[0] not in {"banned", "comments", "size"}:
         print(__doc__)
         return 2
     if argv[0] == "banned":
@@ -146,11 +172,12 @@ def main(argv: list[str]) -> int:
         root = Path.cwd()
         files = paths_from_stdin(sys.stdin.read(), root) if argv[1:] == ["--stdin"] else iter_files(root, argv[1:])
         problems = find_banned(parse_rules(RULES_FILE.read_text(encoding="utf-8")), files, root)
+    elif argv[0] == "size":
+        found, exclude = options(argv[1:])
+        root = Path.cwd()
+        problems = find_oversized(paths_from_stdin(sys.stdin.read(), root), root, int(found.get("--max-lines", "400")), tuple(exclude))
     else:
-        args, exclude = argv[1:], []
-        while args[:1] == ["--exclude"] and len(args) > 1:
-            exclude.append(args[1])
-            args = args[2:]
+        _found, exclude = options(argv[1:])
         problems = find_new_comments(sys.stdin.read(), tuple(exclude))
     for problem in problems:
         print(problem)
