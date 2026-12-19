@@ -1,5 +1,5 @@
 {
- "seq": 24,
+ "seq": 26,
  "reviews": [
   {
    "reviewer": "quality",
@@ -24,6 +24,18 @@
    "round": 2,
    "head": "fde52b220e69a9684fc44e7952578981f389fb9c",
    "seq": 13
+  },
+  {
+   "reviewer": "quality",
+   "round": 3,
+   "head": "2aac9dc013f6203cd6a929621c1da4466e6adb8a",
+   "seq": 25
+  },
+  {
+   "reviewer": "security",
+   "round": 3,
+   "head": "2aac9dc013f6203cd6a929621c1da4466e6adb8a",
+   "seq": 26
   }
  ],
  "findings": [
@@ -196,10 +208,11 @@
    "id": "Q2-1",
    "reviewer": "quality",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_review_gate.py::test_a_widened_fix_stays_widened_after_a_later_lone_checker",
-   "closed_seq": 16
+   "closed_seq": 16,
+   "attempts": 1,
+   "reopened_seq": 25
   },
   {
    "rating": "High",
@@ -336,6 +349,48 @@
    "mechanism": "test",
    "check": "tests/test_gate_workflow.py::test_a_push_to_main_resets_every_open_pr_before_judging",
    "closed_seq": 24
+  },
+  {
+   "rating": "High",
+   "file": "skills/ship-ticket/SKILL.md",
+   "line": 56,
+   "problem": "The documented loop never converges: step 3 records each review at git rev-parse HEAD and says to commit the ledger after every add or resolve, so every review after the first is recorded at a ledger-only commit, while review_problems compares it to gate-head's code head. Plan keeps saying combined, each new review lands on another ledger commit, and the PR goes to the human after round 3.",
+   "evidence": "Fixture from tests/e2e_gate.sh, steps exactly as SKILL.md says: commit A, add quality r1 --head $(git rev-parse HEAD), commit the ledger, add security r1 --head $(git rev-parse HEAD) (now the ledger commit), commit the ledger. review-paths.sh then plan prints 'combined', and verdict prints 'the security review saw <ledger commit>, not HEAD'. The same thing happens in round 2 after the resolve commit: a combined review at that ledger commit is reported stale and plan says combined again. tests/e2e_gate.sh passes only because form() never commits the ledger between adds.",
+   "failing_test": "tests/e2e_gate.sh::committing the ledger after each add keeps reviews fresh",
+   "fix": "skills/ship-ticket/SKILL.md:56 and tests/e2e_gate.sh form(): record --head \"$(bash scripts/agent/gate-head.sh)\" (the code head the reviewer saw), and make form() commit the ledger after each add, as the skill says, so e2e proves the real flow. Optionally have review_gate.py add refuse a --head whose gate-head differs from it.",
+   "kind": "quality",
+   "id": "Q3-1",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 176,
+   "problem": "Widening is only tracked for ranges that end in a combined review. A widening fix reviewed by a lone quality (or lone security) reviewer is never checked, and plan then sends a combined checker whose fix diff is empty, so security never sees new production code and the verdict passes.",
+   "evidence": "Fixture, heads recorded at gate-head: quality r1 and security r1 at A; commit B adds src/lib2.py with os.system(input()); plan says quality+security (src/lib2.py outside the findings); only quality r2 is recorded at B; plan now says 'combined'; combined r2 at B; plan says 'none' and verdict's only reason left is the unrelated checks line. fix-changed holds only the ledger path, because review-paths.sh emits a range only for combined reviews (zip loop, line 27).",
+   "failing_test": "tests/test_review_gate.py::test_lone_quality_review_does_not_clear_widening",
+   "fix": "review-paths.sh:27 emit a SEQ range for every review after the first, not only combined; review_gate.py unconfirmed_widening: for each range with widening ending at review r, require a quality review and a security review (those exact kinds) with seq >= r.seq, so a lone strong reviewer of one kind no longer clears it and plan returns quality+security.",
+   "kind": "quality",
+   "id": "Q3-2",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/review-paths.sh",
+   "line": 27,
+   "problem": "A combined review's fix range starts at the review just before it, whatever its kind. So one fresh reviewer of one kind plus a lone combined checker on the same head empties the combined range, and a widened fix reaches ready without the other kind ever seeing the new code.",
+   "evidence": "Fixture built like tests/e2e_gate_attacks.sh: first_pass (quality 1 and security 1 at A); widen (commit B adds src/other.py, outside the findings); form quality 2 at B; form combined 2 at B; commit the ledger. ci-gate.sh exits 0 with 'Verdict: ready for you'. fix-changed holds only the seq-0 ledger path, because the combined range is quality2(B)..combined2(B), which is empty. Swapping quality 2 for security 2 also gives ready. No security reviewer (or no quality reviewer) ever saw src/other.py, and the combined checker got an empty fix diff.",
+   "failing_test": "tests/e2e_gate_attacks.sh::a reviewer of one kind before a lone checker does not hide a widened fix (fresh; first_pass; widen; form quality 2; form combined 2; ledger; ci ... 'changed scope or a guardrail'; also with security 2)",
+   "fix": "review-paths.sh:27: for each combined review, start its range at the newest earlier review of each kind it stands in for: quality-or-combined for quality, security-or-combined for security. Write both ranges under the combined review's seq (or diff from whichever start is older), not just from the review right before it. Keep the ancestry check and the unknown-range fallback for both starts.",
+   "kind": "security",
+   "id": "S3-1",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
   }
  ]
 }
