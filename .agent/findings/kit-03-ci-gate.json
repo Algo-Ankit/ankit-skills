@@ -1,5 +1,5 @@
 {
- "seq": 32,
+ "seq": 36,
  "reviews": [
   {
    "reviewer": "quality",
@@ -317,7 +317,10 @@
    "id": "Q2-1",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_gate_workflow.py::test_any_early_failure_ends_the_check_as_failure",
+   "closed_seq": 33
   },
   {
    "rating": "Medium",
@@ -332,9 +335,10 @@
    "reviewer": "quality",
    "round": 2,
    "status": "fixed",
-   "mechanism": "prose",
+   "mechanism": "test",
    "reason": "agent-gate.yml reads the checks job of the agent-pr.yml run for this head; GitHub-only, actionlint checks it",
-   "closed_seq": 29
+   "closed_seq": 35,
+   "check": "tests/test_gate_workflow.py::test_reads_the_checks_job_of_the_agent_pr_run_for_this_head"
   },
   {
    "rating": "Medium",
@@ -383,9 +387,10 @@
    "reviewer": "quality",
    "round": 2,
    "status": "fixed",
-   "mechanism": "prose",
+   "mechanism": "test",
    "reason": "agent-gate.yml concurrency is keyed on the head SHA for both triggers; GitHub-only",
-   "closed_seq": 30
+   "closed_seq": 36,
+   "check": "tests/test_gate_workflow.py::test_both_triggers_share_one_concurrency_key_per_head"
   },
   {
    "rating": "Critical",
@@ -400,9 +405,9 @@
    "reviewer": "security",
    "round": 2,
    "status": "fixed",
-   "mechanism": "check-step",
-   "check": ".agent/checks::workflows",
-   "closed_seq": 32
+   "mechanism": "test",
+   "check": "tests/test_gate_workflow.py::test_reports_a_check_run_not_a_commit_status",
+   "closed_seq": 34
   },
   {
    "rating": "High",
