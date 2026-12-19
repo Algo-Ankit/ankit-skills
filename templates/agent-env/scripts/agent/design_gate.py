@@ -33,7 +33,6 @@ CHECKS = {
     "boundaries": {"boundary", "cycle"},
     "dead-code": {"dead-code"},
 }
-SKIP_DIRS = {".git", "node_modules", "dist", "build", ".venv", "venv", "vendor", ".agent", "__pycache__", ".next", "coverage"}
 SOURCE = {".py"} | design_functions.BRACE_LANGS
 MAX_BYTES = 1024 * 1024
 AGENT = Path(".agent")
@@ -51,7 +50,7 @@ class Repo:
 
 def _wanted(rel: str, exclude: tuple[str, ...]) -> bool:
     parts = Path(rel).parts
-    if not rel or Path(rel).is_absolute() or ".." in parts or (len(parts) > 1 and parts[0] in SKIP_DIRS):
+    if not rel or Path(rel).is_absolute() or ".." in parts or parts[:1] == (".git",):
         return False
     return not any(fnmatch.fnmatch(rel, glob) for glob in exclude)
 

@@ -21,8 +21,8 @@ TYPE_ONLY = re.compile(r"^\s*type\s+(?:\{|\*|[\w$]+\s*(?:,|\bfrom\b))")
 MAX_IMPORT_SPAN = 20000
 JS_SOURCE_FOR = {".js": (".ts", ".tsx", ".js", ".jsx"), ".jsx": (".tsx", ".jsx"), ".mjs": (".mts", ".mjs"), ".cjs": (".cts", ".cjs")}
 SOURCE_ROOTS = ("", "src", "lib")
-GO_SINGLE = re.compile(r'^\s*import\s+(?:[\w.]+\s+)?"([^"\n]+)"', re.M)
-GO_BLOCK = re.compile(r"^\s*import\s*\(([^)]*)\)", re.M)
+GO_SINGLE = re.compile(r'^[ \t]*import[ \t]+(?:[\w.]+[ \t]+)?"([^"\n]+)"', re.M)
+GO_BLOCK = re.compile(r"^[ \t]*import[ \t]*\(([^)]{0,20000})\)", re.M)
 GO_SPEC = re.compile(r'"([^"\n]+)"')
 
 
@@ -131,8 +131,11 @@ def _resolve_js(rel: str, spec: str, known: set[str], aliases: tuple[str, ...]) 
 
 
 def _js_edges(rel: str, text: str, known: set[str], aliases: tuple[str, ...]) -> list[Edge]:
+    suffix = posixpath.splitext(rel)[1]
+    if suffix in (".vue", ".svelte"):
+        text, suffix = design_lexer.script_view(text)
     try:
-        lexed = design_lexer.lex(text, posixpath.splitext(rel)[1])
+        lexed = design_lexer.lex(text, suffix)
     except ValueError:
         return []
     starts = [start for start, _end in lexed.strings]
@@ -153,7 +156,7 @@ def _js_edges(rel: str, text: str, known: set[str], aliases: tuple[str, ...]) ->
 def edges(rel: str, text: str, known: set[str], aliases: tuple[str, ...] = ()) -> list[Edge]:
     if rel.endswith(".py"):
         return [Edge(line, spec, _resolve_python(stems, known), typed) for line, spec, stems, typed in _python_specs(rel, text)]
-    if rel.endswith(JS_SUFFIXES):
+    if rel.endswith(JS_SUFFIXES + (".vue", ".svelte")):
         return _js_edges(rel, text, known, aliases)
     if rel.endswith(".go"):
         specs = [(m.start(1), m.group(1)) for m in GO_SINGLE.finditer(text)]

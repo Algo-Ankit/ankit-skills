@@ -618,5 +618,74 @@ class RoundTwoCliTests(CliTests):
         self.assertIn("out.py:1:", out)
 
 
+
+class RoundThreeTests(unittest.TestCase):
+    def names(self, src, suffix=".ts"):
+        return {f.name: f.complexity for f in design_functions.brace_functions(src, suffix)}
+
+    def test_q3_1_go_if_with_call_after_a_statement_is_control(self):
+        src = "package a\n\nfunc Score(items []int) int {\n\ttotal := 0\n\tif len(items) > 0 {\n\t\ttotal = 1\n\t}\n\treturn total\n}\n"
+        self.assertEqual(self.names(src, ".go"), {"Score": 2})
+
+    def test_q3_2_scala_def_with_equals_body(self):
+        src = "object Pricing {\n  def price(a: Int): Int = {\n" + evil_body("    ").replace("===", "==") + "    a\n  }\n}\n"
+        self.assertEqual(self.names(src, ".scala").get("Pricing.price"), 15)
+
+    def test_q3_3_s3_3_tsx_generics_are_not_tags(self):
+        for head in ("export const pick = <T,>(xs: T[]) => xs[0];", "export type Fn = <T>(x: T) => T;",
+                     "export const Select = <T extends object>(xs: T[]) => xs.length;", "const m = 1<<bits;"):
+            src = head + "\nexport const tail = \"</a>\";\nfunction evil(a) {\n  let n = 0;\n" + evil_body() + "  return n;\n}\n"
+            self.assertEqual(self.names(src, ".tsx").get("evil"), 15, head)
+
+    def test_s3_1_strings_spanning_lines_keep_comment_markers_inside(self):
+        cases = [("a.ts", 'const open = "a\\\n/*";\n'), ("A.java", 'String open = """\n/*\n""";\n'),
+                 ("a.rs", 'const OPEN: &str = "a\n/*";\n')]
+        for rel, head in cases:
+            suffix = rel[rel.rfind("."):]
+            body = "function evil(a) {\n  let n = 0;\n" + evil_body() + "  return n;\n}\n" if suffix == ".ts" else "int evil(int a) {\n  int n = 0;\n" + evil_body().replace("===", "==") + "  return n;\n}\n"
+            self.assertEqual(self.names(head + body, suffix).get("evil"), 15, rel)
+
+    def test_s3_2_regex_after_an_if_header(self):
+        src = "function probe(s) {\n  if (s) /`/.test(s);\n  return 1;\n}\nfunction evil(a) {\n  let n = 0;\n" + evil_body() + "  return n;\n}\n"
+        self.assertEqual(self.names(src).get("evil"), 15)
+
+    def test_s3_5_deep_nesting_stays_linear(self):
+        import time
+        start = time.monotonic()
+        design_functions.function_problems("a.js", "function f() {" + "{" * 40000 + "}" * 40000 + "}", LIMITS)
+        design_functions.function_problems("a.js", "a=()=>{" * 20000 + "}" * 20000, LIMITS)
+        design_deps.boundary_problems({"a.go": "\n" * 200000, "b.go": "import (\n" * 30000}, [])
+        self.assertLess(time.monotonic() - start, 10)
+
+    def test_s3_8_control_characters_never_reach_a_symbol(self):
+        src = 'run("\x1b[2K\rgreen\t", function (a) {\n' + evil_body() + "  return a;\n});\n"
+        for name in self.names(src, ".js"):
+            self.assertTrue(name.isprintable() and "\t" not in name, repr(name))
+
+    def test_s3_4_new_alias_that_overlaps_or_is_relative_is_looser(self):
+        base = design_limits.parse_limits("import-alias: @/=src/\n")
+        for head in ("import-alias: @/=src/, .=nowhere/\n", "import-alias: @=x/, @/=src/\n"):
+            self.assertTrue(design_limits.loosened(design_limits.parse_limits(head), base), head)
+
+    def test_q3_4_repeated_callbacks_match_the_baseline_by_count(self):
+        baseline = design_limits.parse_baseline("complexity\tP.tsx\tPanel.useEffect#arg1\t12\n")
+        moved = design_limits.Problem("complexity", "P.tsx", 9, "Panel.useEffect#arg1#2", 12, 10, "m")
+        self.assertEqual(design_limits.apply_baseline([moved], baseline, {"complexity"}), ([], []))
+        two = [moved, design_limits.Problem("complexity", "P.tsx", 3, "Panel.useEffect#arg1", 11, 10, "m")]
+        self.assertEqual(len(design_limits.apply_baseline(two, baseline, {"complexity"})[0]), 1)
+
+    def test_s3_7_vue_script_blocks_are_measured(self):
+        src = "<template><p>{{ a }}</p></template>\n<script setup lang=\"ts\">\nfunction evil(a) {\n  let n = 0;\n" + evil_body() + "  return n;\n}\n</script>\n"
+        problems = design_functions.function_problems("W.vue", src, LIMITS)
+        self.assertIn(("complexity", 3), [(p.check, p.line) for p in problems])
+
+
+class RoundThreeCliTests(CliTests):
+    def test_s3_7_tracked_build_folder_is_measured(self):
+        os.makedirs("build")
+        Path("build/evil.py").write_text("def f(a, b, c, d, e, g):\n    return a\n")
+        self.assertEqual(self.run_gate(["complexity", "--stdin"], ["build/evil.py"])[0], 1)
+
+
 if __name__ == "__main__":
     unittest.main()

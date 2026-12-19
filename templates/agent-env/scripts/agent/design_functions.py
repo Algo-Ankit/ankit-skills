@@ -8,11 +8,15 @@ from dataclasses import dataclass
 import design_lexer
 from design_limits import Limits, Problem
 
-BRACE_LANGS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".go", ".rs", ".java", ".kt", ".swift",
+SFC_LANGS = {".vue", ".svelte"}
+NO_SEMICOLON_LANGS = {".go", ".swift", ".kt", ".scala"}
+MAX_NAME_PARTS = 3
+BRACE_LANGS = {".vue", ".svelte", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".go", ".rs", ".java", ".kt", ".swift",
                ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".cs", ".scala", ".dart", ".php"}
 TYPE_NAME = re.compile(r"\b(?:class|interface|struct|enum|impl|trait|object|record)\s+([\w$]+)")
 TYPE_POSITION = re.compile(r"(?:[:<|&,=]|\bextends)\s*$")
-FIRST_ARG = re.compile(r"\s*(['\"])([^'\"\n]{0,40})\1")
+FIRST_ARG = re.compile(r"\s*(['\"])([^'\"\x00-\x1f\x7f]{0,40})\1")
+SCALA_DEF = re.compile(r"\bdef\s+[\w$]+")
 OPENERS, CLOSERS = "([{<", ")]}>"
 PY_BRANCHES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.IfExp, ast.ExceptHandler, ast.match_case)
 PY_BLOCKS = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.Match)
@@ -22,7 +26,7 @@ TOKEN = re.compile(r"[A-Za-z_$][\w$]*|&&|\|\||\?\?|(?<=\s)\?(?=\s)|.|\n", re.S)
 DECISIONS = {"if", "for", "while", "case", "catch", "&&", "||", "??", "?"}
 CONTROL = re.compile(r"^\s*(?:else|if|for|while|switch|catch|with|when|match|loop|do|try|finally|select|unsafe)\b")
 TYPE_DECL = re.compile(r"^\s*(?:(?:export|public|private|protected|internal|abstract|data|sealed|final|static|default|declare|unsafe|pub(?:\([^()]*\))?)\s+)*(?:class|interface|struct|enum|impl|trait|namespace|object|record|module)\b")
-KEYWORD_FN = re.compile(r"\b(?:function\b\s*\*?\s*([\w$]*)|func\b\s*(?:\([^()]*\)\s*)?([\w$]*)|(?:fn|fun)\s+(?:<[^()]*?>\s*)?([\w$]+))\s*(?:<[^()]*?>|\[[^()]*?\])?\s*\(")
+KEYWORD_FN = re.compile(r"\b(?:function\b\s*\*?\s*([\w$]*)|func\b\s*(?:\([^()]*\)\s*)?([\w$]*)|(?:fn|fun|def)\s+(?:<[^()]*?>\s*)?([\w$]+))\s*(?:<[^()]*?>|\[[^()]*?\])?\s*\(")
 METHOD = re.compile(r"(?:^|[^\w$.])([\w$]+)\s*(?:<[^()]*>)?\s*\($")
 ARROW_NAME = re.compile(r"(?<![\w$])([\w$]+)\s*(?::\s*[^=()]+)?\s*(?:=(?![=>])|:)\s*(?:async\b\s*)?(?:\(|[\w$]+\s*=>|function\b)")
 SUFFIX = re.compile(r"^[\w$<>\[\]{},.?&*|:;\-\s]*$")
@@ -206,6 +210,8 @@ class _Frame:
     decisions: int = 0
     depth: int = 0
     deepest: int = 0
+    fn: "_Frame | None" = None
+    owner: str = ""
 
 
 class _Scanner:
@@ -213,6 +219,7 @@ class _Scanner:
         self.source = source
         self.starts = [0] + [m.end() for m in re.finditer("\n", text)]
         self.go = suffix == ".go"
+        self.newline_ends = suffix in NO_SEMICOLON_LANGS
         self.found: list[Function] = []
         self.stack: list[_Frame] = []
         self.buf: list[str] = []
@@ -224,7 +231,7 @@ class _Scanner:
         return bisect.bisect_right(self.starts, offset)
 
     def innermost(self) -> _Frame | None:
-        return next((f for f in reversed(self.stack) if f.kind == "fn"), None)
+        return self.stack[-1].fn if self.stack else None
 
     def feed(self, word: str, offset: int) -> None:
         fn = self.innermost()
@@ -234,10 +241,14 @@ class _Scanner:
             self.open(offset)
         elif word == "}":
             self.close(offset)
-        elif word == ";" and not self.parens and not self.go_header():
+        elif self.ends_statement(word):
             self.buf = []
         else:
             self.track(word, offset)
+
+    def ends_statement(self, word: str) -> bool:
+        ender = word == ";" or (word == "\n" and self.newline_ends)
+        return ender and not self.parens and not self.go_header()
 
     def go_header(self) -> bool:
         head = next((t for t in self.buf if not t.isspace()), "")
@@ -253,12 +264,17 @@ class _Scanner:
     def open(self, offset: int) -> None:
         start = self.parens[-1][0] + 1 if self.parens else 0
         seg = "".join(self.buf[max(start, len(self.buf) - SEG_LIMIT):])
-        self.stack.append(self.frame_for(seg, offset))
+        frame = self.frame_for(seg, offset)
+        parent = self.stack[-1] if self.stack else None
+        frame.fn = frame if frame.kind == "fn" else (parent.fn if parent else None)
+        frame.owner = frame.name or (parent.owner if parent else "")
+        self.stack.append(frame)
         self.buf, self.parens = [], []
 
     def frame_for(self, seg: str, offset: int) -> _Frame:
         saved = (self.buf, self.parens, bool(self.parens))
-        if TYPE_POSITION.search(seg[-SEG_LIMIT:]):
+        tail = seg[-SEG_LIMIT:]
+        if TYPE_POSITION.search(tail) and not (tail.rstrip().endswith("=") and SCALA_DEF.search(tail)):
             return _Frame("block", self.buf, self.parens, True)
         found = header(seg)
         if found is not None:
@@ -270,11 +286,13 @@ class _Scanner:
         return _Frame("control", *saved)
 
     def owner(self) -> str:
-        return next((f.name for f in reversed(self.stack) if f.name), "")
+        return self.stack[-1].owner if self.stack else ""
 
     def qualify(self, name: str) -> str:
         owner = self.owner()
-        return f"{owner}.{name}" if owner else name
+        if not owner:
+            return name
+        return ".".join(owner.split(".")[-(MAX_NAME_PARTS - 1):] + [name])
 
     def name(self, raw: str) -> str:
         if raw:
@@ -359,6 +377,8 @@ def numbered(functions: list[Function]) -> list[Function]:
 
 
 def _measure(source: str, suffix: str) -> list[Function]:
+    if suffix in SFC_LANGS:
+        source, suffix = design_lexer.script_view(source)
     if suffix == ".py":
         return python_functions(source)
     return brace_functions(source, suffix) if suffix in BRACE_LANGS else []

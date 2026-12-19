@@ -6,7 +6,7 @@ max-params: 5
 max-nesting: 4
 min-duplicate-lines: 8
 # Comma-separated globs (* crosses folders). exclude: files no gate reads: the vendored kit scripts and generated code.
-exclude: scripts/agent/*, .claude/*
+exclude: scripts/agent/*, .claude/*, vendor/*, node_modules/*
 # Files whose definitions are entry points, and names a framework calls by name.
 dead-code-entry: tests/*, test/*, */tests/*, test_*, */test_*, *_test.*, *.test.*, *.spec.*, *__init__.py, *__main__.py, *conftest.py
 dead-code-keep: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, generateMetadata, generateStaticParams, getServerSideProps, getStaticProps, getStaticPaths, middleware, loader, action, metadata, viewport, revalidate, dynamic, dynamicParams, runtime, preferredRegion, maxDuration, fetchCache, config, generateViewport, generateImageMetadata, generateSitemaps

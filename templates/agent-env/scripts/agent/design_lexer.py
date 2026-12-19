@@ -8,6 +8,11 @@ JSX_LANGS = {".js", ".jsx", ".tsx", ".mjs", ".cjs"}
 CHAR_QUOTE_LANGS = {".go", ".rs", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".cs",
                     ".scala", ".swift"}
 WORD = re.compile(r"[A-Za-z_$][\w$]*")
+MULTILINE_QUOTES = {".rs", ".php"}
+TRIPLE_QUOTES = {".java", ".kt", ".swift", ".scala", ".cs", ".dart"}
+HEADER_WORDS = {"if", "while", "for", "with"}
+GENERIC = re.compile(r"<\s*[A-Z][\w$]*\s*(?:,|\bextends\b|>\s*\()")
+SCRIPT = re.compile(r"(<script\b[^>]*>)(.*?)</script>", re.S)
 CHAR = re.compile(r"'(?:\\.|[^\\'\n])'")
 EXPRESSION_START = set("(,=:[!&|?{};+-*%<>~^")
 EXPRESSION_WORDS = {"return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "yield",
@@ -43,6 +48,10 @@ class Lexer:
         self.jsx = suffix in JSX_LANGS
         self.chars = suffix in CHAR_QUOTE_LANGS
         self.raw_backtick = suffix == ".go"
+        self.multiline = suffix in MULTILINE_QUOTES
+        self.triple = suffix in TRIPLE_QUOTES
+        self.cpp_raw = suffix in {".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".h"}
+        self.paren_words: list[str] = []
         self.last = ""
         self.dead: dict[str, int] = {}
         self.modes = [Mode("code")]
@@ -83,7 +92,23 @@ class Lexer:
         return handler() if handler else False
 
     def double(self) -> bool:
+        if self.triple and self.src.startswith('"""', self.i):
+            return self.closed_by('"""', 3)
+        if self.cpp_raw and self.i and self.src[self.i - 1] == "R":
+            delimiter = re.match(r'"([^()\\\s]{0,16})\(', self.src[self.i:self.i + 20])
+            if delimiter:
+                return self.closed_by(")" + delimiter.group(1) + '"', len(delimiter.group(0)))
+        raw = re.search(r"r(#*)$", self.src[max(0, self.i - 20):self.i]) if self.multiline else None
+        if raw:
+            return self.closed_by('"' + raw.group(1), 1)
         return self.line_string('"')
+
+    def closed_by(self, closer: str, skip: int) -> bool:
+        end = self.src.find(closer, self.i + skip)
+        if end < 0:
+            raise Unterminated("a multi-line string never closes")
+        self.close_literal(end + len(closer))
+        return True
 
     def single(self) -> bool:
         return self.char_literal() if self.chars else self.line_string("'")
@@ -99,6 +124,8 @@ class Lexer:
 
     def angle(self) -> bool:
         if not (self.jsx and self.expression_start() and (self.peek().isalpha() or self.peek() == ">")):
+            return False
+        if self.src[self.i - 1:self.i] == "<" or GENERIC.match(self.src, self.i):
             return False
         self.blank(self.i, self.i + 1)
         self.modes.append(Mode("tag"))
@@ -124,11 +151,10 @@ class Lexer:
         if self.dead.get(quote, -1) > self.i:
             return False
         j = self.i + 1
-        stop = self.line_end()
-        while j < stop and self.src[j] != quote:
+        while j < self.n and self.src[j] != quote and (self.multiline or self.src[j] != "\n"):
             j += 2 if self.src[j] == "\\" else 1
-        if j >= stop:
-            self.dead[quote] = stop
+        if j >= self.n or self.src[j] != quote:
+            self.dead[quote] = j
             return False
         self.close_literal(j + 1)
         return True
@@ -180,6 +206,9 @@ class Lexer:
 
     def punctuation(self, c: str) -> None:
         mode = self.modes[-1]
+        if c in "()":
+            self.paren(c)
+            return
         if c == "{":
             mode.depth += 1
         elif c == "}" and mode.depth == 0 and len(self.modes) > 1:
@@ -190,6 +219,15 @@ class Lexer:
         elif c == "}":
             mode.depth = max(mode.depth - 1, 0)
         self.last = c
+        self.i += 1
+
+    def paren(self, c: str) -> None:
+        if c == "(":
+            self.paren_words.append(self.last)
+            self.last = "("
+        else:
+            opener = self.paren_words.pop() if self.paren_words else ""
+            self.last = "(" if opener in HEADER_WORDS else ")"
         self.i += 1
 
     def template(self) -> None:
@@ -268,3 +306,13 @@ class Lexer:
 
 def lex(source: str, suffix: str) -> Lexed:
     return Lexer(source, suffix).run()
+
+
+def script_view(source: str) -> tuple[str, str]:
+    view = [ch if ch == "\n" else " " for ch in source]
+    suffix = ".js"
+    for match in SCRIPT.finditer(source):
+        view[match.start(2):match.end(2)] = source[match.start(2):match.end(2)]
+        if re.search(r"""lang\s*=\s*["']?ts""", match.group(1)):
+            suffix = ".ts"
+    return "".join(view), suffix

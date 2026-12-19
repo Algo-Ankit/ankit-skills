@@ -11,7 +11,7 @@ NUMBERS = {
     "min-duplicate-lines": ("duplicate_lines", 8),
 }
 LISTS = {
-    "exclude": ("exclude", ("scripts/agent/*", ".claude/*")),
+    "exclude": ("exclude", ("scripts/agent/*", ".claude/*", "vendor/*", "node_modules/*")),
     "dead-code-entry": ("entry", ("tests/*", "test/*", "*/tests/*", "test_*", "*/test_*", "*_test.*", "*.test.*",
                                    "*.spec.*", "*__init__.py", "*__main__.py", "*conftest.py")),
     "dead-code-keep": ("keep", ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "generateMetadata",
@@ -103,11 +103,15 @@ def loosened(current: Limits, base: Limits) -> list[str]:
             for p in problems]
 
 
+def _overlaps(prefix: str, base_prefixes: list[str]) -> bool:
+    return prefix.startswith((".", "/")) or any(prefix.startswith(p) or p.startswith(prefix) for p in base_prefixes)
+
+
 def _alias_changes(current: tuple[str, ...], base: tuple[str, ...]) -> list[str]:
-    removed = [a for a in base if a not in current]
+    removed = [f"import-alias drops or changes {a}" for a in base if a not in current]
     base_prefixes = [a.split("=", 1)[0] for a in base]
-    shadowing = [a for a in current if a not in base and any(a.startswith(p) for p in base_prefixes)]
-    return [f"import-alias drops or changes {a}" for a in removed] + [f"import-alias {a} shadows a base alias" for a in shadowing]
+    added = [a for a in current if a not in base and _overlaps(a.split("=", 1)[0], base_prefixes)]
+    return removed + [f"import-alias {a} shadows a base alias or a relative path" for a in added]
 
 
 def parse_baseline(text: str) -> dict[tuple[str, str, str], int]:
@@ -127,19 +131,42 @@ def baseline_text(problems: list[Problem]) -> str:
     return "".join(f"{check}\t{file}\t{symbol}\t{value}\n" for (check, file, symbol), value in rows)
 
 
+def _stem(symbol: str) -> str:
+    return re.sub(r"#\d+$", "", symbol)
+
+
+def _groups(pairs) -> dict[tuple[str, str, str], list[int]]:
+    groups: dict[tuple[str, str, str], list[int]] = {}
+    for (check, file, symbol), value in pairs:
+        groups.setdefault((check, file, _stem(symbol)), []).append(value)
+    return {k: sorted(v, reverse=True) for k, v in groups.items()}
+
+
+def _over_budget(problems: list[Problem], budget: list[int]) -> list[Problem]:
+    ranked = sorted(problems, key=lambda p: -p.value)
+    return [p for i, p in enumerate(ranked) if i >= len(budget) or budget[i] < p.value]
+
+
 def apply_baseline(problems: list[Problem], baseline: dict, checks: set[str]) -> tuple[list[Problem], list[str]]:
-    left = [p for p in problems if baseline.get(p.key, -1) < p.value]
-    current = {p.key: p.value for p in problems}
-    stale = []
-    for (check, file, symbol), value in sorted(baseline.items()):
-        now = current.get((check, file, symbol))
-        if check not in checks or (now is not None and now >= value):
-            continue
-        if now is None:
-            stale.append(f".agent/design-baseline: {check} {file} {symbol} is no longer over the limit. Delete that line.")
-        else:
-            stale.append(f".agent/design-baseline: {check} {file} {symbol} is now {now}, below its line's {value}: lower it to {now}.")
-    return left, stale
+    allowed = _groups(baseline.items())
+    current = _groups((p.key, p.value) for p in problems)
+    by_group: dict[tuple[str, str, str], list[Problem]] = {}
+    for p in problems:
+        by_group.setdefault((p.check, p.file, _stem(p.symbol)), []).append(p)
+    left = [p for key, group in by_group.items() for p in _over_budget(group, allowed.get(key, []))]
+    stale = [line for (check, file, stem), budget in sorted(allowed.items()) if check in checks
+             for line in _stale_lines(check, file, stem, budget, current.get((check, file, stem), []))]
+    return sorted(left, key=lambda p: (p.file, p.line, p.check)), stale
+
+
+def _stale_lines(check: str, file: str, stem: str, budget: list[int], now: list[int]) -> list[str]:
+    lines = []
+    for i, value in enumerate(budget):
+        if i >= len(now):
+            lines.append(f".agent/design-baseline: {check} {file} {stem} ({value}) is no longer over the limit. Delete that line.")
+        elif now[i] < value:
+            lines.append(f".agent/design-baseline: {check} {file} {stem} is now {now[i]}, below its line's {value}: lower it to {now[i]}.")
+    return lines
 
 
 def baseline_growth(current: dict, base: dict) -> list[str]:
