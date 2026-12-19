@@ -1,5 +1,5 @@
 {
- "seq": 2,
+ "seq": 11,
  "reviews": [
   {
    "reviewer": "quality",
@@ -27,7 +27,10 @@
    "id": "Q1-1",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_deleted_guard_needs_a_model",
+   "closed_seq": 3
   },
   {
    "rating": "Medium",
@@ -41,7 +44,10 @@
    "id": "Q1-2",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_public_route_may_allow_other_tenant",
+   "closed_seq": 5
   },
   {
    "rating": "Medium",
@@ -55,7 +61,10 @@
    "id": "Q1-3",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_test_reference_must_be_a_real_test",
+   "closed_seq": 6
   },
   {
    "rating": "Medium",
@@ -69,7 +78,10 @@
    "id": "Q1-4",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_folder_surface_covers_its_files",
+   "closed_seq": 8
   },
   {
    "rating": "High",
@@ -83,7 +95,10 @@
    "id": "S1-1",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_deleted_guard_scopes_every_route",
+   "closed_seq": 4
   },
   {
    "rating": "Medium",
@@ -97,7 +112,10 @@
    "id": "S1-2",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_route_like_line_the_pattern_misses_fails",
+   "closed_seq": 9
   },
   {
    "rating": "Medium",
@@ -111,7 +129,10 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_test_reference_must_be_a_real_test",
+   "closed_seq": 7
   },
   {
    "rating": "Medium",
@@ -125,7 +146,10 @@
    "id": "S1-4",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_placeholder_model_at_first_code_commit_fails",
+   "closed_seq": 10
   },
   {
    "rating": "Medium",
@@ -139,7 +163,9 @@
    "id": "S1-5",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "rejected",
+   "reason": "The kit cannot observe HTTP from outside the project's own tests: whoever writes the tests chooses the rows. auth_matrix.py makes the matrix complete, fresh (HEAD, rerun) and policy-bound (forced deny cells); whether tests send real requests is judged by security checklist item 10 (templates/agent-env/.agent/checklists/security.md:13) and by KIT-09's live attack pass.",
+   "closed_seq": 11
   },
   {
    "rating": "Low",
