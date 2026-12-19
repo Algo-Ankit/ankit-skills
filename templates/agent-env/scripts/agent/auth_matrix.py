@@ -63,8 +63,11 @@ def routes_in(root: Path, rel: str, pattern: re.Pattern, hint: re.Pattern) -> se
         method = hit.group("method").upper()
         if method not in METHODS:
             raise ValueError(f"{rel}: route method {method!r} is not an HTTP method")
-        found.add(f"{method} {hit.group('path')}")
-        spans.append(hit.span())
+        route = f"{method} {hit.group('path')}"
+        if route in found:
+            raise ValueError(f"{route} is declared twice in {rel}: one route, one handler")
+        found.add(route)
+        spans.append((hit.start(), hit.start("path")))
     for hit in hint.finditer(source):
         if not any(start <= hit.start() < end for start, end in spans):
             line = source.count("\n", 0, hit.start()) + 1
@@ -73,23 +76,25 @@ def routes_in(root: Path, rel: str, pattern: re.Pattern, hint: re.Pattern) -> se
 
 
 def stray_routes(root: Path, paths: list[str], profile: dict, hint: re.Pattern) -> list[str]:
-    skip = profile["route_files"] + profile["exempt"] + profile["test_files"] + profile["not_route_files"]
+    skip = profile["route_files"] + profile["exempt"] + profile["not_route_files"]
     found = []
     for rel in paths:
-        if (root / rel).is_file() and not sp.matches(rel, skip):
-            hit = hint.search(sp.read_capped(root / rel, MAX_ROUTE_FILE_BYTES))
-            if hit:
-                found.append(rel)
+        if sp.matches(rel, skip) or sp.is_test_name(rel):
+            continue
+        source = sp.readable_text(root / rel, MAX_ROUTE_FILE_BYTES)
+        if source is not None and hint.search(source):
+            found.append(rel)
     return found
 
 
-def all_routes(root: Path, route_files: list[str], pattern: re.Pattern, hint: re.Pattern) -> dict[str, set[str]]:
+def all_routes(root: Path, route_files: list[str], pattern: re.Pattern, hint: re.Pattern, profile: dict) -> dict[str, set[str]]:
     by_file = {rel: routes_in(root, rel, pattern, hint) for rel in route_files}
     seen: dict[str, str] = {}
+    special = set(profile["public_routes"] + profile["cross_tenant_routes"])
     for rel, routes in by_file.items():
-        for route in routes:
+        for route in routes & special:
             if route in seen:
-                raise ValueError(f"{route} is declared twice, in {seen[route]} and {rel}: one route, one handler")
+                raise ValueError(f"{route} is public or cross-tenant but declared in {seen[route]} and {rel}: keep it in one file")
             seen[route] = rel
     return by_file
 
@@ -136,7 +141,7 @@ def scope(root: Path, base: str | None) -> tuple[dict, list[str]]:
     stray = stray_routes(root, changed, profile, hint)
     if stray:
         raise ValueError(f"{', '.join(stray)} declares routes outside route_files: move them, or a human adds the file to route_files or not_route_files")
-    by_file = all_routes(root, route_files, pattern, hint)
+    by_file = all_routes(root, route_files, pattern, hint, profile)
     gone = sp.deleted(root, changed)
     widen = any(sp.matches(p, profile["guard_files"]) for p in changed) or any(sp.matches(p, profile["route_files"]) for p in gone)
     in_scope = route_files if widen else [p for p in changed if p in by_file]

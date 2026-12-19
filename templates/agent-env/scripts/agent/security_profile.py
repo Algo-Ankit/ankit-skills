@@ -23,10 +23,12 @@ DEFAULT_EXEMPT = ("*.md", "docs/*", "LICENSE", ".gitignore", ".agent/*", ".claud
 TENANT_LINE = re.compile(r"^- Tenant key:\s*(.*)$", re.MULTILINE)
 LIST_KEYS = ("roles", "route_files", "guard_files", "public_routes", "cross_tenant_routes", "exempt", "test_files", "not_route_files")
 DEFAULT_TEST_FILES = ("*.test.*", "*.spec.*", "*_test.*", "*_spec.*", "test_*", "*/test_*", "tests/*", "*/tests/*", "test/*", "*/test/*",
-                      "__tests__/*", "*/__tests__/*", "spec/*", "*/spec/*", "*.tests/*")
+                      "__tests__/*", "*/__tests__/*", "spec/*", "*/spec/*", "*.tests/*", "*.unittests/*",
+                      "*.e2e.*", "*.e2e-spec.*", "*.cy.*", "e2e/*", "*/e2e/*")
+TEST_NAMES = ("*.test.*", "*.spec.*", "*_test.*", "*_spec.*", "test_*.py", "*.e2e.*", "*.e2e-spec.*", "*.cy.*")
 HTTP_VERBS = "get|post|put|patch|delete|all|options|head|route"
 ROUTER = r"\b(?:app|api|r|router|routes|server|fastify|hono|\w+Router|\w+_router)\s*"
-DEFAULT_ROUTE_HINT = ROUTER + r"(?:\.\s*(?:" + HTTP_VERBS + r")|\[\s*[`'\"](?:" + HTTP_VERBS + r")[`'\"]\s*\])\s*\("
+DEFAULT_ROUTE_HINT = ROUTER + r"(?:\.\s*(?:" + HTTP_VERBS + r")|\[\s*[`'\"](?:" + HTTP_VERBS + r")[`'\"]\s*\])\s*\(" + r"(?![`'\"][^/`'\"$])"
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
 
 
@@ -128,6 +130,24 @@ def changed_paths(root: Path, base: str) -> list[str]:
     paths = git(root, "diff", "-z", "--name-only", "--no-renames", start, "--").split("\0")
     paths += git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0")
     return sorted({p for p in paths if p})
+
+
+def is_test_name(path: str) -> bool:
+    return matches(path.rsplit("/", 1)[-1], TEST_NAMES)
+
+
+def readable_text(path: Path, limit: int) -> str | None:
+    if not path.is_file() or path.stat().st_size > limit:
+        return None
+    data = path.read_bytes()
+    return None if b"\0" in data else data.decode("utf-8", errors="replace")
+
+
+def blob_json(root: Path, commit: str, rel: str, limit: int) -> object:
+    try:
+        return json.loads(git(root, "show", f"{commit}:{rel}")[:limit])
+    except (ValueError, json.JSONDecodeError):
+        return None
 
 
 def deleted(root: Path, paths: list[str]) -> list[str]:

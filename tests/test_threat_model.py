@@ -304,6 +304,45 @@ class ThreatModelTests(unittest.TestCase):
         self.model_then_code(threat_doc(surfaces=["*s*", "src/stock.routes.ts", "src/guards/*"]))
         self.assertIn("*s*", " ".join(self.check()))
 
+    def test_real_tests_with_comment_like_strings_count(self):
+        self.repo.write("tests/stock.test.ts", "const glob = '/stock/*'\nit('PO #12 agent -- denied')\n/** doc */\nit('other store is denied')\n")
+        self.repo.write("src/lib_test.rs", "#[test] fn agent_denied() {}\n")
+        doc = threat_doc()
+        doc["threats"][0]["test"] = "tests/stock.test.ts::PO #12 agent -- denied"
+        self.model_then_code(doc)
+        self.repo.write("tests/stock.test.ts", "const glob = '/stock/*'\nit('PO #12 agent -- denied')\n/** doc */\nit('other store is denied')\n")
+        self.assertEqual(self.check(), [])
+        doc["threats"][0]["test"] = "src/lib_test.rs::agent_denied"
+        self.repo.write(".agent/threats/inv-12-po.json", json.dumps(doc))
+        self.assertEqual(self.check(), [])
+
+    def test_parametrized_and_backtick_names_count(self):
+        self.repo.write("tests/test_stock.py", "def test_agent_denied(role):\n    pass\n")
+        self.repo.write("src/test/StockTest.kt", "@Test fun `other store is denied`() {}\n")
+        self.repo.write("e2e/stock.e2e.ts", "it('e2e one')\n")
+        doc = threat_doc()
+        doc["threats"][0]["test"] = "tests/test_stock.py::test_agent_denied[agent]"
+        doc["threats"][1]["test"] = "src/test/StockTest.kt::other store is denied"
+        self.model_then_code(doc)
+        self.assertEqual(self.check(), [])
+        doc["threats"][0]["test"] = "e2e/stock.e2e.ts::e2e one"
+        self.repo.write(".agent/threats/inv-12-po.json", json.dumps(doc))
+        self.assertEqual(self.check(), [])
+
+    def test_old_commits_are_judged_by_the_profile_of_their_time(self):
+        self.model_then_code()
+        self.repo.git("switch", "-q", "main")
+        profile = json.loads((self.repo.root / ".agent/security-profile.json").read_text())
+        profile["roles"].append("manager")
+        self.repo.write(".agent/security-profile.json", json.dumps(profile))
+        self.repo.commit("add manager role")
+        self.repo.git("switch", "-q", "inv-12-po")
+        self.repo.git("merge", "-q", "--no-edit", "main")
+        doc = threat_doc(actors=threat_doc()["actors"] + ["manager"])
+        self.repo.write(".agent/threats/inv-12-po.json", json.dumps(doc))
+        self.repo.commit("model learns manager")
+        self.assertEqual(threat.check(self.repo.root, "main", "inv-12-po"), [])
+
     def test_cli_prints_problems_and_exits_nonzero(self):
         self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
         self.repo.commit("code")

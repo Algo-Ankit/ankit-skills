@@ -223,12 +223,6 @@ class AuthMatrixTests(unittest.TestCase):
         repo.commit("client")
         self.assertEqual(matrix.verify(repo.root, "main")[0], [])
 
-    def test_duplicate_route_declaration_fails(self):
-        self.repo.write("src/catalog.routes.ts", "router.get('/catalog', h)\nrouter.get('/stock', dump)\n")
-        head = self.repo.commit("shadow")
-        self.results(rows(head, ["GET /catalog", "GET /stock"]))
-        self.assertIn("declared twice", " ".join(self.verify()))
-
     def test_public_route_may_allow_other_tenant(self):
         self.repo.write("src/catalog.routes.ts", "router.get('/catalog', h)\nrouter.get('/health', h)\n")
         head = self.repo.commit("health")
@@ -240,6 +234,50 @@ class AuthMatrixTests(unittest.TestCase):
                               "expect": verdict, "got": verdict, "test": "health is public"})
         self.results(items)
         self.assertEqual(self.verify(), [])
+
+    def test_same_path_in_two_mounted_routers_passes(self):
+        self.repo.write("src/stock.routes.ts", "router.get('/', h)\nrouter.get('/:id', h)\n")
+        self.repo.write("src/catalog.routes.ts", "router.get('/', h)\nrouter.get('/:id', h)\n")
+        head = self.repo.commit("two routers")
+        self.results(rows(head, ["GET /", "GET /:id"]))
+        self.assertEqual(self.verify(), [])
+
+    def test_public_route_declared_in_two_files_fails(self):
+        self.repo.write("src/catalog.routes.ts", "router.get('/catalog', h)\nrouter.get('/health', h)\n")
+        self.repo.write("src/stock.routes.ts", "router.get('/stock', h)\nrouter.post('/stock/adjust', h)\nrouter.get('/health', dump)\n")
+        self.repo.commit("shadow health")
+        self.assertIn("GET /health", " ".join(self.verify()))
+
+    def test_route_declared_twice_in_one_file_fails(self):
+        self.repo.write("src/stock.routes.ts", "router.get('/stock', h)\nrouter.post('/stock/adjust', h)\nrouter.get('/stock', dump)\n")
+        self.repo.commit("twice")
+        self.assertIn("twice", " ".join(self.verify()))
+
+    def test_large_or_binary_changed_files_are_skipped(self):
+        self.repo.write("package-lock.json", "x" * 1_200_000)
+        (self.repo.root / "logo.png").write_bytes(b"\x89PNG\x00" + b"\x00" * 2000)
+        self.repo.commit("lockfile")
+        self.assertEqual(self.verify(), [])
+
+    def test_settings_calls_are_not_routes(self):
+        self.repo.write("src/app.ts", "app.get('env')\napp.get('port')\nreq.app.get('x')\n")
+        self.repo.commit("settings")
+        self.assertEqual(self.verify(), [])
+
+    def test_route_in_server_code_under_test_named_folder_fails(self):
+        for rel in ("src/test_mode.js", "src/api/spec/stock.js", "src/test/routes2.js"):
+            with self.subTest(rel=rel):
+                repo = Repo()
+                self.addCleanup(repo.close)
+                repo.write(rel, "router.post('/stores/:id/stock', h)\n")
+                repo.commit("hidden")
+                self.assertIn(rel, " ".join(matrix.verify(repo.root, "main")[0]))
+
+    def test_unclosed_quote_cannot_hide_next_line(self):
+        repo = Repo(profile=dict(PROFILE, route_pattern="\\b\\w+\\.(?P<method>get|post|put|patch|delete)\\(\\s*['\"`](?P<path>/[^'\"`\\n]*)"))
+        self.addCleanup(repo.close)
+        repo.write("src/stock.routes.ts", "router.get('/stock', h)\n// router.get('/v1 is gone\nrouter.post(STOCK_PATH, save)\n")
+        self.assertIn("route_pattern", " ".join(matrix.verify(repo.root, "main")[0]))
 
     def test_run_deletes_stale_results_and_passes_head(self):
         head = self.change_stock()

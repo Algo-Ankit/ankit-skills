@@ -14,7 +14,7 @@
     "src/*guard*",
     "src/*middleware*"
   ],
-  "route_pattern": "\\b\\w+\\.(?P<method>get|post|put|patch|delete)\\(\\s*['\"`](?P<path>/[^'\"`]*)",
+  "route_pattern": "\\b\\w+\\.(?P<method>get|post|put|patch|delete)\\(\\s*['\"`](?P<path>/[^'\"`\\n]*)",
   "public_routes": [
     "GET /health"
   ],
