@@ -76,7 +76,7 @@ def parse_finding(raw: object, reviewer: str) -> dict | None:
         "problem": text(raw.get("problem"), "problem"),
         "evidence": text(raw.get("evidence"), "evidence", required=False),
         "failing_test": text(raw.get("failing_test"), "failing_test", required=False),
-        "fix": text(raw.get("fix"), "fix (what to change, and where, so the builder only applies it)"),
+        "fix": text(raw.get("fix"), "fix (a suggested change and where; a hint, the failing test is the proof)"),
         "kind": raw.get("kind") if reviewer == "combined" else reviewer,
     }
     if item["kind"] not in ("quality", "security"):

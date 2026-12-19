@@ -216,6 +216,35 @@ class EnforcedPlanTests(unittest.TestCase):
         self.assertTrue(stuck)
 
 
+class WideningTests(unittest.TestCase):
+    def ledger(self):
+        ledger = ledger_with(review("quality", 1, [finding(rating="Medium", file="src/ui/list.ts")]), review("security", 1), head="c" * 40)
+        led.resolve(ledger, "Q1-1", "fixed", check="tests/cart.test.ts::rejects client price", mechanism="test")
+        return ledger
+
+    def test_fix_inside_the_finding_and_its_tests_stays_one_checker(self):
+        self.assertEqual(gate.widening(self.ledger(), ["src/ui/list.ts", "tests/list.test.ts"]), [])
+        self.assertEqual(gate.plan(self.ledger(), [], HEAD, led.DEFAULT_SENSITIVE, Path("."), ["src/ui/list.ts"])[0], "combined")
+
+    def test_fix_that_changes_scope_or_a_guardrail_widens_to_two_reviewers(self):
+        for path in ("src/billing/other.ts", "src/ui/new_feature.ts", ".github/workflows/ci.yml", "scripts/agent/agent-check.sh",
+                     ".agent/checks", "AGENTS.md", ".claude/settings.json"):
+            with self.subTest(path=path):
+                self.assertTrue(gate.widening(self.ledger(), ["src/ui/list.ts", path]))
+                self.assertEqual(gate.plan(self.ledger(), [], HEAD, led.DEFAULT_SENSITIVE, Path("."), ["src/ui/list.ts", path])[0], "quality+security")
+
+    def test_verdict_refuses_a_lone_checker_on_a_widened_fix(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "tests").mkdir()
+        (root / "tests/cart.test.ts").write_text("it('rejects client price', () => {})\n")
+        ledger = self.ledger()
+        led.add(ledger, review("combined", 2), HEAD)
+        ok, _ = gate.review_problems(ledger, root, HEAD, [], led.DEFAULT_SENSITIVE, ["src/ui/list.ts"])
+        self.assertEqual(ok, [])
+        bad, _ = gate.review_problems(ledger, root, HEAD, [], led.DEFAULT_SENSITIVE, ["src/ui/list.ts", "AGENTS.md"])
+        self.assertTrue(any("scope or a guardrail" in p for p in bad))
+
+
 class CliTests(unittest.TestCase):
     def test_round_trip_through_files(self):
         with tempfile.TemporaryDirectory() as tmp:

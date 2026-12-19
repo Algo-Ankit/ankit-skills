@@ -212,6 +212,18 @@ code_change "DISCOUNT = 0" "inv-1: unreviewed change"
 checks "late change"
 expect 1 "$(verdict)" "not HEAD" "code added after the last review blocks"
 
+printf 'X = 1\n' > src/other.py
+git add src/other.py
+git commit -qm "fix round grows past its findings"
+checks "widened fix"
+form combined 3
+git add "$AGENT_FINDINGS"
+git commit -qm "record the lone checker"
+code="$(cigate "$(git rev-parse HEAD)" success)"
+[ "$code" != 0 ] || fail "a lone checker on a widened fix passed"
+grep -q "changed scope or a guardrail" "$work/verdict.txt" || { cat "$work/verdict.txt"; fail "widened fix not named"; }
+echo "ok   a fix that grows past its findings needs two fresh reviewers, not one checker"
+
 form quality 3 "$(printf '%s' "$critical" | sed 's/Total trusts a client price/Discount is never applied/')"
 form security 3
 expect 2 "$(verdict)" "all 3 rounds used" "an open Critical after 3 rounds is blocked for the human"

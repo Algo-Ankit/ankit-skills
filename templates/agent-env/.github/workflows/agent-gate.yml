@@ -8,9 +8,9 @@ name: agent-gate
 # branch protection with GitHub Actions as its source. A PR that adds its own
 # workflow could still report under that name, which is why the gate fails
 # any PR that edits CI: review .github/ changes yourself (CODEOWNERS helps).
-# The gate runs again only when the PR changes, so also turn on "Require
-# branches to be up to date before merging" (or a merge queue): then a PR
-# that passed before main moved must update and pass again.
+# A push to main re-judges every open PR, so a verdict holds only for the
+# exact pair of PR head and main it was made on. Also turn on "Require
+# branches to be up to date before merging" (or a merge queue).
 # A PR without a review ledger fails unless AGENT_GATE_SKIP_NO_LEDGER is "true".
 # Fork PRs stay red: GitHub lists no pull request on a fork's workflow runs.
 # Anyone with write access can still push a workflow on a branch that is never
@@ -23,6 +23,8 @@ on:
     types: [completed]
   pull_request_target:
     types: [opened, synchronize, reopened, edited, ready_for_review]
+  push:
+    branches: [main]   # your default branch, if it is not main
 
 permissions:
   contents: read
@@ -31,7 +33,7 @@ permissions:
   actions: read
 
 concurrency:
-  group: agent-gate-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
+  group: agent-gate-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha || github.sha }}
   cancel-in-progress: false
 
 jobs:
@@ -44,6 +46,7 @@ jobs:
       EVENT_PR: ${{ github.event.pull_request.number }}
       RUN_EVENT: ${{ github.event.workflow_run.event }}
       RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
+      EVENT_NAME: ${{ github.event_name }}
       AGENT_GATE_SKIP_NO_LEDGER: ${{ vars.AGENT_GATE_SKIP_NO_LEDGER }}
       AGENT_GATE_ALLOW_BEHIND: ${{ vars.AGENT_GATE_ALLOW_BEHIND }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -53,49 +56,20 @@ jobs:
           ref: ${{ github.event.repository.default_branch }}
           fetch-depth: 0
           persist-credentials: false
-      - name: Recompute the review verdict
+      - name: Judge the PR, or every open PR after a push to main
         run: |
           set -euo pipefail
+          if [ "$EVENT_NAME" = "push" ]; then
+            for pr in $(gh api --paginate "repos/$REPO/pulls?state=open&base=$DEFAULT_BRANCH&per_page=100" --jq '.[].number'); do
+              bash scripts/agent/gate-pr.sh "$pr" || true
+            done
+            echo "Re-judged the open PRs against the new $DEFAULT_BRANCH."
+            exit 0
+          fi
           pr="$EVENT_PR"
           if [ -z "$pr" ]; then
             [ "$RUN_EVENT" = "pull_request" ] || { echo "Not a pull request run."; exit 0; }
             pr="$(gh api "repos/$REPO/commits/$RUN_HEAD/pulls" --jq '.[0].number // empty')"
             [ -n "$pr" ] || { echo "No open PR for $RUN_HEAD."; exit 0; }
           fi
-          gh api "repos/$REPO/pulls/$pr" > "$RUNNER_TEMP/pr.json"
-          head="$(jq -r .head.sha "$RUNNER_TEMP/pr.json")"
-          run_id="$(gh api -X POST "repos/$REPO/check-runs" -f name=agent-gate -f head_sha="$head" -f status=in_progress --jq .id)"
-          finish() {
-            gh api -X PATCH "repos/$REPO/check-runs/$run_id" -f status=completed -f conclusion="$1" \
-              -f "output[title]=$2" -f "output[summary]=$3" > /dev/null
-          }
-          trap 'finish failure "agent-gate could not run" "The gate stopped before a verdict; see the job log."' ERR
-          branch="$(jq -r .head.ref "$RUNNER_TEMP/pr.json")"
-          export AGENT_GATE_PR_BASE AGENT_GATE_DEFAULT_BRANCH AGENT_GATE_FORCE_PUSHES
-          AGENT_GATE_PR_BASE="$(jq -r .base.ref "$RUNNER_TEMP/pr.json")"
-          AGENT_GATE_DEFAULT_BRANCH="$DEFAULT_BRANCH"
-          jq -r '.body // ""' "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/body.md"
-          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          git -c http.extraheader="$auth" fetch -q origin "$DEFAULT_BRANCH" "pull/$pr/head"
-          AGENT_GATE_FORCE_PUSHES="$(gh api --paginate "repos/$REPO/issues/$pr/timeline?per_page=100" \
-            --jq '[.[] | select(.event == "head_ref_force_pushed")] | length' | awk '{n += $1} END {print n + 0}')"
-          wf_run="$(gh api "repos/$REPO/actions/workflows/agent-pr.yml/runs?head_sha=$head&event=pull_request&per_page=50" \
-            | jq -r --argjson pr "$pr" '.workflow_runs | map(select(any(.pull_requests[]?; .number == $pr))) | sort_by(.created_at) | last | .id // empty')"
-          export AGENT_GATE_OTHER_PRS
-          AGENT_GATE_OTHER_PRS="$(gh api "repos/$REPO/commits/$head/pulls" \
-            | jq -r --argjson pr "$pr" '[.[] | select(.state == "open" and .number != $pr)] | length')"
-          conclusion=missing
-          if [ -n "$wf_run" ]; then
-            conclusion="$(gh api "repos/$REPO/actions/runs/$wf_run/jobs" \
-              --jq '[.jobs[] | select(.name == "checks")] | last | (.conclusion // .status // "missing")')"
-          fi
-          status=0
-          env -u GH_TOKEN bash scripts/agent/ci-gate.sh "origin/$DEFAULT_BRANCH" "$head" "$branch" "$RUNNER_TEMP/body.md" \
-            "${conclusion:-missing}" > "$RUNNER_TEMP/verdict.txt" 2>&1 || status=$?
-          trap - ERR
-          cat "$RUNNER_TEMP/verdict.txt"
-          { echo "## Review gate for PR #$pr"; cat "$RUNNER_TEMP/verdict.txt"; } >> "$GITHUB_STEP_SUMMARY"
-          state=failure
-          [ "$status" -eq 0 ] && state=success
-          finish "$state" "$(head -1 "$RUNNER_TEMP/verdict.txt" | cut -c1-120)" "$(head -c 60000 "$RUNNER_TEMP/verdict.txt")"
-          exit "$status"
+          bash scripts/agent/gate-pr.sh "$pr"

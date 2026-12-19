@@ -16,7 +16,7 @@ Scripts are free; model turns cost. agent-check and `review_gate.py` decide ever
 | Owner: build and fix | `review_gate.py route` decides: Sonnet, or Opus when a changed path is in `.agent/sensitive-paths` | ticket, AGENTS.md, files found by graph or `rg -l` |
 | Fixing one finding | `review_gate.py route --finding <ID>`: Opus for Critical, security, your corrections, sensitive files, or a fix reopened once | the finding's `fix`, `file:line` and failing test |
 
-- Reviewers write the exact fix, so the builder only applies it.
+- Reviewers prove the failure and suggest a fix. The fix is a hint: the builder fixes the proven failure and shows the regression test that now passes.
 - `$G plan` sizes each round; `none` ends the loop early. Before merge the gate needs the branch up to date with main, so CI re-runs the checks on what will merge.
 - Run the one failing check while fixing, then agent-check once before the verdict. Never paste whole files, logs or old rounds into an agent.
 - Other agent tools: same roles, their large model for reviewers.
@@ -54,7 +54,7 @@ Scripts decide, not you.
    - `fix`: apply the open findings first. `none`: go to the verdict. `human`: all 3 rounds used.
    Each reviewer writes `.agent/review/r<N>-<name>.json` and never edits. Light mode starts at `combined`.
 3. `$G add .agent/review/r<N>-<name>.json --head "$(git rev-parse HEAD)"` for each. It refuses a malformed form or a finding without a fix, and drops findings without evidence. Commit the ledger after every `add`, `resolve` or `correct`: CI refuses any ledger commit that drops or rewrites what was recorded, and never force-push the branch.
-4. For each Critical, High or Medium, on the model `$G route --finding <ID>` names: apply the `fix` test-first, then the check that stops it coming back (correction-to-check), then `$G resolve <ID> fixed --check <path>::<name> --mechanism test|type|lint|banned-pattern|check-step`. Not real: `$G resolve <ID> rejected --reason "<why, with file:line>"`; a fresh reviewer must confirm it. A user correction at any time: `$G correct "<their words>"`, handled the same way; only the user can drop it.
+4. For each Critical, High or Medium, on the model `$G route --finding <ID>` names: make the finding's failing test pass (the `fix` is a hint), test-first, then the check that stops it coming back (correction-to-check), then `$G resolve <ID> fixed --check <path>::<name> --mechanism test|type|lint|banned-pattern|check-step`. Not real: `$G resolve <ID> rejected --reason "<why, with file:line>"`; a fresh reviewer must confirm it. A user correction at any time: `$G correct "<their words>"`, handled the same way; only the user can drop it.
 5. Commit, rerun agent-check, then `$G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --body .agent/evidence/pr.md --write`, and commit the ledger. It prints `Verdict:` and writes the scorecard into the PR body. "needs changes" lists exactly what is missing: do that, back to step 2. After round 3, "blocked" keeps the PR draft and asks the human.
 
 ## PR
