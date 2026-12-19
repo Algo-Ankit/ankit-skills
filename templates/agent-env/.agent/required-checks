@@ -10,3 +10,5 @@ dead-code
 complexity
 size
 no-new-comments
+mutation
+property-tests

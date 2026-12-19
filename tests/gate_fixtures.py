@@ -14,7 +14,7 @@ led = sys.modules["review_ledger"]
 
 HEAD = "a" * 40
 GREEN = f"# Checks\n\nhead: {HEAD}\ndirty: no\n\n" + "".join(
-    f"- ok: {name} (1s)\n" for name in ("lint", "types", "boundaries", "tests", "secrets", "deps-audit", "dead-code", "complexity", "size", "no-new-comments")
+    f"- ok: {name} (1s)\n" for name in led.DEFAULT_REQUIRED
 )
 BODY = "## What changed\nx\n\n## Evidence\n- [x] agent-check green\n- `npm test` tests/cart.test.ts: 12 passed\n"
 

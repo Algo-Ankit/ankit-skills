@@ -5,3 +5,5 @@ unit-tests
 shell
 workflows
 e2e-gate
+mutation
+property-tests

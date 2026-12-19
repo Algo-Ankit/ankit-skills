@@ -13,7 +13,7 @@ The core idea: tokens spent on prose rules, whole-file reads and full logs are w
 | 3 | Ban risky patterns outright | `.agent/banned-patterns.tsv` via `agent_guard.py banned`, run on every edit by a hook | Mistake caught in the same turn, not in review |
 | 4 | Ban comments that justify shortcuts | `agent_guard.py comments` on new diff lines | Stops "explained" workarounds; forces root-cause fixes |
 | 5 | Runtime verification from a user-side feature map | `.agent/feature-map.md`, proofs attached by `overnight-run` | One cheap proof per feature instead of exploring |
-| 6 | Formal and property checks for critical flows | Add as lines in `.agent/checks` when a flow earns it (TLA+, property tests) | Spent only where the risk is |
+| 6 | Tests that prove themselves | `test_strength.py mutate` plants bugs in the changed lines and fails the PR unless the tests kill 80% (100% on key invariants); `test_strength.py boundaries` needs a property or fuzz test for every changed input boundary. Profile: `.agent/test-strength` | Changed lines only, a time budget and parallel jobs; mutants that cannot change behaviour are listed in `.agent/mutation-accepted` and reviewed |
 | 7 | Review evidence, not diffs | `evidence-review` on a cheap model sees diff + check summary + proof only, after checks are green | No review spent on red or draft work; diff capped at 40 KB, 10 turns |
 | 7b | Agents act on feedback | `agent-pr.yml` fix jobs with `address-feedback`: 2 rounds for checks and review, 2 for your requested changes | The human reads finished evidence, not a list of fixes to ask for |
 | 8 | Thin prose layer: rules, skills, AGENTS.md | AGENTS.md template under 40 lines (CLAUDE.md imports it); skills load on demand | Small, stable prompt prefix that caches well |
