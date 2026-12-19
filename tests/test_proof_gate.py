@@ -87,7 +87,8 @@ class ProofTests(unittest.TestCase):
 
 class HardeningTests(unittest.TestCase):
     def test_a_no_op_scenario_is_not_proof(self):
-        for command in ("true", ":", "echo ok", "exit 0", "curl -s x || true", "printf done"):
+        for command in ("true", ":", "echo ok", "exit 0", "curl -s x || true", "printf done", "true && true", ": && :",
+                        "test 1", "sleep 0", "env true", "python3 -c pass", "echo a | cat; true"):
             with self.subTest(command=command):
                 with self.assertRaisesRegex(ValueError, "does nothing"):
                     pg.scenarios(f"smoke: {command}\n")
@@ -156,8 +157,23 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(self.problems(body), [])
         self.assertEqual(self.problems("## Evidence\n- Not run: no browser here\n- ok [check: lint]\n"), [])
 
+    def test_inline_backticks_and_extra_scorecard_markers_do_not_hide_claims(self):
+        for hide in ("```npm test``` exits 0 on prod data", "<!-- review-gate:start -->\n- Refunds verified against Stripe\n<!-- review-gate:end -->"):
+            with self.subTest(hide=hide):
+                body = f"## Evidence\n- ok [check: tests]\n{hide}\n- Refunds verified against Stripe\n"
+                self.assertTrue(any("cannot be checked" in p or "scorecard" in p for p in self.problems(body)))
+        body = ("## Evidence\n- ok [check: tests]\n<!-- review-gate:start -->\n### Review gate: ready for you\n- x\n<!-- review-gate:end -->\n"
+                "<!-- review-gate:start -->\n### Review gate: ready\n<!-- review-gate:end -->\n")
+        self.assertTrue(any("more than one" in p for p in self.problems(body)))
+
+    def test_a_fence_closes_only_on_its_own_kind_and_length(self):
+        body = "## Evidence\n- ok [check: tests]\n````\n```\nlog line\n````\n- Refunds verified against Stripe\n"
+        self.assertTrue(any("Refunds" in p for p in self.problems(body)))
+        body = "## Evidence\n- ok [check: tests]\n~~~\n```\nstill log\n~~~\n"
+        self.assertEqual(self.problems(body), [])
+
     def test_scorecard_and_comments_are_ignored(self):
-        body = "## Evidence\n<!-- - fake [check: tests] -->\n- ok [check: lint]\n<!-- review-gate:start -->\n- x\n<!-- review-gate:end -->\n"
+        body = "## Evidence\n<!-- - fake [check: tests] -->\n- ok [check: lint]\n<!-- review-gate:start -->\n### Review gate: hold\n- x\n<!-- review-gate:end -->\n"
         self.assertEqual(self.problems(body), [])
 
 

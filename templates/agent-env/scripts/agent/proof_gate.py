@@ -18,11 +18,14 @@ from pathlib import Path
 LINE = re.compile(r"^([a-z0-9][a-z0-9-]{0,62}):\s*(\S.*)$")
 REF = re.compile(r"\[(check|proof):\s*([A-Za-z0-9_.-]{1,64})\s*\]")
 HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*)$")
-FENCE = re.compile(r"^\s{0,3}(```|~~~)")
+FENCE_OPEN = re.compile(r"^\s{0,3}(`{3,}(?=[^`]*$)|~{3,})")
 MARKER = re.compile(r"^(?:>\s*)*(?:[-*+]|\d+[.)])?\s*")
+NO_OP_PART = re.compile(r"^\s*(?:(?:env|command|exec)\s+)*(?:true|:|false\s*\|\|.*|(?:echo|printf|test|sleep)\b.*|\[\s.*|exit(\s+0)?"
+                        r"|python3?\s+-c\s+['\"]?pass['\"]?)?\s*$")
 NO_OP = re.compile(r"^\s*(?:(?::|(?:echo|printf)\b)[^;&|]*|(?:((/usr)?/bin/)?true|exit(\s+0)?)\s*(#.*)?)$"
                    r"|(\|\||;)\s*(?:(?:echo|printf)\b.*|(?:((/usr)?/bin/)?true|:|exit\s+0)\s*(#.*)?)$")
-SCORECARD = re.compile(r"<!-- review-gate:start -->.*?<!-- review-gate:end -->", re.DOTALL)
+START, END = "<!-- review-gate:start -->", "<!-- review-gate:end -->"
+SCORECARD = re.compile(re.escape(START) + r"\s*### Review gate:.*?" + re.escape(END), re.DOTALL)
 MAX_SCENARIOS = 50
 MAX_LOG_BYTES = 1_000_000
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASS|KEY|AUTH|CREDENTIAL|DSN|SESSION|COOKIE|_URL$", re.IGNORECASE)
@@ -43,7 +46,7 @@ def scenarios(text: str) -> dict[str, str]:
         match = LINE.match(line)
         if not match:
             raise ValueError(f"acceptance line is not 'name: command' with a lower-case name: {line[:80]}")
-        if NO_OP.search(match.group(2)):
+        if NO_OP.search(match.group(2)) or all(NO_OP_PART.match(part) for part in re.split(r"&&|\|\||;|\|", match.group(2))):
             raise ValueError(f"acceptance scenario {match.group(1)} does nothing: give it a command that drives the app")
         if match.group(1) in found:
             raise ValueError(f"acceptance scenario {match.group(1)} is listed twice")
@@ -105,13 +108,19 @@ def passed_scenarios(proof, acceptance: str, head: str, logs: Path | None) -> li
 
 
 def evidence_items(body: str) -> list[str]:
-    body = SCORECARD.sub("", re.sub(r"<!--(?!\s*review-gate:).*?-->", "", body, flags=re.DOTALL))
-    items, level, fenced = [], 0, False
+    body = SCORECARD.sub("", body, count=1)
+    body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+    items, level, fence = [], 0, ""
     for line in body.splitlines():
-        if FENCE.match(line):
-            fenced = not fenced
+        if fence:
+            if line.strip().startswith(fence[0] * len(fence)) and set(line.strip()) == {fence[0]}:
+                fence = ""
             continue
-        heading = None if fenced else HEADING.match(line)
+        opened = FENCE_OPEN.match(line)
+        if opened:
+            fence = opened.group(1)
+            continue
+        heading = HEADING.match(line)
         if heading:
             depth = len(heading.group(1))
             if heading.group(2).strip().lower().startswith("evidence"):
@@ -120,12 +129,14 @@ def evidence_items(body: str) -> list[str]:
                 level = 0
             continue
         text = MARKER.sub("", line.strip(), count=1).strip()
-        if level and not fenced and text and not text.startswith("[ ]") and not re.match(r"(?i)not run\b", text):
+        if level and text and not text.startswith("[ ]") and not re.match(r"(?i)not run\b", text):
             items.append(text)
     return items
 
 
 def evidence_problems(body: str, passed_checks, passed_scenarios_) -> list[str]:
+    if body.count(START) > 1:
+        return ["the PR body has more than one review-gate scorecard: keep only the one the verdict writes"]
     items = evidence_items(body)
     if not items:
         return ["no proof in the PR body's Evidence section"]

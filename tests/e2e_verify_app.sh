@@ -96,7 +96,7 @@ bash scripts/agent/verify-app.sh > "$work/run.txt" 2>&1 || code=$?
 if [ "$code" = 0 ] || [ "$SECONDS" -gt 20 ]; then cat "$work/run.txt"; fail "a hanging ready probe was not cut off (took ${SECONDS}s)"; fi
 echo "ok   a hanging ready probe fails within the ready timeout"
 printf 'start: sleep 1234\n' > .agent/app
-printf 'slow: sleep 77\n' > "$acc"
+printf 'slow: python3 -c "import time; time.sleep(77)"\n' > "$acc"
 git commit -qam "inv-5: slow scenario"
 bash scripts/agent/verify-app.sh > /dev/null 2>&1 &
 run=$!
@@ -104,9 +104,25 @@ sleep 3
 kill -TERM "$run"
 wait "$run" 2> /dev/null || true
 sleep 1
-if pgrep -f "sleep 1234" > /dev/null || pgrep -f "sleep 77" > /dev/null; then fail "a stopped run left the app or the scenario running"; fi
+if pgrep -f "sleep 1234" > /dev/null || pgrep -f "time.sleep.77" > /dev/null; then fail "a stopped run left the app or the scenario running"; fi
 [ "$(git worktree list | wc -l)" = 1 ] || fail "a stopped run left a checkout behind"
 echo "ok   stopping a run stops the app and the running scenario"
+printf 'setup: sleep 4321\nsetup-timeout: 2\n' > .agent/app
+git commit -qam "inv-5: setup that hangs"
+code=0
+SECONDS=0
+bash scripts/agent/verify-app.sh > "$work/run.txt" 2>&1 || code=$?
+if [ "$code" = 0 ] || [ "$SECONDS" -gt 20 ] || pgrep -f "sleep 4321" > /dev/null; then cat "$work/run.txt"; fail "a hanging setup was not cut off (took ${SECONDS}s)"; fi
+printf 'setup: sleep 4322\n' > .agent/app
+git commit -qam "inv-5: setup to stop"
+bash scripts/agent/verify-app.sh > /dev/null 2>&1 &
+run=$!
+sleep 3
+kill -TERM "$run"
+sleep 2
+if kill -0 "$run" 2> /dev/null || pgrep -f "sleep 4322" > /dev/null; then fail "stopping a run during setup left it running"; fi
+wait "$run" 2> /dev/null || true
+echo "ok   a hanging setup fails within its limit, and stopping a run during setup stops it"
 printf 'setup: printf ready > built.txt\n' > .agent/app
 printf 'uses-setup: grep -q ready built.txt\n' > "$acc"
 git commit -qam "inv-5: scenario needs the setup step"

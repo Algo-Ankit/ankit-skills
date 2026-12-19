@@ -4,8 +4,9 @@
 # gate checks: proof.json and one redacted log per scenario, in
 # AGENT_PROOF_DIR (default .agent/evidence). The checker runs this itself; a
 # builder's own log is not proof. .agent/app may name setup (install and
-# configure the fresh checkout), start, ready and ready-timeout. Each scenario
-# gets AGENT_SCENARIO_TIMEOUT seconds (default 300) and at most 64 MB of output.
+# configure the fresh checkout) with setup-timeout (default 600), start,
+# ready and ready-timeout. Each scenario gets AGENT_SCENARIO_TIMEOUT seconds
+# (default 300); every step writes at most 64 MB of output.
 # usage: verify-app.sh [REV] [ACCEPTANCE_FILE]
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -15,7 +16,7 @@ acceptance="${2:-$(bash "$here/acceptance-path.sh")}"
 code_head="$(bash "$here/gate-head.sh" "$rev")"
 out="${AGENT_PROOF_DIR:-$repo/.agent/evidence}"
 work="$(mktemp -d)"
-app_pid="" scenario_pid=""
+app_pid="" scenario_pid="" setup_pid=""
 stop_group() {
   [ -n "$1" ] || return 0
   kill -TERM -- "-$1" 2> /dev/null || return 0
@@ -27,6 +28,7 @@ stop_group() {
 }
 cleanup() {
   cd "$repo"
+  stop_group "$setup_pid"
   stop_group "$scenario_pid"
   stop_group "$app_pid"
   git -C "$repo" worktree remove --force "$work/tree" 2> /dev/null || true
@@ -44,11 +46,19 @@ if [ ! -f "$acceptance" ]; then
 fi
 key() { [ ! -f .agent/app ] || sed -n "s/^$1:[[:space:]]*//p" .agent/app | head -1; }
 probe() { timeout 5 bash -c "$1" > /dev/null 2>&1; }
+seconds() { local value; value="$(key "$1")"; [[ "$value" =~ ^[0-9]+$ ]] && echo "$value" || echo "$2"; }
 setup="$(key setup)"
-if [ -n "$setup" ] && ! bash -c "$setup" > "$work/setup.log" 2>&1; then
-  redacted_tail "$work/setup.log"
-  echo "verify-app: setup failed in the fresh checkout"
-  exit 1
+if [ -n "$setup" ]; then
+  code=0
+  (ulimit -f 65536; exec timeout "$(seconds setup-timeout 600)" bash -c "$setup") < /dev/null > "$work/setup.log" 2>&1 &
+  setup_pid=$!
+  wait "$setup_pid" || code=$?
+  setup_pid=""
+  if [ "$code" != 0 ]; then
+    redacted_tail "$work/setup.log"
+    echo "verify-app: setup failed in the fresh checkout (exit $code)"
+    exit 1
+  fi
 fi
 start="$(key start)"
 ready="$(key ready)"
@@ -57,10 +67,9 @@ if [ -n "$start" ]; then
     echo "verify-app: something already answers the ready check before the app starts; stop it so the proof is of this commit"
     exit 1
   fi
-  setsid bash -c "$start" > "$work/app.log" 2>&1 &
+  setsid bash -c "ulimit -f 65536; $start" < /dev/null > "$work/app.log" 2>&1 &
   app_pid=$!
-  limit="$(key ready-timeout)"
-  [[ "$limit" =~ ^[0-9]+$ ]] || limit=60
+  limit="$(seconds ready-timeout 60)"
   SECONDS=0
   until [ -z "$ready" ] || probe "$ready"; do
     kill -0 "$app_pid" 2> /dev/null || { redacted_tail "$work/app.log"; echo "verify-app: the app stopped before it was ready"; exit 1; }

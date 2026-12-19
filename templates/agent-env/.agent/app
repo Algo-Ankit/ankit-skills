@@ -4,6 +4,7 @@
 # come from the environment, never from a file in the repo.
 # Leave start out for a library or CLI: the scenarios then run on their own.
 # setup: npm ci --silent
+# setup-timeout: 600
 # start: npm run start
 # ready: curl -fsS --max-time 2 http://localhost:3000/health
 # ready-timeout: 60
