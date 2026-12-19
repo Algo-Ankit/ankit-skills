@@ -160,7 +160,7 @@ def covers(path: str, surface: str) -> bool:
 
 
 def branch_name(root: Path, explicit: str | None) -> str:
-    name = explicit or os.environ.get("AGENT_BRANCH") or os.environ.get("GITHUB_HEAD_REF") or git(root, "branch", "--show-current").strip()
+    name = explicit or os.environ.get("AGENT_BRANCH") or git(root, "branch", "--show-current").strip() or os.environ.get("GITHUB_HEAD_REF")
     if not name:
         raise ValueError("no branch (detached HEAD): pass --branch or set AGENT_BRANCH")
     return name

@@ -1,5 +1,6 @@
 import json
 import unittest
+from unittest import mock
 
 from security_fixtures import STOCK_TEST, Repo, threat, threat_doc
 
@@ -342,6 +343,14 @@ class ThreatModelTests(unittest.TestCase):
         self.repo.write(".agent/threats/inv-12-po.json", json.dumps(doc))
         self.repo.commit("model learns manager")
         self.assertEqual(threat.check(self.repo.root, "main", "inv-12-po"), [])
+
+    def test_checked_out_branch_wins_over_ci_head_ref(self):
+        self.model_then_code()
+        with mock.patch.dict("os.environ", {"GITHUB_HEAD_REF": "kit-06-other"}):
+            self.assertEqual(threat.check(self.repo.root, "main", None), [])
+        self.repo.git("switch", "-q", "--detach")
+        with mock.patch.dict("os.environ", {"GITHUB_HEAD_REF": "inv-12-po"}):
+            self.assertEqual(threat.check(self.repo.root, "main", None), [])
 
     def test_cli_prints_problems_and_exits_nonzero(self):
         self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
