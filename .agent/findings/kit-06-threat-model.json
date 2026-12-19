@@ -1,5 +1,5 @@
 {
- "seq": 13,
+ "seq": 25,
  "reviews": [
   {
    "reviewer": "quality",
@@ -141,11 +141,12 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 7,
+   "closed_seq": 14,
    "attempts": 1,
-   "reopened_seq": 13
+   "reopened_seq": 13,
+   "check": "tests/test_threat_model.py::test_dotdot_and_symlink_test_paths_fail"
   },
   {
    "rating": "Medium",
@@ -159,11 +160,12 @@
    "id": "S1-4",
    "reviewer": "security",
    "round": 1,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 10,
+   "closed_seq": 15,
    "attempts": 1,
-   "reopened_seq": 13
+   "reopened_seq": 13,
+   "check": "tests/test_threat_model.py::test_every_code_commit_needs_a_complete_model"
   },
   {
    "rating": "Medium",
@@ -193,7 +195,10 @@
    "id": "S1-6",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_surface_needs_a_real_name",
+   "closed_seq": 16
   },
   {
    "rating": "Medium",
@@ -207,7 +212,10 @@
    "id": "Q2-1",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_route_helper_file_and_plain_calls_pass",
+   "closed_seq": 17
   },
   {
    "rating": "Medium",
@@ -221,7 +229,10 @@
    "id": "Q2-2",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_route_helper_file_and_plain_calls_pass",
+   "closed_seq": 18
   },
   {
    "rating": "Medium",
@@ -235,7 +246,10 @@
    "id": "Q2-3",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_jvm_dotnet_and_pytest_node_ids_count",
+   "closed_seq": 19
   },
   {
    "rating": "High",
@@ -249,7 +263,10 @@
    "id": "S2-1",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_route_declared_outside_route_files_fails",
+   "closed_seq": 20
   },
   {
    "rating": "Medium",
@@ -263,7 +280,10 @@
    "id": "S2-2",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_route_with_non_literal_path_fails",
+   "closed_seq": 21
   },
   {
    "rating": "Medium",
@@ -277,7 +297,10 @@
    "id": "S2-3",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_name_outside_a_real_test_call_fails",
+   "closed_seq": 22
   },
   {
    "rating": "Medium",
@@ -291,7 +314,10 @@
    "id": "S2-4",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_dotdot_and_symlink_test_paths_fail",
+   "closed_seq": 23
   },
   {
    "rating": "Medium",
@@ -305,7 +331,10 @@
    "id": "S2-5",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_merged_side_branch_code_without_model_fails",
+   "closed_seq": 24
   },
   {
    "rating": "Medium",
@@ -319,7 +348,10 @@
    "id": "S2-6",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_duplicate_route_declaration_fails",
+   "closed_seq": 25
   }
  ]
 }
