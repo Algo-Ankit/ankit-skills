@@ -1,5 +1,5 @@
 {
- "seq": 2,
+ "seq": 10,
  "reviews": [
   {
    "reviewer": "quality",
@@ -27,7 +27,10 @@
    "id": "Q1-1",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_a_proxy_in_the_environment_is_never_used",
+   "closed_seq": 3
   },
   {
    "rating": "Medium",
@@ -41,7 +44,10 @@
    "id": "Q1-2",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_a_probe_that_hangs_fails",
+   "closed_seq": 5
   },
   {
    "rating": "Medium",
@@ -55,7 +61,10 @@
    "id": "Q1-3",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_a_common_word_in_a_secret_named_env_var_is_not_a_leak",
+   "closed_seq": 6
   },
   {
    "rating": "Medium",
@@ -69,7 +78,10 @@
    "id": "Q1-4",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-attack-pass",
+   "closed_seq": 9
   },
   {
    "rating": "High",
@@ -83,7 +95,10 @@
    "id": "S1-1",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_a_proxy_in_the_environment_is_never_used",
+   "closed_seq": 4
   },
   {
    "rating": "High",
@@ -97,7 +112,10 @@
    "id": "S1-2",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_review_gate.py::test_dropping_start_from_a_served_base_still_needs_the_attack_pass",
+   "closed_seq": 8
   },
   {
    "rating": "Medium",
@@ -111,7 +129,10 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_a_pass_that_never_reaches_the_app_fails",
+   "closed_seq": 7
   },
   {
    "rating": "Medium",
@@ -125,7 +146,10 @@
    "id": "S1-4",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-attack-pass",
+   "closed_seq": 10
   }
  ]
 }
