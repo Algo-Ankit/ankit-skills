@@ -1,9 +1,11 @@
 """Rule-based review gate: the findings form, the ledger and the PR verdict.
 
-add FILE                              record one reviewer's findings form (JSON)
-resolve ID fixed --check PATH[::NAME] --mechanism M
+add FILE --head SHA                   record one reviewer's findings form (JSON) for the commit it saw
+resolve ID fixed --check PATH::NAME --mechanism M
 resolve ID rejected --reason TEXT     close a finding; fixed ones must name the check
 correct TEXT                          record a human correction as an open High
+route [--finding ID]                  builder model: changed paths on stdin vs .agent/sensitive-paths,
+                                      or a finding the builder already failed twice -> opus, else sonnet
 verdict --head SHA [--checks F] [--body F] [--root D] [--write]
                                       ready (0) | changes (1) | blocked (2); usage error 3
 
@@ -18,129 +20,15 @@ import re
 import sys
 from pathlib import Path
 
-RATINGS = ("Critical", "High", "Medium", "Low")
-BLOCKING = {"Critical", "High", "Medium"}
-REVIEWERS = {"quality": "Q", "security": "S", "combined": "C"}
-MECHANISMS = ("type", "lint", "banned-pattern", "test", "check-step", "prose")
-DEFAULT_REQUIRED = ("lint", "types", "boundaries", "tests", "secrets", "deps-audit", "dead-code", "complexity", "size", "no-new-comments")
-MAX_ROUNDS = 3
-MAX_FINDINGS = 50
-MAX_TEXT = 2000
-MAX_PATH = 300
-MAX_REVIEW_BYTES = 256 * 1024
-MAX_FILE_BYTES = 1024 * 1024
-MIN_EVIDENCE = 15
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import review_ledger as led
+
 START = "<!-- review-gate:start -->"
 END = "<!-- review-gate:end -->"
 VERDICT_TEXT = {"ready": "ready for you", "changes": "needs changes", "blocked": "blocked"}
 EXIT = {"ready": 0, "changes": 1, "blocked": 2}
 HEADING = re.compile(r"^\s*#{1,6}\s+(.*)$")
-
-
-def empty_ledger() -> dict:
-    return {"reviews": [], "findings": []}
-
-
-def safe_path(value: object, field: str) -> str:
-    if not isinstance(value, str) or not value or len(value) > MAX_PATH:
-        raise ValueError(f"{field}: a relative path of 1 to {MAX_PATH} characters")
-    if value.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", value) or ".." in Path(value).parts:
-        raise ValueError(f"{field}: {value!r} must be a path inside the repo")
-    if any(ch in value for ch in "\0\n\r"):
-        raise ValueError(f"{field}: no control characters")
-    return value
-
-
-def text(value: object, field: str, required: bool = True) -> str:
-    if value is None and not required:
-        return ""
-    if not isinstance(value, str) or len(value) > MAX_TEXT or (required and not value.strip()):
-        raise ValueError(f"{field}: text of 1 to {MAX_TEXT} characters")
-    return value.strip()
-
-
-def parse_finding(raw: object) -> dict | None:
-    if not isinstance(raw, dict):
-        raise ValueError("each finding must be an object")
-    rating = raw.get("rating")
-    if rating not in RATINGS:
-        raise ValueError(f"rating must be one of {', '.join(RATINGS)}")
-    line = raw.get("line")
-    if not isinstance(line, int) or isinstance(line, bool) or not 1 <= line <= 10**6:
-        raise ValueError("line must be a whole number from 1")
-    item = {
-        "rating": rating,
-        "file": safe_path(raw.get("file"), "file"),
-        "line": line,
-        "problem": text(raw.get("problem"), "problem"),
-        "evidence": text(raw.get("evidence"), "evidence", required=False),
-        "failing_test": text(raw.get("failing_test"), "failing_test", required=False),
-    }
-    if len(item["evidence"]) < MIN_EVIDENCE and not item["failing_test"]:
-        return None
-    return item
-
-
-def add(ledger: dict, raw_text: str) -> list[str]:
-    if len(raw_text.encode("utf-8")) > MAX_REVIEW_BYTES:
-        raise ValueError(f"findings form is over {MAX_REVIEW_BYTES} bytes")
-    try:
-        doc = json.loads(raw_text)
-    except json.JSONDecodeError as err:
-        raise ValueError(f"findings form is not JSON: {err}") from None
-    if not isinstance(doc, dict):
-        raise ValueError("findings form must be an object with reviewer, round, findings")
-    reviewer, round_, raw = doc.get("reviewer"), doc.get("round"), doc.get("findings")
-    if reviewer not in REVIEWERS:
-        raise ValueError(f"reviewer must be one of {', '.join(REVIEWERS)}")
-    if not isinstance(round_, int) or isinstance(round_, bool) or not 1 <= round_ <= MAX_ROUNDS:
-        raise ValueError(f"round must be 1 to {MAX_ROUNDS}")
-    if not isinstance(raw, list) or len(raw) > MAX_FINDINGS:
-        raise ValueError(f"findings must be a list of at most {MAX_FINDINGS}")
-    if any(r["reviewer"] == reviewer and r["round"] == round_ for r in ledger["reviews"]):
-        raise ValueError(f"{reviewer} round {round_} is already recorded; a new round needs a fresh reviewer")
-    parsed = [parse_finding(item) for item in raw]
-    dropped = [f"dropped {i + 1}: no evidence (give {MIN_EVIDENCE}+ characters or a failing_test)" for i, f in enumerate(parsed) if f is None]
-    kept = [f for f in parsed if f is not None]
-    prefix = REVIEWERS[reviewer]
-    for n, item in enumerate(kept, 1):
-        item.update(id=f"{prefix}{round_}-{n}", reviewer=reviewer, round=round_, status="open")
-        ledger["findings"].append(item)
-    ledger["reviews"].append({"reviewer": reviewer, "round": round_})
-    return dropped
-
-
-def find(ledger: dict, fid: str) -> dict:
-    for item in ledger["findings"]:
-        if item["id"] == fid:
-            return item
-    raise ValueError(f"no finding {fid}")
-
-
-def resolve(ledger: dict, fid: str, status: str, check: str | None = None, mechanism: str | None = None, reason: str | None = None) -> None:
-    item = find(ledger, fid)
-    if status == "rejected":
-        item.update(status="rejected", reason=text(reason, "reason"))
-        return
-    if status != "fixed":
-        raise ValueError("status must be fixed or rejected")
-    if mechanism not in MECHANISMS:
-        raise ValueError(f"--mechanism must be one of {', '.join(MECHANISMS)}")
-    if mechanism == "prose":
-        item.update(status="fixed", mechanism="prose", reason=text(reason, "reason (why no tool can check it)"))
-        return
-    if not check:
-        raise ValueError("a fixed finding names the check that stops it coming back: --check PATH[::NAME]")
-    safe_path(check.split("::", 1)[0], "check")
-    item.update(status="fixed", mechanism=mechanism, check=text(check, "check"))
-
-
-def correct(ledger: dict, words: str) -> None:
-    n = sum(1 for f in ledger["findings"] if f["reviewer"] == "human") + 1
-    ledger["findings"].append({
-        "id": f"H-{n}", "reviewer": "human", "round": 0, "rating": "High", "file": "", "line": 0,
-        "problem": text(words, "correction"), "evidence": "human correction", "failing_test": "", "status": "open",
-    })
+NO_OP = re.compile(r"^\s*(true|:|exit\s+0|echo\b.*|printf\b.*)\s*$|(\|\||;)\s*(true|:|exit\s+0)\s*$")
 
 
 def checks_steps(checks: str) -> tuple[list[str], list[str], dict[str, str]]:
@@ -159,6 +47,23 @@ def checks_steps(checks: str) -> tuple[list[str], list[str], dict[str, str]]:
 def missing_required(names: list[str], required: list[str] | tuple[str, ...]) -> list[str]:
     padded = [f"-{n}-" for n in names]
     return [r for r in required if not any(f"-{r}-" in p for p in padded)]
+
+
+def no_op_required(root: Path, required) -> list[str]:
+    path = root / ".agent/checks"
+    if not path.is_file():
+        return []
+    steps = {}
+    for line in led.read_capped(path).splitlines():
+        if line.strip() and not line.startswith("#") and ":" in line:
+            name, command = line.split(":", 1)
+            steps[name.strip()] = command
+    found = []
+    for r in required:
+        commands = [c for n, c in steps.items() if not missing_required([n], [r])]
+        if commands and all(NO_OP.search(c) for c in commands):
+            found.append(f"required check {r} does nothing in .agent/checks: give it a real command")
+    return found
 
 
 def check_problems(checks: str, head: str, required) -> list[str]:
@@ -193,64 +98,82 @@ def has_proof(body: str) -> bool:
     return False
 
 
-def check_exists(check: str, root: Path) -> bool:
+def check_exists(check: str, mechanism: str, root: Path) -> bool:
     path, _, name = check.partition("::")
     target = (root / path).resolve()
-    if root.resolve() not in target.parents or not target.is_file() or target.stat().st_size > MAX_FILE_BYTES:
+    if not name or root.resolve() not in target.parents or not target.is_file() or target.stat().st_size > led.MAX_FILE_BYTES:
         return False
-    return not name or name in target.read_text(encoding="utf-8", errors="replace")
+    body = target.read_text(encoding="utf-8", errors="replace")
+    if mechanism == "check-step":
+        return path == ".agent/checks" and any(line.split(":", 1)[0].strip() == name for line in body.splitlines() if ":" in line)
+    if mechanism == "banned-pattern" and path != ".agent/banned-patterns.tsv":
+        return False
+    if mechanism == "test" and not re.search(r"(^|[/._-])(tests?|spec)([/._-]|$)", path.lower()):
+        return False
+    return name in body
 
 
-def review_problems(ledger: dict, root: Path) -> tuple[list[str], bool]:
-    reviewers = {r["reviewer"] for r in ledger["reviews"]}
-    problems = []
+def review_problems(ledger: dict, root: Path, head: str) -> tuple[list[str], bool]:
+    reviews = ledger["reviews"]
+    reviewers = {r["reviewer"] for r in reviews}
+    problems, stuck = [], False
     if "combined" not in reviewers:
         problems += [f"no {name} review recorded" for name in ("quality", "security") if name not in reviewers]
-    last = max((r["round"] for r in ledger["reviews"]), default=0)
-    open_blocking = [f for f in ledger["findings"] if f["status"] == "open" and f["rating"] in BLOCKING]
+    latest = max(reviews, key=lambda r: r["seq"], default=None)
+    if latest and latest.get("head") != head:
+        problems.append("the newest review saw another commit: review the diff up to HEAD")
+    last = max((r["round"] for r in reviews), default=0)
+    open_blocking = [f for f in ledger["findings"] if f["status"] == "open" and f["rating"] in led.BLOCKING]
     problems += [f"open {f['rating']}: {f['id']}" for f in open_blocking]
+    stuck = bool(open_blocking) and last >= led.MAX_ROUNDS
     for f in ledger["findings"]:
-        if f["status"] == "fixed" and f.get("mechanism") != "prose" and not check_exists(f.get("check", ""), root):
-            problems.append(f"{f['id']} is fixed but its check {f.get('check')!r} is not in the repo")
-    for f in ledger["findings"]:
-        if f["status"] != "fixed" or f["rating"] not in BLOCKING or f["reviewer"] == "human" or f["round"] >= MAX_ROUNDS:
+        if f["status"] == "fixed" and f.get("mechanism") != "prose" and not check_exists(f.get("check", ""), f.get("mechanism", ""), root):
+            problems.append(f"{f['id']} is fixed but its check {f.get('check')!r} is not a real {f.get('mechanism')} in the repo")
+        if f["status"] == "open" or f["rating"] not in led.BLOCKING:
             continue
-        if not any(r["reviewer"] == f["reviewer"] and r["round"] > f["round"] for r in ledger["reviews"]):
-            problems.append(f"{f['id']} fix needs a fresh {f['reviewer']} review in round {f['round'] + 1}")
-    stuck = bool(open_blocking) and last >= MAX_ROUNDS
+        kinds = set(led.REVIEWERS) if f["reviewer"] == "human" else {f["reviewer"], "combined"}
+        if any(r["reviewer"] in kinds and r["seq"] > f.get("closed_seq", 0) for r in reviews):
+            continue
+        if last >= led.MAX_ROUNDS:
+            stuck = True
+            problems.append(f"{f['id']} was closed after the last round: the human reviews it")
+        else:
+            problems.append(f"{f['id']} was closed: a fresh {'reviewer' if f['reviewer'] == 'human' else f['reviewer']} review must confirm it")
     return problems, stuck
 
 
 def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path) -> tuple[str, list[str]]:
-    reasons, stuck = review_problems(ledger, root)
-    reasons = check_problems(checks, head, required) + reasons
+    reasons, stuck = review_problems(ledger, root, head)
+    reasons = check_problems(checks, head, required) + no_op_required(root, required) + reasons
     if not has_proof(body):
         reasons.append("no proof in the PR body's Evidence section")
     if stuck:
-        return "blocked", reasons + [f"still open after {MAX_ROUNDS} rounds: keep the PR draft and ask the human"]
+        return "blocked", reasons + [f"still open after {led.MAX_ROUNDS} rounds: keep the PR draft and ask the human"]
     return ("changes" if reasons else "ready"), reasons
 
 
 def clean(value: str, limit: int = 120) -> str:
-    value = re.sub(r"[<>|`\r\n]+", " ", value)
-    return value[:limit].strip()
+    value = re.sub(r"[<>|`\r\n]+", " ", value)[:limit].strip()
+    return f"`{value}`" if value else ""
 
 
 def scorecard(verdict: str, reasons: list[str], ledger: dict, checks: str) -> str:
     ok, failed, _ = checks_steps(checks)
     rounds = max((r["round"] for r in ledger["reviews"]), default=0)
     counts = []
-    for rating in RATINGS:
+    for rating in led.RATINGS:
         items = [f for f in ledger["findings"] if f["rating"] == rating]
         counts.append(f"{sum(f['status'] == 'open' for f in items)} open / {sum(f['status'] == 'fixed' for f in items)} fixed")
     lines = [START, f"### Review gate: {VERDICT_TEXT[verdict]}", "",
              "| Checks | Critical | High | Medium | Low | Rounds |", "| --- | --- | --- | --- | --- | --- |",
-             f"| {len(ok)} ok, {len(failed)} failed | " + " | ".join(counts) + f" | {rounds} of {MAX_ROUNDS} |", ""]
+             f"| {len(ok)} ok, {len(failed)} failed | " + " | ".join(counts) + f" | {rounds} of {led.MAX_ROUNDS} |", "",
+             f"Reviewers: {led.REVIEWER_MODEL}. Builder: {led.BUILDER_MODEL}, {led.ESCALATED_MODEL} for sensitive paths and for a finding fixed {led.ESCALATE_AFTER} times.", ""]
     lines += [f"- {clean(r)}" for r in reasons]
     for f in ledger["findings"]:
-        where = f"{clean(f['file'], 80)}:{f['line']} " if f["file"] else ""
+        where = f"{clean(f['file'] + ':' + str(f['line']), 80)} " if f["file"] else ""
         how = f"check {clean(f.get('check', ''), 80)} ({f['mechanism']})" if f["status"] == "fixed" and f.get("check") else clean(f.get("reason", ""), 80)
-        lines.append(f"- {f['id']} {f['rating']} {f['status']}: {where}{clean(f['problem'])}" + (f" -> {how}" if how else ""))
+        model = f" ({led.route_finding(ledger, f['id'])} builder)" if f["status"] == "open" else ""
+        lines.append(f"- {f['id']} {f['rating']} {f['status']}{model}: {where}{clean(f['problem'])}" + (f" -> {how}" if how else ""))
     lines.append(END)
     return "\n".join(lines) + "\n"
 
@@ -260,26 +183,6 @@ def write_block(body: str, card: str) -> str:
     if pattern.search(body):
         return pattern.sub(lambda _m: card, body, count=1)
     return body.rstrip("\n") + "\n\n" + card
-
-
-def read_capped(path: Path) -> str:
-    if not path.is_file():
-        return ""
-    if path.stat().st_size > MAX_FILE_BYTES:
-        raise ValueError(f"{path} is over {MAX_FILE_BYTES} bytes")
-    return path.read_text(encoding="utf-8", errors="replace")
-
-
-def load(path: Path) -> dict:
-    data = read_capped(path)
-    return json.loads(data) if data else empty_ledger()
-
-
-def required_checks(root: Path) -> list[str]:
-    path = root / ".agent/required-checks"
-    if not path.is_file():
-        return list(DEFAULT_REQUIRED)
-    return [s.strip() for s in read_capped(path).splitlines() if s.strip() and not s.startswith("#")]
 
 
 def option(args: list[str], name: str) -> str | None:
@@ -298,8 +201,8 @@ def run(argv: list[str], ledger_path: Path) -> int:
         root = Path(option(args, "--root") or ".")
         checks_path = Path(option(args, "--checks") or root / os.environ.get("AGENT_EVIDENCE_DIR", ".agent/evidence") / "checks.md")
         body_path = Path(option(args, "--body") or root / ".agent/evidence/pr.md")
-        ledger, checks, body = load(ledger_path), read_capped(checks_path), read_capped(body_path)
-        verdict, reasons = decide(ledger, checks, head, required_checks(root), body, root)
+        ledger, checks, body = led.load(ledger_path), led.read_capped(checks_path), led.read_capped(body_path)
+        verdict, reasons = decide(ledger, checks, head, led.globs(root, ".agent/required-checks", led.DEFAULT_REQUIRED), body, root)
         card = scorecard(verdict, reasons, ledger, checks)
         if "--write" in args:
             body_path.write_text(write_block(body, card), encoding="utf-8")
@@ -307,14 +210,19 @@ def run(argv: list[str], ledger_path: Path) -> int:
         for reason in reasons:
             print(f"- {reason}")
         return EXIT[verdict]
-    ledger = load(ledger_path)
-    if command == "add" and len(args) == 1:
-        for note in add(ledger, read_capped(Path(args[0]))):
+    ledger = led.load(ledger_path)
+    if command == "route":
+        fid = option(args, "--finding")
+        paths = re.split(r"[\0\n]", sys.stdin.read()) if fid is None else []
+        print(led.route_finding(ledger, fid) if fid else led.route_paths([p for p in paths if p], led.globs(Path("."), ".agent/sensitive-paths", led.DEFAULT_SENSITIVE)))
+        return 0
+    if command == "add" and len(args) == 3:
+        for note in led.add(ledger, led.read_capped(Path(args[0])), option(args, "--head") or ""):
             print(note)
     elif command == "resolve" and len(args) >= 2:
-        resolve(ledger, args[0], args[1], option(args, "--check"), option(args, "--mechanism"), option(args, "--reason"))
+        led.resolve(ledger, args[0], args[1], option(args, "--check"), option(args, "--mechanism"), option(args, "--reason"))
     elif command == "correct" and len(args) == 1:
-        correct(ledger, args[0])
+        led.correct(ledger, args[0])
     else:
         raise ValueError("unknown command")
     ledger_path.parent.mkdir(parents=True, exist_ok=True)
@@ -329,7 +237,7 @@ def main(argv: list[str], ledger_path: Path | None = None) -> int:
         return 3
     try:
         return run(argv, path)
-    except (ValueError, json.JSONDecodeError) as err:
+    except (ValueError, OSError) as err:
         print(f"review_gate: {err}", file=sys.stderr)
         return 3
 

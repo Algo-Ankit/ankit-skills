@@ -130,21 +130,24 @@ Let agents ship PRs overnight on a small token budget, modeled on Lauren Tan's l
 
 ```mermaid
 flowchart TD
-    T[You write a ticket] --> B["Owner agent: criteria, edge cases, failing tests, code<br/>L1 design · L3 tests"]
-    B --> C{"agent-check<br/>L2: lint, types, boundaries, complexity, size,<br/>dead code, no new comments, secrets, deps audit, tests"}
+    T[You write a ticket] --> RT{"review_gate.py route<br/>sensitive path?"}
+    RT -- no --> B["Owner agent on Sonnet<br/>criteria, edge cases, failing tests, code<br/>L1 design, L3 tests"]
+    RT -- money, auth, data --> BO["Owner agent on Opus"]
+    BO --> C
+    B --> C{"agent-check on HEAD<br/>L2: lint, types, boundaries, complexity, size,<br/>dead code, no new comments, secrets, deps audit, tests"}
     C -- red --> B
-    C -- green --> R["Fresh reviewers each round: quality + security<br/>L5 review, fixed findings form"]
-    R --> A["review_gate.py add<br/>drops findings with no evidence"]
-    A --> F["Owner fixes Critical, High, Medium test-first<br/>each fix lands as a check: L2/L3, AGENTS.md only for judgment (L4)"]
-    F --> V{"review_gate.py verdict<br/>green on HEAD + required checks + no open C/H/M<br/>+ fixes re-reviewed + checks exist + proof"}
+    C -- green --> R["Fresh Opus reviewers each round: quality + security<br/>fixed form: rating, file:line, evidence, fix, failing test<br/>L5 review"]
+    R --> A["review_gate.py add<br/>refuses no fix, drops no evidence"]
+    A --> F["Builder applies each Critical, High, Medium fix test-first<br/>and lands a check: L2/L3, AGENTS.md only for judgment (L4)<br/>a fix reopened twice moves to Opus"]
+    F --> V{"review_gate.py verdict<br/>green on HEAD, required checks real, no open C/H/M,<br/>closed ones confirmed by a fresh reviewer, checks exist, proof"}
     V -- needs changes, rounds left --> R
     V -- blocked after 3 rounds --> H[Draft PR asks you]
     V -- ready for you --> P["Draft PR with proof and scorecard<br/>L5 human review"]
     P --> M[You merge]
-    M -. your correction .-> X["review_gate.py correct<br/>becomes a check"] -.-> C
+    M -. your correction .-> X["review_gate.py correct<br/>only you can drop it"] -.-> F
 ```
 
-Layers: L1 code design, L2 static checks, L3 tests and runtime proof, L4 written rules, L5 review. Every PR body gets a scorecard (checks, findings by rating, rounds, verdict) written by `review_gate.py verdict --write`.
+Layers: L1 code design, L2 static checks, L3 tests and runtime proof, L4 written rules, L5 review. Every PR body gets a scorecard (checks, findings by rating, rounds, models, verdict) written by `review_gate.py verdict --write`. Scripts do the deciding for free; Opus is spent on review and on the hard parts of the build.
 
 How it all fits, and the human's part: [`OPERATING_MODEL.md`](OPERATING_MODEL.md). Layers and token rules: [`docs/agent-env/README.md`](docs/agent-env/README.md). Setup: [`docs/agent-env/SETUP.md`](docs/agent-env/SETUP.md). Personal pattern: [`ENGINEERING_PRINCIPLES.md`](ENGINEERING_PRINCIPLES.md).
 

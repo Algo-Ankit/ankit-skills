@@ -1,0 +1,20 @@
+# review_gate.py route sends the build to the large model when a changed path matches a line here.
+# Globs are matched case-insensitively against the whole path; * crosses folders. Add your money, auth and data paths.
+*auth*
+*login*
+*session*
+*token*
+*secret*
+*crypto*
+*payment*
+*billing*
+*invoice*
+*money*
+*price*
+*wallet*
+*ledger*
+*migration*
+*.sql
+*schema*
+*permission*
+*security*
