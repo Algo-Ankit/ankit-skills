@@ -21,7 +21,9 @@ DEFAULT_EXEMPT = ("*.md", "docs/*", "LICENSE", ".gitignore", ".agent/*", ".claud
                   ".github/workflows/agent-*", ".github/actions/agent-setup/*",
                   ".github/pull_request_template.md", ".github/copilot-instructions.md")
 TENANT_LINE = re.compile(r"^- Tenant key:\s*(.*)$", re.MULTILINE)
-LIST_KEYS = ("roles", "route_files", "guard_files", "public_routes", "cross_tenant_routes", "exempt")
+LIST_KEYS = ("roles", "route_files", "guard_files", "public_routes", "cross_tenant_routes", "exempt", "test_files")
+DEFAULT_TEST_FILES = ("*test*", "*spec*")
+DEFAULT_ROUTE_HINT = r"\.\w+\s*\(\s*[`'\"]/"
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
 
 
@@ -67,6 +69,8 @@ def load_profile(root: Path) -> dict:
         raise ValueError(f"{PROFILE_FILE} must be a JSON object")
     profile = {key: text_list(raw.get(key, []), key) for key in LIST_KEYS}
     profile["exempt"] = profile["exempt"] or list(DEFAULT_EXEMPT)
+    profile["test_files"] = profile["test_files"] or list(DEFAULT_TEST_FILES)
+    profile["route_hint"] = raw.get("route_hint", DEFAULT_ROUTE_HINT)
     profile["api"] = raw.get("api")
     profile["anonymous_role"] = raw.get("anonymous_role")
     profile["route_pattern"] = raw.get("route_pattern")
@@ -114,7 +118,16 @@ def changed_paths(root: Path, base: str) -> list[str]:
     start = merge_base(root, base)
     paths = git(root, "diff", "-z", "--name-only", "--no-renames", start, "--").split("\0")
     paths += git(root, "ls-files", "-z", "--others", "--exclude-standard").split("\0")
-    return sorted({p for p in paths if p and (root / p).is_file()})
+    return sorted({p for p in paths if p})
+
+
+def deleted(root: Path, paths: list[str]) -> list[str]:
+    return [p for p in paths if not (root / p).exists()]
+
+
+def covers(path: str, surface: str) -> bool:
+    folder = surface.rstrip("/")
+    return matches(path, [surface]) or path.lower().startswith(folder.lower() + "/")
 
 
 def branch_name(root: Path, explicit: str | None) -> str:

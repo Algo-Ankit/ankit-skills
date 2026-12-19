@@ -30,6 +30,7 @@ THREAT_ID = re.compile(r"^T\d{1,3}$")
 OTHER_TENANT = "other-tenant"
 SENSITIVE_FILE = ".agent/sensitive-paths"
 TEXT_FIELDS = ("what", "mitigation")
+COMMENT = re.compile(r"^\s*(?:#|//|/\*|\*|--|<!--)")
 
 
 def threat_path(branch: str) -> str:
@@ -50,7 +51,14 @@ def strings(value: object, field: str, problems: list[str]) -> list[str]:
     return [text(v, f"each {field} entry", problems) for v in value]
 
 
-def test_problems(root: Path, tid: str, ref: str) -> list[str]:
+def declares(source: str, name: str) -> bool:
+    quoted = re.compile(r"[`'\"]" + re.escape(name) + r"[`'\"]")
+    named = re.compile(r"\b(?:def|func|fn|function|test)\s+" + re.escape(name) + r"\b")
+    code = [line for line in source.splitlines() if not COMMENT.match(line)]
+    return any(quoted.search(line) or named.search(line) for line in code)
+
+
+def test_problems(root: Path, tid: str, ref: str, profile: dict) -> list[str]:
     rel, sep, name = ref.partition("::")
     target = sp.inside(root, rel)
     if not sep or not name.strip():
@@ -59,12 +67,14 @@ def test_problems(root: Path, tid: str, ref: str) -> list[str]:
         return [f"{tid}: test path {rel} must stay inside the repo"]
     if not target.is_file():
         return [f"{tid}: test file {rel} does not exist"]
-    if name not in sp.read_capped(target, MAX_TEST_BYTES):
-        return [f"{tid}: test '{name}' is not in {rel}"]
+    if sp.matches(rel, profile["exempt"]) or not sp.matches(rel, profile["test_files"]):
+        return [f"{tid}: {rel} is not a test file (test_files in {sp.PROFILE_FILE})"]
+    if not declares(sp.read_capped(target, MAX_TEST_BYTES), name):
+        return [f"{tid}: no test named '{name}' in {rel}"]
     return []
 
 
-def threat_problems(root: Path, items: object, actors: list[str]) -> list[str]:
+def threat_problems(root: Path, items: object, actors: list[str], profile: dict | None) -> list[str]:
     if not isinstance(items, list) or not items or len(items) > MAX_THREATS:
         return [f"threats must be a list of 1 to {MAX_THREATS} items"]
     problems: list[str] = []
@@ -89,7 +99,8 @@ def threat_problems(root: Path, items: object, actors: list[str]) -> list[str]:
         if has_test == has_accepted:
             problems.append(f"{tid}: give exactly one of test or accepted")
         elif has_test:
-            problems += test_problems(root, tid, text(item["test"], f"{tid} test", problems))
+            ref = text(item["test"], f"{tid} test", problems)
+            problems += test_problems(root, tid, ref, profile) if profile else []
         else:
             text(item["accepted"], f"{tid} accepted reason", problems)
     return problems
@@ -101,7 +112,7 @@ def coverage_problems(root: Path, doc: dict, changed: list[str], profile: dict, 
     globs = profile["route_files"] + profile["guard_files"] + read_sensitive(root)
     named = [s for s in surfaces if s.strip("*/")]
     problems += [f"{p} is a sensitive, route or guard file outside the threat model's surfaces"
-                 for p in changed if sp.matches(p, globs) and not sp.matches(p, named)]
+                 for p in changed if sp.matches(p, globs) and not any(sp.covers(p, s) for s in named)]
     actors = doc.get("actors", []) if isinstance(doc.get("actors"), list) else []
     needed = profile["roles"] + ([OTHER_TENANT] if tenant else [])
     problems += [f"actors must include {role!r}" for role in needed if role not in actors]
@@ -118,14 +129,29 @@ def read_sensitive(root: Path) -> list[str]:
     return [s.strip() for s in sp.read_capped(path, MAX_BYTES).splitlines() if s.strip() and not s.startswith("#")]
 
 
+def shape_problems(doc: dict) -> list[str]:
+    problems: list[str] = []
+    for field in ("ticket", "summary"):
+        text(doc.get(field), field, problems)
+    strings(doc.get("assets"), "assets", problems)
+    actors = strings(doc.get("actors"), "actors", problems)
+    return problems + threat_problems(Path("."), doc.get("threats"), actors, None)
+
+
 def order_problems(root: Path, base: str, rel: str, exempt: list[str]) -> list[str]:
     start = sp.merge_base(root, base)
-    for commit in sp.git(root, "rev-list", "--reverse", "--no-merges", f"{start}..HEAD").split():
-        files = sp.git(root, "diff-tree", "-z", "--no-commit-id", "--name-only", "-r", "--no-renames", commit).split("\0")
-        if any(f and not sp.matches(f, exempt) for f in files):
-            if rel not in sp.git(root, "ls-tree", "-z", "--name-only", commit, "--", rel).split("\0"):
-                return [f"{rel} must be committed before any code: commit {commit[:12]} changes code without it"]
-            return []
+    for commit in sp.git(root, "rev-list", "--reverse", f"{start}..HEAD").split():
+        files = sp.git(root, "diff-tree", "-z", "--cc", "--no-commit-id", "--name-only", "-r", "--no-renames", commit).split("\0")
+        if not any(f and not sp.matches(f, exempt) for f in files):
+            continue
+        late = f"{rel} must be committed before any code: commit {commit[:12]} changes code"
+        try:
+            doc = json.loads(sp.git(root, "show", f"{commit}:{rel}")[:MAX_BYTES])
+        except (ValueError, json.JSONDecodeError):
+            return [f"{late} without it"]
+        if not isinstance(doc, dict) or shape_problems(doc):
+            return [f"{late} while the threat model there is still incomplete"]
+        return []
     return []
 
 
@@ -166,7 +192,7 @@ def check(root: Path, base: str | None, branch: str | None) -> list[str]:
     actors = strings(doc.get("actors"), "actors", problems)
     if "surfaces" in doc:
         strings(doc.get("surfaces"), "surfaces", problems)
-    problems += threat_problems(root, doc.get("threats"), actors)
+    problems += threat_problems(root, doc.get("threats"), actors, profile)
     problems += coverage_problems(root, doc, code, profile, tenant)
     try:
         problems += order_problems(root, base, rel, profile["exempt"])

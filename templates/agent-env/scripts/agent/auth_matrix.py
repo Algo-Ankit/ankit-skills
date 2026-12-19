@@ -56,14 +56,32 @@ def route_pattern(profile: dict) -> re.Pattern:
     return pattern
 
 
-def routes_in(root: Path, rel: str, pattern: re.Pattern) -> set[str]:
-    found = set()
-    for hit in pattern.finditer(sp.read_capped(root / rel, MAX_ROUTE_FILE_BYTES)):
+def routes_in(root: Path, rel: str, pattern: re.Pattern, hint: re.Pattern) -> set[str]:
+    source = sp.read_capped(root / rel, MAX_ROUTE_FILE_BYTES)
+    found, spans = set(), []
+    for hit in pattern.finditer(source):
         method = hit.group("method").upper()
         if method not in METHODS:
             raise ValueError(f"{rel}: route method {method!r} is not an HTTP method")
         found.add(f"{method} {hit.group('path')}")
+        spans.append(hit.span())
+    for hit in hint.finditer(source):
+        if not any(start <= hit.start() < end for start, end in spans):
+            line = source.count("\n", 0, hit.start()) + 1
+            raise ValueError(f"{rel}:{line} looks like a route that route_pattern in {sp.PROFILE_FILE} misses: widen the pattern")
+    if not found:
+        raise ValueError(f"{rel} is a changed route file, but route_pattern finds no route in it")
     return found
+
+
+def hint_pattern(profile: dict) -> re.Pattern:
+    raw = profile["route_hint"]
+    if not isinstance(raw, str) or not raw or len(raw) > sp.MAX_TEXT:
+        raise ValueError(f"{sp.PROFILE_FILE}: route_hint must be a regex")
+    try:
+        return re.compile(raw)
+    except re.error as error:
+        raise ValueError(f"{sp.PROFILE_FILE}: route_hint is not a valid regex: {error}") from None
 
 
 def deny_rules(profile: dict) -> list[dict]:
@@ -88,18 +106,17 @@ def scope(root: Path, base: str | None) -> tuple[dict, list[str]]:
         return context, []
     if not profile["roles"] or not profile["route_files"]:
         raise ValueError(f"{sp.PROFILE_FILE}: api is true, so roles and route_files must be filled in")
-    pattern = route_pattern(profile)
+    pattern, hint = route_pattern(profile), hint_pattern(profile)
     deny_rules(profile)
     tracked = [p for p in sp.git(root, "ls-files", "-z").split("\0") if p and (root / p).is_file()]
     route_files = [p for p in tracked if sp.matches(p, profile["route_files"])]
     if not route_files:
         raise ValueError(f"{sp.PROFILE_FILE}: route_files match no file in the repo")
     changed = sp.changed_paths(root, sp.resolve_base(root, base))
-    if any(sp.matches(p, profile["guard_files"]) for p in changed):
-        in_scope = route_files
-    else:
-        in_scope = [p for p in changed if sp.matches(p, profile["route_files"])]
-    return context, sorted(set().union(*(routes_in(root, p, pattern) for p in in_scope)))
+    gone = sp.deleted(root, changed)
+    widen = any(sp.matches(p, profile["guard_files"]) for p in changed) or any(sp.matches(p, profile["route_files"]) for p in gone)
+    in_scope = route_files if widen else [p for p in changed if p not in gone and sp.matches(p, profile["route_files"])]
+    return context, sorted(set().union(*(routes_in(root, p, pattern, hint) for p in in_scope)))
 
 
 def read_rows(path: Path, roles: list[str]) -> tuple[list[dict], list[str]]:
@@ -128,8 +145,8 @@ def read_rows(path: Path, roles: list[str]) -> tuple[list[dict], list[str]]:
 
 def forced_deny(route: str, role: str, tenant: str, profile: dict) -> str | None:
     method, _, path = route.partition(" ")
-    if tenant == "other" and route not in profile["cross_tenant_routes"]:
-        return "another tenant must be denied unless the route is in cross_tenant_routes"
+    if tenant == "other" and route not in profile["cross_tenant_routes"] + profile["public_routes"]:
+        return "another tenant must be denied unless the route is in cross_tenant_routes or public_routes"
     if role == profile["anonymous_role"] and route not in profile["public_routes"]:
         return "anonymous must be denied unless the route is in public_routes"
     for rule in profile["deny"]:

@@ -181,6 +181,39 @@ class AuthMatrixTests(unittest.TestCase):
         self.addCleanup(repo.close)
         self.assertIn("method", " ".join(matrix.verify(repo.root, "main")[0]))
 
+    def test_deleted_guard_scopes_every_route(self):
+        self.repo.git("rm", "-q", "src/guards/auth.ts")
+        self.repo.commit("drop guard")
+        self.assertEqual(matrix.scope(self.repo.root, "main")[1], ["GET /catalog"] + STOCK)
+
+    def test_deleted_route_file_scopes_every_route(self):
+        self.repo.git("rm", "-q", "src/catalog.routes.ts")
+        self.repo.commit("drop catalog")
+        self.assertEqual(matrix.scope(self.repo.root, "main")[1], STOCK)
+
+    def test_route_like_line_the_pattern_misses_fails(self):
+        for line in ("router.route('/stock/wipe').post(h)", "router.delete(`/stock/purge`, h)", "r.post('/stock/x', h)"):
+            with self.subTest(line=line):
+                self.repo.write("src/stock.routes.ts", f"router.get('/stock', h)\n{line}\n")
+                self.assertIn("route_pattern", " ".join(self.verify()))
+
+    def test_changed_route_file_with_no_routes_fails(self):
+        self.repo.write("src/stock.routes.ts", "export {}\n")
+        self.repo.commit("empty")
+        self.assertIn("no route", " ".join(self.verify()))
+
+    def test_public_route_may_allow_other_tenant(self):
+        self.repo.write("src/catalog.routes.ts", "router.get('/catalog', h)\nrouter.get('/health', h)\n")
+        head = self.repo.commit("health")
+        items = rows(head, ["GET /catalog"])
+        for role in ROLES:
+            for tenant in ("own", "other"):
+                verdict = "allow" if role != "anonymous" or tenant == "own" else "deny"
+                items.append({"commit": head, "route": "GET /health", "role": role, "tenant": tenant,
+                              "expect": verdict, "got": verdict, "test": "health is public"})
+        self.results(items)
+        self.assertEqual(self.verify(), [])
+
     def test_run_deletes_stale_results_and_passes_head(self):
         head = self.change_stock()
         self.results(rows(head, STOCK))
