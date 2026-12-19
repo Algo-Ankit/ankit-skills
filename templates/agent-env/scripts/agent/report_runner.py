@@ -35,8 +35,7 @@ def report_command(template: str, changed: dict) -> list[str]:
     argv = shlex.split(template)
     if not any("{mutate}" in token for token in argv):
         raise ProfileError("report-command must contain {mutate}, the changed line ranges")
-    spans = ",".join(f"{path}:{a}-{b}" if changed[path] else path
-                     for path in sorted(changed) for a, b in (line_ranges(changed[path]) or [(0, 0)]))
+    spans = ",".join(",".join(f"{path}:{a}-{b}" for a, b in line_ranges(changed[path])) or path for path in sorted(changed))
     return [token.replace("{mutate}", spans) for token in argv]
 
 

@@ -170,6 +170,15 @@ class RoundOneFixes(unittest.TestCase):
         self.assertEqual([(m.line, m.original) for m in mutants.sites("a.ts", text) if m.operator == "equality"], [(3, "==")])
         self.assertEqual([(m.line, m.original) for m in mutants.sites("a.ts", "x = a / b / c == d\n") if m.operator == "equality"], [(1, "==")])
 
+    def test_regex_edges(self):
+        self.assertEqual([m.line for m in mutants.sites("a.ts", "const r = /abc\nif (a == b) go();\n") if m.operator == "equality"], [2])
+        self.assertEqual([m for m in mutants.sites("a.ts", "const r = /[/]=== /;\n") if m.operator == "equality"], [])
+        self.assertEqual([m.original for m in mutants.sites("a.ts", "x = b == c / d\n") if m.operator == "equality"], ["=="])
+        self.assertEqual([m.original for m in mutants.sites("a.ts", "if (a == b) r = /x/;\n") if m.operator == "equality"], ["=="])
+
+    def test_balanced(self):
+        self.assertEqual([mutants.balanced(c) for c in ("f(a[1])", ")(", "(]", "((", "")], [True, False, False, False, True])
+
     def test_conditions_are_negated(self):
         found = {(m.operator, m.replacement) for m in mutants.sites("a.py", "    if user.can_edit(doc):\n")}
         self.assertIn(("condition", "not (user.can_edit(doc))"), found)

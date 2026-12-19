@@ -384,6 +384,7 @@ class RoundOneFixes(Repo):
         ok, lines = ts.mutate(ts.parse_config(PROFILE), self.root, self.base)
         self.assertFalse(ok)
         self.assertEqual(lines[0], "FAIL .agent/mutation-accepted: src/gone.py has 0 lines `x = 1`, needs exactly 1: remove or update the entry")
+        self.assertFalse(any("accepted as equivalent" in line for line in lines), lines)
 
     def test_boundaries_need_a_real_reference(self):
         cfg = ts.parse_config(PROFILE)

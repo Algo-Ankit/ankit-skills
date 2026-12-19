@@ -38,20 +38,16 @@ SHOWN = 40
 MAX_FILE_BYTES = 2_000_000
 
 
+def hunks(diff: str) -> list[tuple[int, int]]:
+    return [(int(m.group(1)), int(m.group(2) or 1)) for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.M)]
+
+
 def parse_hunks(diff: str) -> set[int]:
-    lines: set[int] = set()
-    for match in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.M):
-        start, count = int(match.group(1)), int(match.group(2) or 1)
-        lines.update(range(start, start + count))
-    return lines
+    return {n for start, count in hunks(diff) for n in range(start, start + count)}
 
 
 def near_lines(diff: str, radius: int = NEAR) -> set[int]:
-    lines: set[int] = set()
-    for match in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.M):
-        start, count = int(match.group(1)), int(match.group(2) or 1)
-        lines.update(range(max(1, start - radius), start + max(count, 1) + radius))
-    return lines
+    return {n for start, count in hunks(diff) for n in range(max(1, start - radius), start + max(count, 1) + radius)}
 
 
 def drop_accepted(pool: list, texts: dict, accepted: set) -> tuple[list, list[str]]:
@@ -150,7 +146,6 @@ def resolve_base(explicit: str | None, root: Path) -> str:
 
 
 def changed_lines(base: str, root: Path) -> dict:
-
     changed = {}
     for path in filter(None, git("diff", *PLAIN, "-z", "--name-only", "--diff-filter=d", base, "--", root=root).split("\0")):
         changed[path] = parse_hunks(git("diff", *PLAIN, "-U0", base, "--", path, root=root))
@@ -182,7 +177,7 @@ def mutate(cfg: Config, root: Path, base: str) -> tuple[bool, list[str]]:
     for path, text in texts.items():
         planted = [m for m in mutants.sites(path, text) if m.line in changed[path]]
         if not planted and matches(path, cfg.invariant) and mutants.has_code(path, text):
-            near = near_lines(git("diff", *PLAIN, "-U0", base, "--", path, root=root)) or set(range(1, text.count("\n") + 2))
+            near = near_lines(git("diff", *PLAIN, "-U0", base, "--", path, root=root))
             planted = [m for m in mutants.sites(path, text) if m.line in near]
             notes.append(f"{clean(path, 80)}: invariant changed with no mutable changed line, so the lines around the change were mutated")
             if not planted:
