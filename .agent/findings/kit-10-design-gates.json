@@ -1,5 +1,5 @@
 {
- "seq": 2,
+ "seq": 18,
  "reviews": [
   {
    "reviewer": "quality",
@@ -27,7 +27,10 @@
    "id": "Q1-1",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_1_s1_3_regex_literals_do_not_hide_a_function",
+   "closed_seq": 3
   },
   {
    "rating": "High",
@@ -41,7 +44,10 @@
    "id": "Q1-2",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_2_framework_entry_points_are_not_dead",
+   "closed_seq": 4
   },
   {
    "rating": "Medium",
@@ -55,7 +61,10 @@
    "id": "Q1-3",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_3_go_header_with_init_counts_nesting",
+   "closed_seq": 5
   },
   {
    "rating": "Medium",
@@ -69,7 +78,10 @@
    "id": "Q1-4",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_4_s1_4_same_named_methods_get_their_own_keys",
+   "closed_seq": 6
   },
   {
    "rating": "Medium",
@@ -83,7 +95,10 @@
    "id": "Q1-5",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_5_s1_5_paid_down_debt_must_lower_its_line",
+   "closed_seq": 7
   },
   {
    "rating": "Medium",
@@ -97,7 +112,10 @@
    "id": "Q1-6",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_6_new_limits_file_compared_with_the_defaults",
+   "closed_seq": 8
   },
   {
    "rating": "Medium",
@@ -111,7 +129,10 @@
    "id": "Q1-7",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_7_s1_1_nested_build_and_vendor_folders_are_measured",
+   "closed_seq": 9
   },
   {
    "rating": "Medium",
@@ -125,7 +146,10 @@
    "id": "Q1-8",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_8_ts_js_suffix_and_alias_and_python_src_layout_resolve",
+   "closed_seq": 10
   },
   {
    "rating": "Medium",
@@ -139,7 +163,10 @@
    "id": "Q1-9",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_9_type_only_imports_are_not_cycles",
+   "closed_seq": 11
   },
   {
    "rating": "Medium",
@@ -153,7 +180,10 @@
    "id": "Q1-10",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_10_deep_python_expression_is_a_parse_problem_not_a_crash",
+   "closed_seq": 12
   },
   {
    "rating": "High",
@@ -167,7 +197,10 @@
    "id": "S1-1",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_7_s1_1_nested_build_and_vendor_folders_are_measured",
+   "closed_seq": 13
   },
   {
    "rating": "High",
@@ -181,7 +214,10 @@
    "id": "S1-2",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_s1_2_non_utf8_source_is_measured_and_oversize_fails",
+   "closed_seq": 14
   },
   {
    "rating": "Medium",
@@ -195,7 +231,10 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_s1_3_unbalanced_braces_fail_closed",
+   "closed_seq": 15
   },
   {
    "rating": "Medium",
@@ -209,7 +248,10 @@
    "id": "S1-4",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_4_repeated_names_in_a_file_are_numbered",
+   "closed_seq": 16
   },
   {
    "rating": "Medium",
@@ -223,7 +265,10 @@
    "id": "S1-5",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q1_5_s1_5_paid_down_debt_must_lower_its_line",
+   "closed_seq": 17
   },
   {
    "rating": "Medium",
@@ -237,7 +282,10 @@
    "id": "S1-6",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_s1_6_adversarial_files_finish_fast",
+   "closed_seq": 18
   }
  ]
 }
