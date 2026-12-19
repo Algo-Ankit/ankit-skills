@@ -49,7 +49,9 @@ CALL = {
     "js": (re.compile(r"^\s*((?:await\s+)?[A-Za-z_$][\w.$]*\(.*\);)\s*$"), "void 0;"),
 }
 PAIRS = {"(": ")", "[": "]", "{": "}"}
-REGEX_BEFORE = set("(,=:[!&|?{};+-*%<>~^") | {""}
+REGEX_BEFORE = set("(,=:[!&|?{};+-*%~^")
+CONTINUES = re.compile(r"(\\|[-+*/%&|^,=<>]|\b(?:and|or|not|in))$")
+SKIP_CONDITION = re.compile(r";|:=|\binstanceof\b|^\s*let\b")
 
 
 @dataclass(frozen=True)
@@ -94,7 +96,9 @@ def supported(path: str) -> bool:
 
 def regex_end(row: str, i: int) -> int | None:
     before = row[:i].rstrip()
-    if before[-1:] not in REGEX_BEFORE and not re.search(r"\b(?:return|typeof|case)$", before):
+    if not before or before.endswith(("++", "--")):
+        return None
+    if before[-1] not in REGEX_BEFORE and not re.search(r"\b(?:return|typeof|case)$", before):
         return None
     j, in_class = i + 1, False
     while j < len(row):
@@ -116,6 +120,7 @@ def code_spans(text: str, lang: str) -> list[list[tuple[int, int]]]:
     quotes = ("'", '"') if lang == "python" else ("'", '"', "`")
     spans: list[list[tuple[int, int]]] = []
     closer: str | None = None
+    interpolated = False
     for row in text.split("\n"):
         line_spans: list[tuple[int, int]] = []
         start, i = 0, 0
@@ -123,6 +128,14 @@ def code_spans(text: str, lang: str) -> list[list[tuple[int, int]]]:
             if closer is not None:
                 if row[i] == "\\" and closer != "*/":
                     i += 2
+                    continue
+                if interpolated and lang == "python" and row.startswith(("{{", "}}"), i):
+                    i += 2
+                    continue
+                inner = interpolation(row, i, lang) if interpolated else None
+                if inner is not None:
+                    line_spans.append(inner)
+                    i = inner[1] + 1
                     continue
                 if row.startswith(closer, i):
                     i += len(closer)
@@ -141,6 +154,7 @@ def code_spans(text: str, lang: str) -> list[list[tuple[int, int]]]:
             if opener:
                 line_spans.append((start, i))
                 closer = opener[1]
+                interpolated = opener[0] == "`" or (lang == "python" and "f" in re.sub(r".*?(\w*)$", r"\1", row[:i]).lower())
                 i += len(opener[0])
                 continue
             i += 1
@@ -148,8 +162,19 @@ def code_spans(text: str, lang: str) -> list[list[tuple[int, int]]]:
             line_spans.append((start, i))
         elif closer in ("'", '"'):
             closer = None
-        spans.append([(a, b) for a, b in line_spans if b > a])
+        spans.append(line_spans)
     return spans
+
+
+def interpolation(row: str, i: int, lang: str) -> tuple[int, int] | None:
+    if row[i] != "{" or (lang != "python" and row[i - 1:i] != "$"):
+        return None
+    depth = 0
+    for j in range(i, len(row)):
+        depth += {"{": 1, "}": -1}.get(row[j], 0)
+        if depth == 0:
+            return i + 1, j
+    return None
 
 
 def block_opener(row: str, i: int, lang: str, quotes: tuple[str, ...]) -> tuple[str, str] | None:
@@ -218,6 +243,8 @@ def line_mutants(path: str, number: int, row: str, spans, lang: str) -> list[Mut
         if not match or (operator == "return" and match.group(group) in NO_RETURN_VALUE):
             continue
         value = match.group(group)
+        if CONTINUES.search(value.rstrip()) or (operator == "condition" and SKIP_CONDITION.search(value)):
+            continue
         keyword = len(code) - len(code.lstrip())
         if balanced(value) and inside(spans, keyword, keyword + 1):
             replacement = template.format(value) if "{}" in template else template

@@ -17,7 +17,10 @@ test-command: <fill in>
 
 source: src/*
 test: tests/*
+test: test/*
+test: */__tests__/*
 test: *.test.*
+test: *.spec.*
 test: *_test.*
 test: test_*.py
 test: */test_*.py

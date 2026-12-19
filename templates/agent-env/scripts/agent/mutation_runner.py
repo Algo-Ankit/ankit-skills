@@ -15,7 +15,7 @@ import subprocess
 import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -35,7 +35,7 @@ class Result:
 
 
 def git(*args: str, root: Path) -> str:
-    return subprocess.run(["git", "-c", "core.quotePath=false", *args], cwd=root, check=True,
+    return subprocess.run(["git", "--literal-pathspecs", "-c", "core.quotePath=false", *args], cwd=root, check=True,
                           capture_output=True, text=True).stdout
 
 
@@ -47,9 +47,10 @@ def run_shell(command: str | list[str], cwd: Path, timeout: float) -> tuple[int 
         try:
             code = proc.wait(timeout=max(timeout, 0.1))
         except subprocess.TimeoutExpired:
-            os.killpg(proc.pid, signal.SIGKILL)
-            proc.wait()
             code = None
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
         out.seek(0)
         return code, out.read()[-4000:].decode("utf-8", "replace")
 
@@ -71,7 +72,7 @@ def workspace(root: Path, share):
 
 
 def write_stamped(target: Path, text: str, stamp: float) -> float:
-    target.write_text(text, encoding="utf-8")
+    target.write_bytes(text.encode("utf-8"))
     os.utime(target, (stamp, stamp))
     return stamp + 2
 
@@ -81,6 +82,18 @@ def command_for(cfg: Config, path: str) -> str:
         if matches(path, (glob,)):
             return command
     return cfg.test_command
+
+
+def canary(command: str, ws: Path, paths: list, texts: dict, limit: float) -> None:
+    for path in paths:
+        write_stamped(ws / path, texts[path] + "\n", time.time())
+        try:
+            code, tail = run_shell(command, ws, limit)
+        finally:
+            write_stamped(ws / path, texts[path], time.time() + 1)
+        if code != 0:
+            raise ProfileError(f"tests fail when only a blank line is added to {path}, so they check the source text, "
+                               f"not behaviour, and mutation results would mean nothing ({command}):\n{tail[-800:]}")
 
 
 def run_builtin(cfg: Config, chosen: list, texts: dict, root: Path, now=time.monotonic) -> list:
@@ -97,6 +110,7 @@ def run_builtin(cfg: Config, chosen: list, texts: dict, root: Path, now=time.mon
             if code != 0:
                 raise ProfileError(f"tests fail with no mutant planted, in a clean copy of the repo ({command}):\n{tail[-1500:]}")
             limits[command] = max(MIN_MUTANT_SECONDS, 4 * (now() - start))
+            canary(command, spaces[0], sorted({m.path for m in chosen if command_for(cfg, m.path) == command}), texts, limits[command])
 
         def run_chunk(ws: Path, chunk: list) -> list:
             out, stamp = [], time.time()

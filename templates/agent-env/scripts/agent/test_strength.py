@@ -38,16 +38,20 @@ SHOWN = 40
 MAX_FILE_BYTES = 2_000_000
 
 
-def hunks(diff: str) -> list[tuple[int, int]]:
-    return [(int(m.group(1)), int(m.group(2) or 1)) for m in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.M)]
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.M)
+
+
+def hunks(diff: str) -> list[tuple[int, int, int]]:
+    return [(int(m.group(2)), int(m.group(3) or 1), int(m.group(1) or 1)) for m in HUNK.finditer(diff)]
 
 
 def parse_hunks(diff: str) -> set[int]:
-    return {n for start, count in hunks(diff) for n in range(start, start + count)}
+    return {n for start, count, _ in hunks(diff) for n in range(start, start + count)}
 
 
-def near_lines(diff: str, radius: int = NEAR) -> set[int]:
-    return {n for start, count in hunks(diff) for n in range(max(1, start - radius), start + max(count, 1) + radius)}
+def near_lines(diff: str, radius: int = NEAR, shrinking: bool = False) -> set[int]:
+    return {n for start, count, removed in hunks(diff) if removed > count or not shrinking
+            for n in range(max(1, start - radius), start + max(count, 1) + radius)}
 
 
 def drop_accepted(pool: list, texts: dict, accepted: set) -> tuple[list, list[str]]:
@@ -57,11 +61,13 @@ def drop_accepted(pool: list, texts: dict, accepted: set) -> tuple[list, list[st
         if rows.count(before) != 1:
             problems.append(f"FAIL .agent/mutation-accepted: {clean(path, 80)} has {rows.count(before)} lines `{clean(before, 60)}`, "
                             "needs exactly 1: remove or update the entry")
+    paths = {path for path, _, _ in accepted}
+    rows = {path: texts[path].split("\n") for path in paths if path in texts}
     kept = []
     for m in pool:
-        before = texts[m.path].split("\n")[m.line - 1].strip()
-        after = m.apply(texts[m.path]).split("\n")[m.line - 1].strip()
-        if (m.path, before, after) not in accepted:
+        row = rows[m.path][m.line - 1] if m.path in rows else ""
+        after = (row[: m.column] + m.replacement + row[m.column + len(m.original):]).strip()
+        if (m.path, row.strip(), after) not in accepted:
             kept.append(m)
     return kept, problems
 
@@ -108,14 +114,15 @@ def read_source(root: Path, rel: str) -> str:
     path = inside_root(root, rel)
     if path.stat().st_size > MAX_FILE_BYTES:
         raise ProfileError(f"{clean(rel)} is over {MAX_FILE_BYTES} bytes")
-    return path.read_text(encoding="utf-8")
+    return path.read_bytes().decode("utf-8")
 
 
 def names_module(text: str, name: str, test_path: str) -> bool:
     if re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", PurePosixPath(test_path).stem):
         return True
-    word = re.compile(rf"\b{re.escape(name)}\b")
-    return any(word.search(row) and not COMMENT_LINE.match(row) for row in text.split("\n"))
+    n = re.escape(name)
+    reference = re.compile(rf"\b(?:import|from|require|use|include)\b.*\b{n}\b|[\"'/.]{n}(?:\.\w+)?[\"'/]")
+    return any(reference.search(row) and not COMMENT_LINE.match(row) for row in text.split("\n"))
 
 
 def missing_property_tests(changed: list, cfg: Config, tests: dict) -> list[str]:
@@ -163,23 +170,46 @@ def targets(cfg: Config, changed: dict) -> dict:
             if matches(p, cfg.invariant) or (lines and matches(p, source) and not matches(p, cfg.test))}
 
 
+def compiling(path: str, text: str) -> list:
+    found = mutants.sites(path, text)
+    if mutants.language(path) != "python":
+        return found
+    try:
+        compile(text, path, "exec")
+    except (SyntaxError, ValueError):
+        return found
+    ok = []
+    for m in found:
+        try:
+            compile(m.apply(text), path, "exec")
+            ok.append(m)
+        except (SyntaxError, ValueError):
+            continue
+    return ok
+
+
 def mutate(cfg: Config, root: Path, base: str) -> tuple[bool, list[str]]:
     cfg.require_runner()
     if not cfg.stated("invariant"):
         raise ProfileError("list key invariants in .agent/test-strength (invariant: <glob>), or write invariant: none")
     changed = targets(cfg, changed_lines(base, root))
     if cfg.runner == "report":
-        return report_runner.run(cfg, root, changed, judge)
+        shrunk = {p for p in changed if matches(p, cfg.invariant)
+                  and near_lines(git("diff", *PLAIN, "-U0", base, "--", p, root=root), shrinking=True)}
+        return report_runner.run(cfg, root, changed, judge, shrunk)
     problems = [f"FAIL invariant file {clean(p, 80)} has no builtin mutator: use runner: report"
                 for p in changed if matches(p, cfg.invariant) and not mutants.supported(p)]
     texts = {p: read_source(root, p) for p in changed if mutants.supported(p)}
     pool, notes = [], []
     for path, text in texts.items():
-        planted = [m for m in mutants.sites(path, text) if m.line in changed[path]]
-        if not planted and matches(path, cfg.invariant) and mutants.has_code(path, text):
-            near = near_lines(git("diff", *PLAIN, "-U0", base, "--", path, root=root))
-            planted = [m for m in mutants.sites(path, text) if m.line in near]
-            notes.append(f"{clean(path, 80)}: invariant changed with no mutable changed line, so the lines around the change were mutated")
+        planted = [m for m in compiling(path, text) if m.line in changed[path]]
+        if matches(path, cfg.invariant) and mutants.has_code(path, text):
+            diff = git("diff", *PLAIN, "-U0", base, "--", path, root=root)
+            near = near_lines(diff) if not planted else near_lines(diff, shrinking=True)
+            extra = [m for m in compiling(path, text) if m.line in near and m.line not in changed[path]]
+            if extra:
+                notes.append(f"{clean(path, 80)}: invariant lost or changed lines, so the lines around them were mutated too")
+            planted += extra
             if not planted:
                 problems.append(f"FAIL invariant file {clean(path, 80)} changed with nothing the gate can mutate: a human must check it")
         pool += planted

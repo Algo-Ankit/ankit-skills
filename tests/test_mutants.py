@@ -69,7 +69,7 @@ class CLikeSites(unittest.TestCase):
 
     def test_block_comment_and_template_string(self):
         text = "/* a == b\n   c && d */\nconst s = `x ${a == b}\ny`;\n"
-        self.assertEqual(changes("a.ts", text), [])
+        self.assertEqual(changes("a.ts", text), [(3, "==", "!=")])
 
     def test_line_comment(self):
         self.assertEqual(changes("a.go", "x := 1 // a == b\n"), [(1, "1", "0")])
@@ -143,11 +143,8 @@ class MutantProperties(unittest.TestCase):
             self.assertEqual(mutants.sites("p.ts", f'const x = "{inner}";\n'), [])
 
 
-if __name__ == "__main__":
-    unittest.main()
 
-
-class RoundOneFixes(unittest.TestCase):
+class LineAndScannerEdges(unittest.TestCase):
     def test_multiline_returns_get_no_return_mutant(self):
         for text in ("    return (\n        a\n    )\n", "    return {\n", "  return [a,\n", "    return f(a,\n"):
             with self.subTest(text=text):
@@ -203,3 +200,38 @@ class RoundOneFixes(unittest.TestCase):
         for text in ("    x = f(a)\n", "    return f(a)\n", "    f(a,\n"):
             with self.subTest(text=text):
                 self.assertEqual([m for m in mutants.sites("a.py", text) if m.operator == "call"], [])
+
+
+class Interpolation(unittest.TestCase):
+    def test_fstring_and_template_expressions_are_code(self):
+        self.assertEqual(changes("a.py", 'x = f"{a == b} {{c == d}}"\n'), [(1, "==", "!=")])
+        self.assertEqual(changes("a.py", 'x = "{a == b}"\n'), [])
+        self.assertEqual(changes("a.ts", "s = `${a && b} {c && d}`;\n"), [(1, "&&", "||")])
+
+
+class NoUncompilableLineMutants(unittest.TestCase):
+    def test_continued_returns_and_special_conditions_are_skipped(self):
+        for path, text in (("a.py", "    return a + \\\n        b\n"), ("a.py", "    return a and\n"),
+                           ("a.go", "if v, err := f(); err != nil {\n"), ("a.java", "if (o instanceof Foo f) {\n"),
+                           ("a.rs", "if let Some(x) = y {\n")):
+            with self.subTest(text=text):
+                self.assertEqual([m for m in mutants.sites(path, text) if m.operator in ("return", "condition")], [])
+
+
+class RegexContext(unittest.TestCase):
+    def test_division_and_jsx_are_not_regex(self):
+        self.assertEqual([m.original for m in mutants.sites("a.ts", "    / n > 100 && a !== 7;\n") if m.operator == "logic"], ["&&"])
+        self.assertEqual([m.original for m in mutants.sites("a.ts", "i++ / 2 && x / 3\n") if m.operator == "logic"], ["&&"])
+        self.assertEqual([m.original for m in mutants.sites("a.tsx", "const p = <p>x</p>; if (a === b) go();\n") if m.operator == "equality"], ["==="])
+
+    def test_regexes_between_code(self):
+        found = [m.original for m in mutants.sites("a.ts", "const r = /=/; if (a == b) go(); const s = /x/;\n") if m.operator == "equality"]
+        self.assertEqual(found, ["=="])
+
+    def test_return_before_a_trailing_comment(self):
+        self.assertEqual([m.apply('    return "a"# c\n') for m in mutants.sites("a.py", '    return "a"# c\n') if m.operator == "return"],
+                         ['    return None# c\n'])
+
+
+if __name__ == "__main__":
+    unittest.main()

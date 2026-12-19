@@ -254,7 +254,7 @@ class BoundariesAndMain(Repo):
     def test_boundaries(self):
         self.commit({"src/api/orders.py": "def parse(s):\n    return s\n", "tests/test_x.py": "import x\n"})
         os.symlink(self.root / "README.md", self.root / "tests/test_link.py")
-        self.write({"src/notes.py": "@given(x)\norders\n", "tests/test_big.py": "@given(x)\norders\n"})
+        self.write({"src/notes.py": "@given(x)\nimport orders\n", "tests/test_big.py": "@given(x)\nimport orders\n"})
         cfg = ts.parse_config(PROFILE)
         with mock.patch.object(ts, "MAX_FILE_BYTES", 5):
             ok, report = ts.boundaries(cfg, self.root, self.base)
@@ -317,11 +317,8 @@ class BoundariesAndMain(Repo):
         self.assertNotIn("more lines", out.getvalue())
 
 
-if __name__ == "__main__":
-    unittest.main()
 
-
-class RoundOneFixes(Repo):
+class FailsClosed(Repo):
     def test_gitattributes_cannot_hide_changes(self):
         self.commit({".gitattributes": "*.py -diff\n", "src/a.py": "x = 1\n"})
         self.assertEqual(ts.changed_lines(self.base, self.root)["src/a.py"], {1})
@@ -338,7 +335,8 @@ class RoundOneFixes(Repo):
         self.assertEqual((ok, lines[0][:32]), (False, "FAIL report-command exited 3: "))
         ok, lines = ts.mutate(ts.parse_config(base + f"report-command: {sys.executable} other.py {{mutate}}\n"), self.root, self.base)
         self.assertFalse(ok)
-        self.assertIn("no entry for changed file src/a.ts", lines[0])
+        self.assertEqual(lines[0], "FAIL the report has no entry for any changed file (src/a.ts): "
+                                   "check its paths are relative to the repo root")
 
     def test_report_runner_ignores_mutants_off_the_changed_lines(self):
         tool = ("import json, pathlib\npathlib.Path('r.json').write_text(json.dumps({'files': {'src/a.ts': {'mutants': ["
@@ -347,7 +345,7 @@ class RoundOneFixes(Repo):
         git(self.root, "add", "-A")
         git(self.root, "commit", "-qm", "a")
         head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True).stdout.strip()
-        self.write({"src/a.ts": "x\nb === c\n"})
+        self.write({"src/a.ts": "x\nb === c\n", "src/app.css": "p {}\n"})
         profile = f"runner: report\nreport-command: {sys.executable} tool.py {{mutate}}\nreport-file: r.json\ninvariant: none\nsource: src/*\n"
         self.assertEqual(ts.mutate(ts.parse_config(profile), self.root, head), (True, ["nothing to mutate on the changed lines"]))
 
@@ -383,7 +381,7 @@ class RoundOneFixes(Repo):
         profile = PROFILE.replace("invariant: none", "invariant: src/money/*").replace(GREP, "exit 0")
         ok, lines = ts.mutate(ts.parse_config(profile), self.root, head)
         self.assertFalse(ok)
-        self.assertIn("src/money/fee.py: invariant changed with no mutable changed line, so the lines around the change were mutated", lines)
+        self.assertIn("src/money/fee.py: invariant lost or changed lines, so the lines around them were mutated too", lines)
         self.write({"src/money/fee.py": "def fee(p):\n    p\n"})
         ok, lines = ts.mutate(ts.parse_config(profile), self.root, head)
         self.assertIn("FAIL invariant file src/money/fee.py changed with nothing the gate can mutate: a human must check it", lines)
@@ -408,3 +406,57 @@ class RoundOneFixes(Repo):
         done = subprocess.run([sys.executable, str(AGENT / "test_strength.py"), "--help"], capture_output=True, text=True)
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertIn("mutate", done.stdout)
+
+
+class RoundTwo(Repo):
+    def test_lone_carriage_returns_keep_git_line_numbers(self):
+        text = "y = 0  #\r    z = 0\nok = a > 1000\n"
+        self.write({"src/cr.py": text})
+        self.assertEqual(ts.read_source(self.root, "src/cr.py"), text)
+        ts.write_stamped(self.root / "src/cr.py", text, 1000.0)
+        self.assertEqual((self.root / "src/cr.py").read_bytes(), text.encode())
+        lines = ts.changed_lines(self.base, self.root)["src/cr.py"]
+        self.assertIn(2, lines)
+        self.assertEqual({m.line for m in ts.compiling("src/cr.py", text) if m.operator == "boundary"}, {2})
+
+    def test_a_trivial_edit_cannot_hide_a_deleted_guard(self):
+        old = "LIMIT = 10\n\ndef pay(user):\n    if not user.get(\"admin\"):\n        raise PermissionError\n    return LIMIT\n"
+        self.write({"src/money/pay.py": old})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "pay")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True).stdout.strip()
+        self.write({"src/money/pay.py": "LIMIT = 5 + 5\n\ndef pay(user):\n    return LIMIT\n"})
+        profile = PROFILE.replace("invariant: none", "invariant: src/money/*").replace(GREP, "exit 0")
+        ok, lines = ts.mutate(ts.parse_config(profile), self.root, head)
+        self.assertFalse(ok)
+        self.assertIn("src/money/pay.py: invariant lost or changed lines, so the lines around them were mutated too", lines)
+        self.assertTrue(any(line.startswith("survived src/money/pay.py:4: return") for line in lines), lines)
+
+    def test_a_mutant_runs_when_the_budget_left_equals_its_limit(self):
+        self.write({"src/age.py": AGE})
+        pool = [m for m in ts.mutants.sites("src/age.py", AGE) if m.operator == "boundary"]
+        ticks = iter([0, 0, 0, 0])
+        cfg = ts.parse_config(PROFILE + "jobs: 1\n")
+        results = ts.run_builtin(cfg, pool, {"src/age.py": AGE}, self.root, now=lambda: next(ticks, 298))
+        self.assertEqual([r.status for r in results], ["killed"])
+
+    def test_tests_that_read_the_source_text_are_refused(self):
+        self.write({"src/age.py": AGE, "golden.txt": AGE})
+        cfg = ts.parse_config(PROFILE.replace(GREP, "cmp -s src/age.py golden.txt"))
+        with self.assertRaisesRegex(ts.ProfileError, "blank line is added to src/age.py"):
+            ts.run_builtin(cfg, ts.mutants.sites("src/age.py", AGE), {"src/age.py": AGE}, self.root)
+
+    def test_leftover_processes_are_killed_after_a_normal_exit(self):
+        code, _ = ts.run_shell("(sleep 0.3; touch late) & exit 0", self.root, 5)
+        self.assertEqual(code, 0)
+        time.sleep(0.6)
+        self.assertFalse((self.root / "late").exists())
+
+    def test_names_that_look_like_pathspecs(self):
+        self.write({":fee.py": "x = 1\n"})
+        git(self.root, "add", "-A")
+        self.assertEqual(ts.changed_lines(self.base, self.root)[":fee.py"], {1})
+
+
+if __name__ == "__main__":
+    unittest.main()

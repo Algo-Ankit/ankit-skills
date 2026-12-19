@@ -220,9 +220,12 @@ class ReportRunner(unittest.TestCase):
             {"mutatorName": "X", "replacement": "y", "status": "Survived", "location": {"start": {"line": 40, "column": 1}}},
             {"mutatorName": "X", "replacement": "y", "status": "Timeout", "location": {"start": {"line": 4, "column": 9}}},
             {"mutatorName": "X", "replacement": "y", "status": "Ignored", "location": {"start": {"line": 3, "column": 9}}},
-            "junk"]}}}
+            {"mutatorName": "X", "replacement": "y", "status": "Pending", "location": {"start": {"line": 3, "column": 2}}}]}}}
         results = ts.parse_report(report, {"src/money/m.ts": {3, 4}}, cfg)
-        self.assertEqual(sorted((r.mutant.line, r.status) for r in results), [(3, "killed"), (3, "survived"), (4, "killed"), (4, "survived")])
+        self.assertEqual(sorted((r.mutant.line, r.status) for r in results), [(3, "killed"), (3, "not run"), (3, "survived"), (4, "killed"), (4, "survived")])
+        for junk in ("junk", {"status": "survived"}, {"status": None}):
+            with self.subTest(junk=junk), self.assertRaisesRegex(ts.ProfileError, "unknown status"):
+                ts.parse_report({"files": {"a.ts": {"mutants": [junk]}}}, {"a.ts": {1}}, cfg)
         self.assertTrue(all(r.invariant for r in results))
 
     def test_absolute_report_paths_are_made_relative(self):
@@ -303,6 +306,89 @@ class Evidence(unittest.TestCase):
         self.assertNotIn("\n", text)
         self.assertNotIn("\x1b", text)
         self.assertLessEqual(len(text), 160)
+
+
+class TemplateProfile(unittest.TestCase):
+    def test_template_profile_covers_common_test_files(self):
+        text = (AGENT.parent.parent / ".agent/test-strength").read_text().replace("<fill in>", "x")
+        cfg = ts.parse_config(text)
+        for path in ("src/a.spec.ts", "src/__tests__/a.ts", "src/a.test.js", "pkg/a_test.go", "tests/x.py", "pkg/test_x.py"):
+            with self.subTest(path=path):
+                self.assertTrue(ts.matches(path, cfg.test))
+        self.assertFalse(ts.matches("src/a.ts", cfg.test))
+
+
+class Fuzz(unittest.TestCase):
+    def test_profile_parser_only_raises_profile_errors(self):
+        rng = random.Random(21)
+        parts = ["runner", "test", "jobs", "threshold", "test-for", "invariant", ":", " = ", "none", "<fill in>", "999", "0",
+                 "\n", "#", " ", "src/*", "builtin", "report", "x", "\t", "-", "\u2028"]
+        for _ in range(500):
+            text = "".join(rng.choice(parts) for _ in range(rng.randint(0, 25)))
+            try:
+                cfg = ts.parse_config(text)
+            except ts.ProfileError:
+                continue
+            self.assertIn(cfg.runner, ("builtin", "report"))
+            self.assertTrue(0 <= cfg.threshold <= 100 and 1 <= cfg.jobs <= 64, text)
+
+    def test_accepted_parser_only_raises_profile_errors(self):
+        rng = random.Random(22)
+        for _ in range(500):
+            text = "".join(rng.choice(["a", "\t", "\n", "#", " ", "x = 1"]) for _ in range(rng.randint(0, 20)))
+            try:
+                entries = ts.parse_accepted(text)
+            except ts.ProfileError:
+                continue
+            self.assertTrue(all(len(e) == 3 for e in entries))
+
+    def test_report_reader_only_raises_profile_errors(self):
+        rng = random.Random(23)
+        leaves = [None, 1, "x", [], {}, "Killed", "Survived", {"line": 2}, {"start": {"line": 1}}]
+
+        def shape(depth):
+            if depth > 3 or rng.random() < 0.3:
+                return rng.choice(leaves)
+            keys = ["files", "mutants", "status", "location", "start", "line", "src/a.ts"]
+            return {rng.choice(keys): shape(depth + 1) for _ in range(rng.randint(0, 3))} if rng.random() < 0.7 \
+                else [shape(depth + 1) for _ in range(rng.randint(0, 3))]
+
+        cfg = ts.parse_config(PROFILE)
+        for _ in range(500):
+            data = shape(0)
+            try:
+                results = ts.parse_report(data, {"src/a.ts": {1, 2}}, cfg)
+            except ts.ProfileError:
+                continue
+            self.assertTrue(all(r.status in ("killed", "survived", "not run") for r in results))
+
+
+class ModuleReferences(unittest.TestCase):
+    def test_a_word_is_not_a_reference(self):
+        cfg = ts.parse_config(PROFILE.replace("boundary: src/api/*", "boundary: src/*"))
+        for text in ("const user = 1\nfc.assert(fc.property(fc.string(), s => s))\n", "@given(x)\ndef t(x):\n    'orders are later'\n"):
+            with self.subTest(text=text):
+                self.assertEqual(ts.missing_property_tests(["src/user.ts", "src/orders.py"], cfg, {"tests/t.py": text}),
+                                 ["src/user.ts", "src/orders.py"])
+        for text in ("import { parse } from '../src/user'\nfc.assert(\n", "from src.orders import parse\n@given(x)\n",
+                     'load("orders")\n@given(x)\n'):
+            with self.subTest(text=text):
+                self.assertEqual(ts.missing_property_tests(["src/user.ts", "src/orders.py"], cfg, {"tests/t.py": text}),
+                                 [p for p in ["src/user.ts", "src/orders.py"] if not ("user" in text and "user" in p or "orders" in text and "orders" in p)])
+
+
+class Compiling(unittest.TestCase):
+    def test_python_mutants_that_do_not_compile_are_dropped(self):
+        text = "p = (\n    str(a)\n)\nq = a == b\n"
+        self.assertEqual([(m.line, m.operator) for m in ts.compiling("a.py", text)], [(4, "equality")])
+        self.assertEqual(len(ts.compiling("a.py", "def (\n    f(a)\n")), len(ts.mutants.sites("a.py", "def (\n    f(a)\n")))
+        self.assertEqual(ts.compiling("a.ts", "f(a);\n"), ts.mutants.sites("a.ts", "f(a);\n"))
+
+
+class Hunks2(unittest.TestCase):
+    def test_shrinking_hunks_only(self):
+        self.assertEqual(ts.hunks("@@ -3,2 +3 @@\n@@ -9 +8,0 @@\n"), [(3, 1, 2), (8, 0, 1)])
+        self.assertEqual(ts.near_lines("@@ -3,2 +3 @@\n@@ -20 +20 @@\n", 1, shrinking=True), {2, 3, 4})
 
 
 if __name__ == "__main__":
