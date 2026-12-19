@@ -1,0 +1,4 @@
+title = "agent kit: gitleaks defaults"
+
+[extend]
+useDefault = true

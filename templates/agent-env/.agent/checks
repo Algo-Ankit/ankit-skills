@@ -4,6 +4,11 @@
 banned-patterns: git ls-files -z -co --exclude-standard | python3 scripts/agent/agent_guard.py banned --stdin
 no-new-comments: bash scripts/agent/new-comments.sh --exclude 'scripts/agent/*' --exclude '.claude/*'
 size: git ls-files -z -co --exclude-standard | python3 scripts/agent/agent_guard.py size --max-lines 400
+# Security (KIT-07). Needs the pinned scanners: bash scripts/agent/install-scanners.sh
+secrets: python3 scripts/agent/security_scan.py secrets
+sast: python3 scripts/agent/security_scan.py sast
+supply-chain: python3 scripts/agent/supply_chain.py
+deps-audit: python3 scripts/agent/security_scan.py audit
 # Fill in for your stack (the agent-env-setup skill does this). Keep these names.
 # lint: npx eslint . --max-warnings 0   (or: ruff check --quiet .)
 # complexity: npx eslint . --rule 'complexity: [error, 10]' --rule 'max-lines-per-function: [error, 60]' --rule 'max-params: [error, 4]'   (or: ruff check --select C901,PLR0913,PLR0915 .)
@@ -11,5 +16,3 @@ size: git ls-files -z -co --exclude-standard | python3 scripts/agent/agent_guard
 # boundaries: npx depcruise src --config .dependency-cruiser.cjs   (or: lint-imports)
 # dead-code: npx knip   (or: vulture . --min-confidence 80)
 # tests: npm test --silent   (or: pytest -q -x --no-header)
-# secrets: gitleaks detect --no-banner --redact
-# deps-audit: npm audit --audit-level=high   (or: pip-audit)

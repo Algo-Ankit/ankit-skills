@@ -35,6 +35,7 @@ The core idea: tokens spent on prose rules, whole-file reads and full logs are w
 - `templates/agent-env/`: files that land in your repo (`scripts/agent/`, `.agent/`, `.claude/`, `.github/`, `AGENTS.md`, `CLAUDE.md`).
 - `skills/`: `agent-loop` (start here), `agent-env-setup`, `write-intent`, `overnight-run`, `prove-it`, `evidence-review`, `correction-to-check`, `night-handoff`, `loop-retro`.
 - `scripts/install-agent-env.sh`: copies the kit into a repo without overwriting anything.
+- Security scans (secrets, Semgrep, CodeQL, dependency and supply-chain checks): [SECURITY-SCANS.md](SECURITY-SCANS.md).
 - Setup: [SETUP.md](SETUP.md). Personal pattern: [ENGINEERING_PRINCIPLES.md](../../ENGINEERING_PRINCIPLES.md).
 
 ## Sources

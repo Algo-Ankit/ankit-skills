@@ -1,0 +1,7 @@
+# One line per new dependency: ecosystem<TAB>name<TAB>reason. supply-chain
+# refuses a new package, module or third-party action without one.
+# Ecosystems: npm, pypi, go, actions (owner/repo), and no-lockfile (a manifest
+# path that may stay unlocked, such as a published library's pyproject.toml).
+# A reason says what it does that the code and current packages cannot.
+# Agent branches cannot change this folder: a human approves each line.
+actions	anthropics/claude-code-action	runs the review, fix, nightly and retro agents in the kit workflows

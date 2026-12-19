@@ -6,6 +6,9 @@ runs:
     - uses: actions/setup-python@v5
       with:
         python-version: "3.12"
+    - name: Install the security scanners (pinned, checksums verified)
+      run: bash scripts/agent/install-scanners.sh
+      shell: bash
     # Add your stack here, for example:
     # - uses: actions/setup-node@v4
     #   with:

@@ -1,0 +1,12 @@
+# Project rules: the checks only this codebase needs, such as every query
+# scoped by the tenant key in .agent/project.md, money kept as an integer, or
+# input parsed by the schema library at the boundary. Each correction an agent
+# needs twice becomes a rule here (correction-to-check). Example:
+#   - id: query-without-tenant
+#     languages: [typescript]
+#     severity: ERROR
+#     message: Scope every query by store_id.
+#     patterns:
+#       - pattern: $M.find({...})
+#       - pattern-not: $M.find({..., store_id: $S, ...})
+rules: []

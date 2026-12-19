@@ -5,6 +5,8 @@ types
 boundaries
 tests
 secrets
+sast
+supply-chain
 deps-audit
 dead-code
 complexity
