@@ -26,6 +26,8 @@ boundaries: python3 -c "import pathlib, sys; sys.exit('tests' in pathlib.Path('s
 complexity: python3 -m py_compile src/cart.py
 dead-code: python3 -m py_compile src/cart.py
 deps-audit: python3 -c "import pathlib, sys; sys.exit(pathlib.Path('requirements.txt').exists())"
+sast: python3 -m py_compile src/cart.py
+supply-chain: python3 -m py_compile src/cart.py
 tests: python3 -m unittest discover -s tests -q
 EOF
 mkdir -p src tests

@@ -1,0 +1,215 @@
+import importlib.util
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+AGENT = ROOT / "templates/agent-env/scripts/agent"
+SCRIPT = AGENT / "security_scan.py"
+KIT_TOOLS = [ROOT / ".agent/tools/bin", ROOT / ".agent/tools/venv/bin"]
+TOOL_PATH = os.pathsep.join([*map(str, KIT_TOOLS), os.environ.get("PATH", "")])
+TOKEN = "gh" + "p_" + "Zq8RkW2mXv7LpT4nYc9HbJd3FsAe6GuKoNi1"
+
+sys.path.insert(0, str(AGENT))
+SPEC = importlib.util.spec_from_file_location("security_scan", SCRIPT)
+scan = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(scan)
+import scan_base  # noqa: E402
+
+
+def has(name):
+    return shutil.which(name, path=TOOL_PATH) is not None
+
+
+def sh(cwd, *args):
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=True)
+
+
+class Repo:
+    def __init__(self, rules=True):
+        self.dir = Path(tempfile.mkdtemp())
+        sh(self.dir, "git", "init", "-q", "-b", "main")
+        sh(self.dir, "git", "config", "user.email", "t@example.com")
+        sh(self.dir, "git", "config", "user.name", "t")
+        if rules:
+            target = self.dir / ".agent/security/semgrep"
+            target.mkdir(parents=True)
+            shutil.copy(ROOT / "templates/agent-env/.agent/security/semgrep/kit-web.yml", target)
+
+    def write(self, path, text):
+        target = self.dir / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def commit(self, message="c"):
+        sh(self.dir, "git", "add", "-A")
+        sh(self.dir, "git", "commit", "-q", "--allow-empty", "-m", message)
+
+    def branch(self):
+        self.commit("base")
+        sh(self.dir, "git", "checkout", "-q", "-b", "feature")
+        return self
+
+    def run(self, *args, base="main", path=TOOL_PATH):
+        env = {**os.environ, "AGENT_BASE": base, "PATH": path}
+        return subprocess.run([sys.executable, str(SCRIPT), *args], cwd=self.dir, env=env, capture_output=True, text=True, check=False)
+
+
+class AddedLinesTests(unittest.TestCase):
+    def test_hunks_new_files_deletions_and_quoted_paths(self):
+        diff = (
+            "+++ b/a.py\n@@ -1,0 +2,3 @@\n"
+            "+++ /dev/null\n@@ -1,2 +0,0 @@\n"
+            '+++ "b/sp ace/\\303\\251.py"\n@@ -0,0 +1 @@\n'
+            "+++ b/b.py\n@@ -4 +4,0 @@\n"
+        )
+        self.assertEqual(scan_base.added_lines(diff), {"a.py": {2, 3, 4}, "sp ace/é.py": {1}, "b.py": set()})
+
+    def test_blocking_keeps_only_findings_on_added_lines(self):
+        results = [
+            {"path": "./a.py", "start": {"line": 2}, "end": {"line": 2}},
+            {"path": "./a.py", "start": {"line": 9}, "end": {"line": 9}},
+            {"path": "./b.py", "start": {"line": 1}, "end": {"line": 3}},
+        ]
+        keep, older = scan.blocking(results, {"a.py": {2}, "b.py": {3}})
+        self.assertEqual([(r["path"], r["start"]["line"]) for r in keep], [("a.py", 2), ("b.py", 1)])
+        self.assertEqual(older, 1)
+        self.assertEqual(len(scan.blocking(results, None)[0]), 3)
+
+
+class FailClosedTests(unittest.TestCase):
+    def test_missing_scanner_fails_with_install_hint(self):
+        repo = Repo().branch()
+        repo.write("a.py", "x = 1\n")
+        run = repo.run("sast", path="/usr/bin:/bin")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("semgrep is not installed. Run: bash scripts/agent/install-scanners.sh", run.stdout)
+
+    def test_missing_base_fails(self):
+        repo = Repo().branch()
+        run = repo.run("sast", base="nope")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("no base branch found", run.stdout)
+
+    def test_bad_usage(self):
+        self.assertEqual(Repo().run("audit", "--full").returncode, 2)
+        self.assertEqual(Repo().run("nope").returncode, 2)
+
+
+@unittest.skipUnless(has("semgrep"), "semgrep not installed: bash templates/agent-env/scripts/agent/install-scanners.sh")
+class SastTests(unittest.TestCase):
+    def test_new_risky_line_fails(self):
+        repo = Repo().branch()
+        repo.write("app.py", "import subprocess\nsubprocess.run(cmd, shell=True)\n")
+        run = repo.run("sast")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("app.py:2: py-shell-command", run.stdout)
+
+    def test_old_finding_on_untouched_line_does_not_block(self):
+        repo = Repo()
+        repo.write("app.py", "eval(x)\n")
+        repo.branch()
+        repo.write("app.py", "eval(x)\ny = 2\n")
+        repo.commit()
+        run = repo.run("sast")
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn("1 older finding(s)", run.stdout)
+        self.assertEqual(repo.run("sast", "--full").returncode, 1)
+
+    def test_no_rules_fails(self):
+        repo = Repo(rules=False).branch()
+        repo.write("a.py", "x = 1\n")
+        run = repo.run("sast")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("no Semgrep rules", run.stdout)
+
+    def test_broken_rule_fails_closed(self):
+        repo = Repo().branch()
+        repo.write(".agent/security/semgrep/project.yml", "rules:\n  - id: broken\n    pattern: (\n")
+        repo.write("a.py", "x = 1\n")
+        run = repo.run("sast")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("semgrep", run.stdout)
+
+
+@unittest.skipUnless(has("gitleaks"), "gitleaks not installed: bash templates/agent-env/scripts/agent/install-scanners.sh")
+class SecretsTests(unittest.TestCase):
+    def test_clean_branch_passes(self):
+        repo = Repo().branch()
+        repo.write("a.py", "x = 1\n")
+        repo.commit()
+        run = repo.run("secrets")
+        self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_secret_added_then_removed_in_branch_fails_and_is_redacted(self):
+        repo = Repo().branch()
+        repo.write("config.py", f'TOKEN = "{TOKEN}"\n')
+        repo.commit("add")
+        repo.write("config.py", "TOKEN = os.environ['TOKEN']\n")
+        repo.commit("remove")
+        run = repo.run("secrets")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("found a secret in commits", run.stdout)
+        self.assertNotIn(TOKEN, run.stdout + run.stderr)
+
+    def test_untracked_file_with_secret_fails(self):
+        repo = Repo().branch()
+        repo.write("new.env.example", f"GITHUB_TOKEN={TOKEN}\n")
+        run = repo.run("secrets")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("found a secret in uncommitted", run.stdout)
+
+    def test_secret_already_on_base_is_left_to_full_scan(self):
+        repo = Repo()
+        repo.write("old.py", f'T = "{TOKEN}"\n')
+        repo.branch()
+        self.assertEqual(repo.run("secrets").returncode, 0)
+        self.assertEqual(repo.run("secrets", "--full").returncode, 1)
+
+
+class AuditTests(unittest.TestCase):
+    def fake(self, repo, name, code):
+        repo.write(f".agent/tools/bin/{name}", f"#!/bin/sh\necho \"$0 $*\"\nexit {code}\n")
+        os.chmod(repo.dir / f".agent/tools/bin/{name}", 0o755)
+
+    def test_vulnerable_requirements_fail_and_clean_pass(self):
+        repo = Repo()
+        repo.write("requirements.txt", "requests==2.0.0\n")
+        repo.commit()
+        self.fake(repo, "pip-audit", 1)
+        run = repo.run("audit", path="/usr/bin:/bin")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("requirements.txt: pip-audit --strict", run.stdout)
+        self.fake(repo, "pip-audit", 0)
+        self.assertEqual(repo.run("audit", path="/usr/bin:/bin").returncode, 0)
+
+    def test_npm_audit_runs_in_the_lockfile_folder(self):
+        repo = Repo()
+        repo.write("web/package.json", "{}")
+        repo.write("web/package-lock.json", "{}")
+        repo.commit()
+        self.fake(repo, "npm", 0)
+        run = repo.run("audit", path="/usr/bin:/bin")
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn("web/package-lock.json: clean", run.stdout)
+
+    def test_lockfile_without_kit_audit_fails(self):
+        repo = Repo()
+        repo.write("uv.lock", "version = 1\n")
+        repo.commit()
+        run = repo.run("audit")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("uv.lock has no audit command in the kit", run.stdout)
+
+    def test_nothing_to_audit_passes(self):
+        repo = Repo()
+        repo.commit()
+        self.assertEqual(repo.run("audit").returncode, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()

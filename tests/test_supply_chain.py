@@ -1,0 +1,188 @@
+import os
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+SCRIPT = ROOT / "templates/agent-env/scripts/agent/supply_chain.py"
+SHA = "a" * 40
+
+
+def sh(cwd, *args):
+    return subprocess.run(args, cwd=cwd, capture_output=True, text=True, check=True)
+
+
+class Repo:
+    def __init__(self):
+        self.dir = Path(tempfile.mkdtemp())
+        sh(self.dir, "git", "init", "-q", "-b", "main")
+        sh(self.dir, "git", "config", "user.email", "t@example.com")
+        sh(self.dir, "git", "config", "user.name", "t")
+
+    def write(self, path, text):
+        target = self.dir / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text)
+
+    def commit(self, message="c"):
+        sh(self.dir, "git", "add", "-A")
+        sh(self.dir, "git", "commit", "-q", "--allow-empty", "-m", message)
+
+    def run(self, base="main"):
+        env = {**os.environ, "AGENT_BASE": base}
+        return subprocess.run(["python3", str(SCRIPT)], cwd=self.dir, env=env, capture_output=True, text=True, check=False)
+
+
+def npm_repo():
+    repo = Repo()
+    repo.write("package.json", '{"dependencies": {"zod": "^3.0.0"}}')
+    repo.write("package-lock.json", '{"lockfileVersion": 3}')
+    repo.commit("base")
+    sh(repo.dir, "git", "checkout", "-q", "-b", "feature")
+    return repo
+
+
+class SupplyChainTests(unittest.TestCase):
+    def test_clean_branch_passes(self):
+        run = npm_repo().run()
+        self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_new_npm_dependency_needs_a_reason(self):
+        repo = npm_repo()
+        repo.write("package.json", '{"dependencies": {"zod": "^3.0.0", "left-pad": "1.3.0"}}')
+        repo.write("package-lock.json", '{"lockfileVersion": 3, "x": 1}')
+        run = repo.run()
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("new npm dependency left-pad has no reason", run.stdout)
+
+    def test_reason_lets_it_in_and_is_printed(self):
+        repo = npm_repo()
+        repo.write("package.json", '{"dependencies": {"zod": "^3.0.0", "left-pad": "1.3.0"}}')
+        repo.write("package-lock.json", '{"lockfileVersion": 3, "x": 1}')
+        repo.write(".agent/security/dependency-reasons.tsv", "npm\tleft-pad\tpads invoice numbers for the bank file format\n")
+        run = repo.run()
+        self.assertEqual(run.returncode, 0, run.stdout)
+        self.assertIn("left-pad: pads invoice numbers", run.stdout)
+
+    def test_thin_reason_is_refused(self):
+        repo = npm_repo()
+        repo.write("package.json", '{"dependencies": {"zod": "^3.0.0", "left-pad": "1.3.0"}}')
+        repo.write("package-lock.json", '{"lockfileVersion": 3, "x": 1}')
+        repo.write(".agent/security/dependency-reasons.tsv", "npm\tleft-pad\tneeded\n")
+        run = repo.run()
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("too thin", run.stdout)
+
+    def test_manifest_change_without_lockfile_change_fails(self):
+        repo = npm_repo()
+        repo.write("package.json", '{"dependencies": {"zod": "^3.1.0"}}')
+        run = repo.run()
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("dependencies changed but package-lock.json did not", run.stdout)
+
+    def test_script_only_change_needs_no_lockfile_change(self):
+        repo = npm_repo()
+        repo.write("package.json", '{"scripts": {"t": "x"}, "dependencies": {"zod": "^3.0.0"}}')
+        run = repo.run()
+        self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_package_json_without_lockfile_fails(self):
+        repo = Repo()
+        repo.write("package.json", '{"dependencies": {"zod": "^3.0.0"}}')
+        repo.commit()
+        run = repo.run("HEAD")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("package.json: no lockfile", run.stdout)
+
+    def test_workspace_lockfile_at_root_counts(self):
+        repo = Repo()
+        repo.write("package.json", '{"workspaces": ["apps/*"]}')
+        repo.write("package-lock.json", "{}")
+        repo.write("apps/web/package.json", '{"dependencies": {"zod": "^3.0.0"}}')
+        repo.commit()
+        self.assertEqual(repo.run("HEAD").returncode, 0)
+
+    def test_unpinned_requirement_fails_and_pinned_with_hash_passes(self):
+        repo = Repo()
+        repo.write("requirements.txt", "requests>=2\n")
+        repo.commit()
+        run = repo.run("HEAD")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("'requests>=2' is not pinned", run.stdout)
+        repo.write("requirements.txt", "# web\nrequests==2.32.3 \\\n    --hash=sha256:abc\n-r base.txt\n")
+        repo.write("base.txt", "")
+        self.assertEqual(repo.run("HEAD").returncode, 0, repo.run("HEAD").stdout)
+
+    def test_new_python_dependency_name_is_normalised(self):
+        repo = Repo()
+        repo.write("requirements.txt", "requests==2.32.3\n")
+        repo.commit()
+        repo.write("requirements.txt", "requests==2.32.3\nPy_YAML==6.0.2\n")
+        repo.write(".agent/security/dependency-reasons.tsv", "pypi\tpy-yaml\treads the vendor price list format\n")
+        run = repo.run("HEAD")
+        self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_pyproject_without_lock_fails_unless_waived(self):
+        repo = Repo()
+        repo.write("pyproject.toml", '[project]\nname = "x"\ndependencies = ["httpx>=0.27"]\n')
+        repo.commit()
+        run = repo.run("HEAD")
+        self.assertIn("pyproject.toml: no lockfile", run.stdout)
+        repo.write(".agent/security/dependency-reasons.tsv", "no-lockfile\tpyproject.toml\ta published library, apps that use it pin versions\n")
+        self.assertEqual(repo.run("HEAD").returncode, 0)
+
+    def test_go_mod_needs_go_sum_and_reasons(self):
+        repo = Repo()
+        repo.write("go.mod", "module x\n")
+        repo.commit()
+        repo.write("go.mod", "module x\n\nrequire (\n\tgithub.com/go-chi/chi/v5 v5.1.0\n\tgolang.org/x/sys v0.1.0 // indirect\n)\n")
+        run = repo.run("HEAD")
+        self.assertIn("go.mod: no go.sum", run.stdout)
+        self.assertIn("new go dependency github.com/go-chi/chi/v5", run.stdout)
+        self.assertNotIn("golang.org/x/sys", run.stdout)
+
+    def test_new_third_party_action_must_be_pinned_and_explained(self):
+        repo = Repo()
+        repo.write(".github/workflows/ci.yml", "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n")
+        repo.commit()
+        repo.write(".github/workflows/ci.yml", "jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: evil/action@v1\n      - uses: ./local\n")
+        run = repo.run("HEAD")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("evil/action@v1 is not pinned", run.stdout)
+        self.assertIn("new actions dependency evil/action", run.stdout)
+        repo.write(".github/workflows/ci.yml", f"jobs:\n  a:\n    steps:\n      - uses: actions/checkout@v4\n      - uses: evil/action@{SHA}\n")
+        repo.write(".agent/security/dependency-reasons.tsv", "actions\tevil/action\tuploads coverage to the provider we pay for\n")
+        run = repo.run("HEAD")
+        self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_existing_unpinned_action_is_not_flagged(self):
+        repo = Repo()
+        repo.write(".github/workflows/ci.yml", "jobs:\n  a:\n    steps:\n      - uses: other/thing@v2\n")
+        repo.commit()
+        self.assertEqual(repo.run("HEAD").returncode, 0)
+
+    def test_missing_base_fails_loudly(self):
+        repo = Repo()
+        repo.commit()
+        run = repo.run("no-such-ref")
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("no base branch found", run.stdout)
+
+    def test_bad_reasons_line_is_reported(self):
+        repo = Repo()
+        repo.write(".agent/security/dependency-reasons.tsv", "npm left-pad because\n")
+        repo.commit()
+        run = repo.run("HEAD")
+        self.assertIn("use ecosystem<TAB>name<TAB>reason", run.stdout)
+
+    def test_invalid_package_json_fails_closed(self):
+        repo = npm_repo()
+        repo.write("package.json", "{not json")
+        run = repo.run()
+        self.assertEqual(run.returncode, 1)
+        self.assertIn("not valid JSON", run.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

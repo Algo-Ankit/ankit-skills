@@ -136,6 +136,12 @@ class ProtectedTests(unittest.TestCase):
         numstat = "".join(f"1\t0\t{p}\0" for p in paths + [".agent/feature-map.md"])
         self.assertEqual([p.split(":")[0] for p in flow.protected(numstat)], paths)
 
+    def test_security_config_and_secret_allowlist_are_protected(self):
+        paths = [".agent/security/dependency-reasons.tsv", ".agent/security/semgrep/project.yml",
+                 "pkg/.agent/security/gitleaks.toml", ".gitleaksignore", "pkg/.gitleaksignore"]
+        numstat = "".join(f"1\t0\t{p}\0" for p in paths + ["src/security_notes.md"])
+        self.assertEqual([p.split(":")[0] for p in flow.protected(numstat)], paths)
+
     def test_setup_step_is_protected(self):
         # .agent/setup runs before the agent with your environment.
         self.assertEqual(len(flow.protected("1\t0\t.agent/setup\0")), 1)

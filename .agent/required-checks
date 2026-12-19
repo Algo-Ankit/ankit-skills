@@ -1,5 +1,8 @@
 # review_gate.py needs a step named for each line before a PR here is ready.
 banned-patterns
+secrets
+sast
+supply-chain
 skills
 unit-tests
 shell

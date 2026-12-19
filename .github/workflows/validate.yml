@@ -29,6 +29,11 @@ jobs:
           echo "023070a287cd8cccd71515fedc843f1985bf96c436b7effaecce67290e7e0757  actionlint_1.7.7_linux_amd64.tar.gz" | sha256sum -c -
           tar -xzf actionlint_1.7.7_linux_amd64.tar.gz actionlint
           echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
+      - name: Install the security scanners
+        run: |
+          bash templates/agent-env/scripts/agent/install-scanners.sh
+          echo "$PWD/.agent/tools/bin" >> "$GITHUB_PATH"
+          echo "$PWD/.agent/tools/venv/bin" >> "$GITHUB_PATH"
       - name: Agent checks
         run: bash templates/agent-env/scripts/agent/agent-check.sh
       - name: Write job summary
