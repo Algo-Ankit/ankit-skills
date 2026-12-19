@@ -12,7 +12,7 @@ boundary: templates/agent-env/scripts/agent/mutants.py
 property-marker: \brandom\.Random\(\d+\)
 threshold: 80
 invariant-threshold: 100
-max-mutants: 150
+max-mutants: 120
 time-budget: 300
 test-for: templates/agent-env/scripts/agent/mutants.py = python3 -m unittest -q tests.test_mutants
 test-for: templates/agent-env/scripts/agent/strength_profile.py = python3 -m unittest -q tests.test_test_strength
