@@ -1,5 +1,5 @@
 {
- "seq": 11,
+ "seq": 13,
  "reviews": [
   {
    "reviewer": "quality",
@@ -12,6 +12,18 @@
    "round": 1,
    "head": "a6505cdfac681d2a9a50893fd03dfeabe2919851",
    "seq": 2
+  },
+  {
+   "reviewer": "quality",
+   "round": 2,
+   "head": "fde52b220e69a9684fc44e7952578981f389fb9c",
+   "seq": 12
+  },
+  {
+   "reviewer": "security",
+   "round": 2,
+   "head": "fde52b220e69a9684fc44e7952578981f389fb9c",
+   "seq": 13
   }
  ],
  "findings": [
@@ -44,10 +56,11 @@
    "id": "Q1-2",
    "reviewer": "quality",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_review_gate.py::test_plan_never_says_none_while_the_verdict_still_wants_a_review",
-   "closed_seq": 4
+   "closed_seq": 4,
+   "attempts": 1,
+   "reopened_seq": 12
   },
   {
    "rating": "Medium",
@@ -61,10 +74,11 @@
    "id": "Q1-3",
    "reviewer": "quality",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "check-step",
-   "check": ".agent/checks::e2e-gate",
-   "closed_seq": 5
+   "closed_seq": 5,
+   "attempts": 1,
+   "reopened_seq": 12
   },
   {
    "rating": "Medium",
@@ -167,6 +181,132 @@
    "mechanism": "test",
    "check": "tests/test_gate_workflow.py::test_a_push_to_main_re_judges_every_open_pr",
    "closed_seq": 11
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/ci-gate.sh",
+   "line": 89,
+   "problem": "The widening rule only diffs the newest pair of reviews, so one more lone checker on a tiny follow-up erases a widened fix",
+   "evidence": "Probe /tmp/k11q/probe2.sh (e2e prelude, sensitive-paths = src/payments/**): quality r1 finds a Medium in src/cart.py; the fix commit also adds new module src/orders.py; combined r2 -> ci-gate exit 1 'changed scope ... src/orders.py (outside the findings)' (correct). Then one in-scope line in src/cart.py, combined r3 -> ci-gate exit 0 'Verdict: ready for you'. src/orders.py was only ever seen by lone combined checkers, never by quality+security.",
+   "failing_test": "tests/e2e_gate.sh::a widened fix stays widened after a later lone checker (steps of /tmp/k11q/probe2.sh, expect ci-gate exit != 0 at step D)",
+   "fix": "Compute widening over every combined review in rounds 2-3, not just the last pair: for each combined review i, diff the previous review's head to review i's head and union the paths; clear the problem only when a quality and a security review with seq after the widened combined review exist. Do it in review_gate.py (one function) so ci-gate.sh just passes the repo, not a hand-built pair.",
+   "kind": "quality",
+   "id": "Q2-1",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 177,
+   "problem": "plan and the local verdict never see the fix diff or the PR's changed paths, so the endless 'plan says none, CI says needs changes' loop of Q1-2 is back for the widening and sensitive-path rules",
+   "evidence": "Same probe, after the widened combined r2 and a fresh agent-check: SKILL step 2 'git diff --name-only --no-renames main...HEAD | $G plan --head ...' prints 'none: nothing to confirm'; SKILL step 5 '$G verdict --head ... --code-head ... --body ...' exits 0 'ready for you'; ci-gate.sh on the same HEAD exits 1 'the last fix changed scope or a guardrail'. --fix-changed is only built inside ci-gate.sh (lines 85-97) and SKILL steps 2 and 5 pass neither --fix-changed nor --changed, so the local verdict also skips the 'sensitive paths need a separate security review on HEAD' rule.",
+   "failing_test": "tests/e2e_gate.sh::plan and local verdict agree with CI on a widened fix (after combined r2 on a fix that adds src/orders.py: plan must not print none and $G verdict must exit 1)",
+   "fix": "Move the changed-paths and fix-diff computation into review_gate.py (e.g. a --base REV option that runs git diff --name-only --no-renames base...head and the per-combined-review diffs itself) and use it from plan, verdict and ci-gate.sh alike; drop the inline python in ci-gate.sh. Add a test that plan's choice is never 'none' when decide() would return reasons from review_problems.",
+   "kind": "quality",
+   "id": "Q2-2",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/revert-rate.sh",
+   "line": 11,
+   "problem": "A re-land titled Revert \"Revert ...\" still counts as a second revert (Q1-3's older-git case, also what GitHub's Revert button titles a revert of a revert)",
+   "evidence": "Scratch repo /tmp/k11q/rr: commits 'PR 1', 'PR 2' (each adds .agent/findings/pr-N.json), git revert HEAD, git revert HEAD with subject 'Revert \"Revert \"PR 2\"\"' -> revert-rate.sh main 90 prints '2 reverts for 2 merged PRs', i.e. a 100% revert rate when one PR was reverted once and re-landed. The e2e only covers the 'Reapply' subject.",
+   "failing_test": "tests/e2e_gate.sh::revert rate ignores Revert \"Revert re-lands (repeat the revert-repo block with the re-land amended to 'Revert \"Revert \"PR 2\"\"', expect '1 reverts for 2 merged PRs')",
+   "fix": "revert-rate.sh:11: count only subjects matching '^Revert \"' that do not match '^Revert \"(Revert|Reapply) \"' (and treat those re-lands like Reapply: neither a merge nor a revert).",
+   "kind": "quality",
+   "id": "Q2-3",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 177,
+   "problem": "plan treats every review_problems string as a reason to review, so a fixed finding whose check is not real burns the remaining rounds on reviewers and then goes to the human, instead of saying fix",
+   "evidence": "Probe /tmp/k11q/probe3.py: quality r1 Medium Q1-1 + security r1, resolve Q1-1 fixed --check 'tests/a.test.ts::does not exist'; plan -> 'combined' in round 2 and again in round 3 after a combined review, then 'human'. The only problem the whole time is 'Q1-1 is fixed but its check ... is not a real test in the repo', which no reviewer can clear. Two wasted strong-model reviews per PR.",
+   "failing_test": "tests/test_review_gate.py::EnforcedPlanTests::test_a_missing_check_plans_fix_not_a_review",
+   "fix": "review_problems should return typed problems (e.g. (kind, text) with kind review|fix|human) instead of bare strings; plan returns 'fix' when any non-review problem remains and only sizes a review for review-kind problems.",
+   "kind": "quality",
+   "id": "Q2-4",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/ci-gate.sh",
+   "line": 89,
+   "problem": "The fix-diff range comes from head strings in the PR's own ledger, so the widening check can be emptied and fails open",
+   "evidence": "/tmp/k11s/probe.sh. After quality r1 + security r1, a commit adds src/other.py (outside every finding). P2: record combined r2 and combined r3 on that head, so the last two reviews share a head and fix_from..fix_to is empty: ci-gate exit 0, 'ready for you'. P3: record security r1 with --head 0000000 (passes led.SHA, not a commit): cat-file -e fails, fix-changed.txt stays empty, exit 0 ready. Control (one combined r2) correctly fails with 'changed scope or a guardrail'. A review appended to the JSON by hand can also carry any revspec as head, since well_formed only checks it is a str.",
+   "failing_test": "/tmp/k11s/probe.sh::P2 combined r2+r3 same head / P3 previous review head not a commit",
+   "fix": "ci-gate.sh:84-96: take the range start from the gate's own data, not ledger fields: the head of the newest review pair where both quality and security saw the same commit (or the merge base if none), checked with git merge-base --is-ancestor START HEAD; if the start is missing, not a commit or not an ancestor, write a sentinel such as '(unknown fix range)' into fix-changed.txt so widening() reports it and the verdict asks for two reviewers.",
+   "kind": "security",
+   "id": "S2-1",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 218,
+   "problem": "Widening is skipped when the lone combined review is labelled round 1, and round labels are not ordered",
+   "evidence": "/tmp/k11s/probe.sh P1: quality r1 + security r1, then a commit adding src/other.py, then add combined round 1 at HEAD. led.add accepts it (only the same reviewer+round is refused); review_problems skips the widening rule because newest['round'] == 1; combined counts as fresh for both kinds. ci-gate exit 0, 'ready for you', with one checker on a widened fix.",
+   "failing_test": "/tmp/k11s/probe.sh::P1 combined labelled round 1 after widening",
+   "fix": "review_gate.py:218: apply the widening rule whenever an earlier review exists (len(reviews) > 1), not on round > 1; and in review_ledger.add refuse a round lower than the highest recorded round, so labels cannot be reused to dodge rules.",
+   "kind": "security",
+   "id": "S2-2",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/ci-gate.sh",
+   "line": 79,
+   "problem": "Changed and fix-changed path lists use git's quoted path output, so a non-ASCII or quoted file name escapes anchored sensitive globs and the separate security review",
+   "evidence": "/tmp/k11s/probe.sh P4: base .agent/sensitive-paths adds 'src/pay/*'; a PR adding src/pay/plain.py with one combined r1 fails ('touches sensitive paths'), but the same PR adding src/pay/r\u00e9fund.py gets exit 0 'ready for you'. git diff --name-only prints \"src/pay/r\\303\\251fund.py\" (quoted), which fnmatch never matches against src/pay/*. Default globs order*, pric*, tax*, cart*, role* are anchored the same way. Same at ci-gate.sh:95 and in SKILL.md's plan command.",
+   "failing_test": "/tmp/k11s/probe.sh::P4b non-ascii sensitive, combined only",
+   "fix": "ci-gate.sh:79 and :95: git -c core.quotePath=false diff -z --name-only --no-renames, as the protected check already does; review_gate.py verdict: split --changed and --fix-changed files on NUL instead of splitlines; SKILL.md step 2: pipe git diff -z to plan (plan already splits on NUL). Add an e2e case with a non-ASCII sensitive file.",
+   "kind": "security",
+   "id": "S2-3",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 166,
+   "problem": "Widening exempts any path with a test or spec segment, so new production code under such a path counts as a test",
+   "evidence": "python3 in tests/: ledger with Q1-1 on src/ui/list.ts; gate.widening(ledger, ['src/ui/list.ts', 'src/api/test-mode.ts']) == [] and gate.widening(ledger, ['src/ui/list.ts', 'src/spec/router.ts']) == [], while 'src/ui/other.ts' is flagged 'outside the findings'. A fix round can add production code at such a path and stay on one combined checker.",
+   "failing_test": "",
+   "fix": "review_gate.py:166: exempt only files that are tests by name or root (basename test_*.py, *_test.*, *.test.*, *.spec.*, or under a top-level tests/ or spec/ folder), not any path whose segment starts with test or spec.",
+   "kind": "security",
+   "id": "S2-4",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 42,
+   "problem": "The push re-judge fails open: PRs it does not reach keep their old success check",
+   "evidence": "agent-gate.yml:42 timeout-minutes: 5 covers the whole push loop (line 63-64), which runs gate-pr.sh serially per open PR (a git fetch, 6+ API calls and ci-gate each); a job cut off at 5 minutes, or any API error before gate-pr.sh:13 creates the check run (rate limit: fork PRs anyone can open each cost calls), leaves later PRs' agent-gate=success from the old main, and '|| true' hides it. Only the 'require up to date' branch setting from SKILL.md step 8 then stops a merge.",
+   "failing_test": "",
+   "fix": "agent-gate.yml: on push, first mark every open PR head with an in_progress agent-gate check run in one pass (cheap, before any judging), then judge; raise timeout-minutes for the push job (or fan out per PR with a matrix); and make the push job fail, not exit 0, when any gate-pr.sh call failed. State in the workflow comment that the up-to-date setting is the real guard.",
+   "kind": "security",
+   "id": "S2-5",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
   }
  ]
 }
