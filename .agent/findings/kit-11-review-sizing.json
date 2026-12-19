@@ -1,5 +1,5 @@
 {
- "seq": 13,
+ "seq": 24,
  "reviews": [
   {
    "reviewer": "quality",
@@ -56,11 +56,12 @@
    "id": "Q1-2",
    "reviewer": "quality",
    "round": 1,
-   "status": "open",
-   "mechanism": "test",
-   "closed_seq": 4,
+   "status": "fixed",
+   "mechanism": "check-step",
+   "closed_seq": 14,
    "attempts": 1,
-   "reopened_seq": 12
+   "reopened_seq": 12,
+   "check": ".agent/checks::e2e-gate-attacks"
   },
   {
    "rating": "Medium",
@@ -74,11 +75,12 @@
    "id": "Q1-3",
    "reviewer": "quality",
    "round": 1,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "check-step",
-   "closed_seq": 5,
+   "closed_seq": 15,
    "attempts": 1,
-   "reopened_seq": 12
+   "reopened_seq": 12,
+   "check": ".agent/checks::e2e-gate"
   },
   {
    "rating": "Medium",
@@ -194,7 +196,10 @@
    "id": "Q2-1",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_review_gate.py::test_a_widened_fix_stays_widened_after_a_later_lone_checker",
+   "closed_seq": 16
   },
   {
    "rating": "High",
@@ -208,7 +213,10 @@
    "id": "Q2-2",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate-attacks",
+   "closed_seq": 17
   },
   {
    "rating": "Medium",
@@ -222,7 +230,10 @@
    "id": "Q2-3",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 18
   },
   {
    "rating": "Medium",
@@ -236,7 +247,10 @@
    "id": "Q2-4",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_review_gate.py::test_a_missing_check_plans_fix_not_a_review",
+   "closed_seq": 19
   },
   {
    "rating": "High",
@@ -250,7 +264,10 @@
    "id": "S2-1",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate-attacks",
+   "closed_seq": 20
   },
   {
    "rating": "High",
@@ -264,7 +281,10 @@
    "id": "S2-2",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_review_gate.py::test_round_labels_cannot_go_back",
+   "closed_seq": 21
   },
   {
    "rating": "High",
@@ -278,7 +298,10 @@
    "id": "S2-3",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate-attacks",
+   "closed_seq": 22
   },
   {
    "rating": "Medium",
@@ -292,7 +315,10 @@
    "id": "S2-4",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_review_gate.py::test_fix_that_changes_scope_or_a_guardrail_widens_to_two_reviewers",
+   "closed_seq": 23
   },
   {
    "rating": "Medium",
@@ -306,7 +332,10 @@
    "id": "S2-5",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_gate_workflow.py::test_a_push_to_main_resets_every_open_pr_before_judging",
+   "closed_seq": 24
   }
  ]
 }
