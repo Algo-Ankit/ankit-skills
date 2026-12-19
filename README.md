@@ -134,7 +134,7 @@ flowchart TD
     RT -- no --> B["Owner agent on Sonnet<br/>criteria, edge cases, failing tests, code<br/>L1 design, L3 tests"]
     RT -- money, auth, data --> BO["Owner agent on Opus"]
     BO --> C
-    B --> C{"agent-check on HEAD<br/>L2: lint, types, boundaries, complexity, size,<br/>dead code, no new comments, secrets, deps audit, tests"}
+    B --> C{"agent-check on HEAD<br/>L2: lint, types, boundaries, complexity, duplication,<br/>size, dead code, no new comments, secrets, deps audit, tests"}
     C -- red --> B
     C -- green --> PL{"review_gate.py plan"}
     PL -- "first pass, Critical, security, sensitive" --> R["Two fresh Opus reviewers: quality + security<br/>fixed form: rating, file:line, evidence, fix, failing test<br/>L5 review"]
@@ -153,7 +153,7 @@ flowchart TD
     M -. your correction .-> X["review_gate.py correct<br/>only you can drop it"] -.-> F
 ```
 
-Layers: L1 code design, L2 static checks, L3 tests and runtime proof, L4 written rules, L5 review. The `agent-gate` workflow recomputes the verdict with base-branch code only, refuses PRs that edit CI or guards or rewrite the ledger, and posts the `agent-gate` status; make it required. Reviews are recorded by the owner agent, so the gate proves they are consistent, not that they ran. `tests/e2e_gate.sh` replays the loop on a sample repo. Every PR body gets a scorecard (checks, findings by rating, rounds, models, verdict) written by `review_gate.py verdict --write`. Scripts do the deciding for free; Opus is spent on review and on the hard parts of the build.
+Layers: L1 code design, L2 static checks, L3 tests and runtime proof, L4 written rules, L5 review. The `agent-gate` workflow recomputes the verdict with base-branch code only, refuses PRs that edit CI or guards or rewrite the ledger, and posts the `agent-gate` status; make it required. Reviews are recorded by the owner agent, so the gate proves they are consistent, not that they ran. `tests/e2e_gate.sh` replays the loop on a sample repo. Every PR body gets a scorecard (checks, findings by rating, rounds, models, verdict) written by `review_gate.py verdict --write`. The design gates (`scripts/agent/design-check.sh`: complexity, duplication, import boundaries and cycles, dead code) need no installs and read their limits from `.agent/design-limits`; a PR may tighten limits and shrink `.agent/design-baseline`, never the reverse. Reviewers judge what a tool cannot against the short SOLID rubric in `.agent/checklists/design.md`, and a rubric finding without `file:line` evidence is refused. Scripts do the deciding for free; Opus is spent on review and on the hard parts of the build.
 
 How it all fits, and the human's part: [`OPERATING_MODEL.md`](OPERATING_MODEL.md). Layers and token rules: [`docs/agent-env/README.md`](docs/agent-env/README.md). Setup: [`docs/agent-env/SETUP.md`](docs/agent-env/SETUP.md). Personal pattern: [`ENGINEERING_PRINCIPLES.md`](ENGINEERING_PRINCIPLES.md).
 

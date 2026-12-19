@@ -1,0 +1,3 @@
+# Known design debt: check, file, symbol and its value, tab-separated. The gate passes these until they
+# get worse, and fails once one is fixed until its line is deleted. A PR may only shrink this file.
+# Make it once: git ls-files -z -co --exclude-standard | python3 -B scripts/agent/design_gate.py baseline --stdin

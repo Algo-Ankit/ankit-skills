@@ -2,6 +2,10 @@
 banned-patterns: python3 templates/agent-env/scripts/agent/agent_guard.py banned
 skills: python3 scripts/validate_skills.py
 unit-tests: python3 -m unittest discover -s tests -q
+complexity: bash templates/agent-env/scripts/agent/design-check.sh complexity
+duplication: bash templates/agent-env/scripts/agent/design-check.sh duplication
+boundaries: bash templates/agent-env/scripts/agent/design-check.sh boundaries
+dead-code: bash templates/agent-env/scripts/agent/design-check.sh dead-code
 shell: shellcheck setup.sh scripts/install-agent-env.sh scripts/smoke-install.sh tests/*.sh templates/agent-env/scripts/agent/*.sh templates/agent-env/.claude/hooks/*.sh
 workflows: actionlint templates/agent-env/.github/workflows/*.yml .github/workflows/*.yml
 installer-smoke: bash scripts/smoke-install.sh
@@ -10,3 +14,4 @@ e2e-hooks: bash tests/e2e_hooks.sh
 e2e-setup: bash tests/e2e_setup.sh
 e2e-gate: bash tests/e2e_gate.sh
 e2e-gate-attacks: bash tests/e2e_gate_attacks.sh
+e2e-design: bash tests/e2e_design.sh

@@ -2,6 +2,10 @@
 banned-patterns
 skills
 unit-tests
+complexity
+duplication
+boundaries
+dead-code
 shell
 workflows
 e2e-gate
