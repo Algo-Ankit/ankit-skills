@@ -5,3 +5,4 @@ unit-tests
 shell
 workflows
 e2e-gate
+acceptance

@@ -14,9 +14,28 @@ led = sys.modules["review_ledger"]
 
 HEAD = "a" * 40
 GREEN = f"# Checks\n\nhead: {HEAD}\ndirty: no\n\n" + "".join(
-    f"- ok: {name} (1s)\n" for name in ("lint", "types", "boundaries", "tests", "secrets", "deps-audit", "dead-code", "complexity", "size", "no-new-comments")
+    f"- ok: {name} (1s)\n" for name in ("lint", "types", "boundaries", "tests", "secrets", "deps-audit", "dead-code", "complexity", "size", "no-new-comments", "acceptance")
 )
-BODY = "## What changed\nx\n\n## Evidence\n- [x] agent-check green\n- `npm test` tests/cart.test.ts: 12 passed\n"
+BODY = ("## What changed\nx\n\n## Evidence\n- [x] agent-check green [check: lint]\n- `npm test` tests/cart.test.ts: 12 passed [check: tests]\n"
+        "- the catalog price is charged [proof: cart-total]\n")
+ACCEPT = "cart-total: curl -fsS localhost:3000/cart/total\n"
+
+
+def proof_kw(head=HEAD):
+    return {"acceptance": ACCEPT, "proof": gate.pg.ci_proof(ACCEPT, head, True)}
+
+
+def write_proof(root, head=HEAD):
+    import hashlib
+    logs = root / ".agent/evidence/proof"
+    logs.mkdir(parents=True, exist_ok=True)
+    (logs / "cart-total.log").write_text("200 total=10\n")
+    (root / "acceptance.txt").write_text(ACCEPT)
+    entry = {"name": "cart-total", "command_sha256": gate.pg.sha256("curl -fsS localhost:3000/cart/total"), "exit": 0,
+             "log": "cart-total.log", "log_sha256": hashlib.sha256(b"200 total=10\n").hexdigest()}
+    doc = {"tool": "verify-app.sh", "head": head, "acceptance_sha256": gate.pg.sha256(ACCEPT), "scenarios": [entry]}
+    (root / ".agent/evidence/proof.json").write_text(json.dumps(doc))
+    return ["--acceptance", str(root / "acceptance.txt"), "--proof", str(root / ".agent/evidence/proof.json")]
 
 
 def finding(**over):

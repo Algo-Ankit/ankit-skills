@@ -3,7 +3,7 @@ import time
 import unittest
 from pathlib import Path
 
-from gate_fixtures import BODY, GREEN, HEAD, finding, gate, led, ledger_with, review
+from gate_fixtures import BODY, GREEN, HEAD, finding, gate, led, ledger_with, proof_kw, review, ACCEPT, write_proof
 
 
 class VerdictTests(unittest.TestCase):
@@ -19,7 +19,7 @@ class VerdictTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def decide(self, ledger, checks=GREEN, body=BODY, head=HEAD, required=led.DEFAULT_REQUIRED):
-        return gate.decide(ledger, checks, head, required, body, self.root)
+        return gate.decide(ledger, checks, head, required, body, self.root, **proof_kw(head))
 
     def clean(self):
         return ledger_with(review("quality"), review("security"))
@@ -95,11 +95,48 @@ class VerdictTests(unittest.TestCase):
         led.correct(ledger, "Use integer paise")
         self.assertEqual(self.decide(ledger)[0], "changes")
 
-    def test_missing_proof_needs_changes(self):
+    def test_no_run_proof_holds_and_never_reads_as_ready(self):
+        verdict, reasons = gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root, acceptance=ACCEPT)
+        self.assertEqual(verdict, "hold")
+        self.assertTrue(any("no proof" in r for r in reasons))
+        verdict, _ = gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root)
+        self.assertEqual(verdict, "hold")
+        verdict, reasons = gate.decide(self.clean(), GREEN.replace("- ok: lint", "- FAIL: lint"), HEAD, led.DEFAULT_REQUIRED, BODY,
+                                       self.root, acceptance=ACCEPT)
+        self.assertEqual(verdict, "changes")
+        self.assertTrue(any("no proof" in r for r in reasons))
+
+    def test_the_verdict_reads_proof_only_from_the_run_it_is_given(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger_path = root / "findings.json"
+            for name in ("quality", "security"):
+                (root / f"{name}.json").write_text(review(name))
+                gate.main(["add", str(root / f"{name}.json"), "--head", HEAD], ledger_path=ledger_path)
+            (root / "checks.md").write_text(GREEN)
+            (root / "pr.md").write_text(BODY)
+            args = write_proof(root)
+            base = ["verdict", "--head", HEAD, "--checks", str(root / "checks.md"), "--body", str(root / "pr.md"), "--root", str(root)]
+            self.assertEqual(gate.main(base + args[:2], ledger_path=ledger_path), 4)
+            self.assertEqual(gate.main(base + args, ledger_path=ledger_path), 0)
+
+    def test_the_written_scorecard_never_counts_as_an_evidence_claim(self):
+        ledger = ledger_with(review("quality", 1, [finding(rating="Medium")]), review("security"))
+        card = gate.scorecard("hold", ["no proof: run verify-app.sh", "a | b <c>"], ledger, GREEN)
+        body = gate.write_block(gate.write_block(BODY, card), card)
+        self.assertEqual(body.count(gate.START), 1)
+        self.assertEqual(gate.pg.evidence_problems(body, ["lint", "tests"], ["cart-total"]), [])
+
+    def test_proof_must_come_from_the_code_head(self):
+        verdict, reasons = gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root, **proof_kw("b" * 40))
+        self.assertEqual(verdict, "hold")
+        self.assertTrue(any("another commit" in r for r in reasons))
+
+    def test_missing_proof_holds(self):
         for body in ("", "## Evidence\n- [ ] agent-check green\n", "## Evidence\n- Not run: no browser\n",
                      "## Evidence\n<!-- paste here -->\n## Risk\n- low\n"):
             with self.subTest(body=body):
-                self.assertEqual(self.decide(self.clean(), body=body)[0], "changes")
+                self.assertEqual(self.decide(self.clean(), body=body)[0], "hold")
 
 
 class ScorecardTests(unittest.TestCase):
@@ -314,7 +351,7 @@ class CliTests(unittest.TestCase):
             (root / "checks.md").write_text(GREEN)
             (root / "pr.md").write_text(BODY)
             code = gate.main(["verdict", "--head", HEAD, "--checks", str(root / "checks.md"), "--body", str(root / "pr.md"),
-                              "--root", str(root), "--write"], ledger_path=ledger_path)
+                              "--root", str(root), "--write"] + write_proof(root), ledger_path=ledger_path)
             self.assertEqual(code, 0)
             self.assertIn(gate.START, (root / "pr.md").read_text())
 
@@ -331,6 +368,7 @@ class CliTests(unittest.TestCase):
             (root / ".agent/required-checks").write_text("lint\n")
             (root / "base-required").write_text("lint\nmutation-tests\n")
             args = ["verdict", "--head", HEAD, "--checks", str(root / "checks.md"), "--body", str(root / "pr.md"), "--root", str(root)]
+            args += write_proof(root)
             self.assertEqual(gate.main(args, ledger_path=ledger_path), 0)
             self.assertEqual(gate.main(args + ["--required", str(root / "base-required")], ledger_path=ledger_path), 1)
 
@@ -364,7 +402,7 @@ class HardeningTests(unittest.TestCase):
         self.tmp.cleanup()
 
     def decide(self, ledger, head=HEAD):
-        return gate.decide(ledger, GREEN.replace(HEAD, head), head, led.DEFAULT_REQUIRED, BODY, self.root)
+        return gate.decide(ledger, GREEN.replace(HEAD, head), head, led.DEFAULT_REQUIRED, BODY, self.root, **proof_kw(head))
 
     def test_review_needs_the_commit_it_saw(self):
         with self.assertRaises(ValueError):
@@ -383,8 +421,8 @@ class HardeningTests(unittest.TestCase):
         ledger = ledger_with(review("quality"), review("security"))
         ledger_commit = "d" * 40
         checks = GREEN.replace(HEAD, ledger_commit)
-        self.assertEqual(gate.decide(ledger, checks, ledger_commit, led.DEFAULT_REQUIRED, BODY, self.root, code_head=HEAD)[0], "ready")
-        self.assertEqual(gate.decide(ledger, checks, ledger_commit, led.DEFAULT_REQUIRED, BODY, self.root)[0], "changes")
+        self.assertEqual(gate.decide(ledger, checks, ledger_commit, led.DEFAULT_REQUIRED, BODY, self.root, code_head=HEAD, **proof_kw(HEAD))[0], "ready")
+        self.assertEqual(gate.decide(ledger, checks, ledger_commit, led.DEFAULT_REQUIRED, BODY, self.root, **proof_kw(ledger_commit))[0], "changes")
 
     def test_latest_review_must_cover_head(self):
         ledger = ledger_with(review("quality"), review("security"), head="c" * 40)
