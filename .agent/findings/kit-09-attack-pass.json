@@ -1,5 +1,5 @@
 {
- "seq": 26,
+ "seq": 36,
  "reviews": [
   {
    "reviewer": "quality",
@@ -155,11 +155,12 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 17,
+   "closed_seq": 28,
    "attempts": 2,
-   "reopened_seq": 25
+   "reopened_seq": 25,
+   "check": "tests/test_attack_app.py::test_a_404_page_that_echoes_the_path_still_counts_as_missing"
   },
   {
    "rating": "Medium",
@@ -192,11 +193,12 @@
    "id": "Q2-1",
    "reviewer": "quality",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 14,
+   "closed_seq": 29,
    "attempts": 1,
-   "reopened_seq": 26
+   "reopened_seq": 26,
+   "check": "tests/test_attack_app.py::test_a_missing_record_with_the_framework_404_page_passes"
   },
   {
    "rating": "Medium",
@@ -312,11 +314,12 @@
    "id": "S2-3",
    "reviewer": "security",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 18,
+   "closed_seq": 27,
    "attempts": 1,
-   "reopened_seq": 25
+   "reopened_seq": 25,
+   "check": "tests/test_attack_app.py::test_a_404_page_that_echoes_the_path_still_counts_as_missing"
   },
   {
    "rating": "Medium",
@@ -347,7 +350,10 @@
    "id": "S3-1",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_a_trickling_answer_is_cut_at_the_timeout",
+   "closed_seq": 35
   },
   {
    "rating": "Low",
@@ -361,7 +367,10 @@
    "id": "S3-2",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_proof_gate.py::test_the_attack_credential_value_alone_is_redacted",
+   "closed_seq": 36
   },
   {
    "rating": "Medium",
@@ -375,7 +384,10 @@
    "id": "Q3-1",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_a_refused_credential_fails",
+   "closed_seq": 30
   },
   {
    "rating": "Medium",
@@ -389,7 +401,10 @@
    "id": "Q3-2",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_ordinary_apps_do_not_fail",
+   "closed_seq": 31
   },
   {
    "rating": "Low",
@@ -403,7 +418,10 @@
    "id": "Q3-3",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_a_stalled_error_body_is_a_hang",
+   "closed_seq": 32
   },
   {
    "rating": "Low",
@@ -417,7 +435,10 @@
    "id": "Q3-4",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_review_gate.py::test_dropping_start_from_a_served_base_still_needs_the_attack_pass",
+   "closed_seq": 33
   },
   {
    "rating": "Low",
@@ -431,7 +452,10 @@
    "id": "Q3-5",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_review_ledger.py::test_routes_in_scope_is_sensitive",
+   "closed_seq": 34
   }
  ]
 }
