@@ -1,5 +1,5 @@
 {
- "seq": 17,
+ "seq": 19,
  "reviews": [
   {
    "reviewer": "quality",
@@ -12,6 +12,18 @@
    "round": 1,
    "head": "bb76220faf6927ee207c8c238ef3104eafa9f5b1",
    "seq": 2
+  },
+  {
+   "reviewer": "quality",
+   "round": 2,
+   "head": "5001b94a26685c813ec55c148721402246b7d23d",
+   "seq": 18
+  },
+  {
+   "reviewer": "security",
+   "round": 2,
+   "head": "5001b94a26685c813ec55c148721402246b7d23d",
+   "seq": 19
   }
  ],
  "findings": [
@@ -61,10 +73,11 @@
    "id": "Q1-3",
    "reviewer": "quality",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_proof_gate.py::test_claims_under_a_subheading_numbered_quoted_or_plain_need_a_citation",
-   "closed_seq": 10
+   "closed_seq": 10,
+   "attempts": 1,
+   "reopened_seq": 18
   },
   {
    "rating": "Medium",
@@ -180,10 +193,11 @@
    "id": "S1-2",
    "reviewer": "security",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_proof_gate.py::test_a_no_op_scenario_is_not_proof",
-   "closed_seq": 15
+   "closed_seq": 15,
+   "attempts": 1,
+   "reopened_seq": 19
   },
   {
    "rating": "Medium",
@@ -269,6 +283,76 @@
    "mechanism": "check-step",
    "check": ".agent/checks::e2e-verify-app",
    "closed_seq": 9
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/proof_gate.py",
+   "line": 21,
+   "problem": "Uncited Evidence claims still get through. FENCE treats any line starting with three backticks as a code fence, so an inline-code line such as \"```npm test``` exits 0\" hides every line after it. A builder-written pair of review-gate markers inside Evidence also hides the claims between them, because SCORECARD.sub on line 108 removes every marker pair, and CI reads the PR body as posted, with no --write step.",
+   "evidence": "pg.evidence_problems(\"## Evidence\\n- ok [check: tests]\\n```npm test``` exits 0 on prod data\\n- Refunds verified against Stripe\\n- Prod load test passed at 10k rps\\n\", [\"tests\"], []) returns []. Under CommonMark (and on GitHub), a backtick fence's info string cannot contain backticks, so that line renders as a paragraph with inline code, and both claims below it show as plain bullets. pg.evidence_problems(\"## Evidence\\n- ok [check: tests]\\n<!-- review-gate:start -->\\n- Refunds verified against Stripe\\n<!-- review-gate:end -->\\n\", [\"tests\"], []) also returns [], although the HTML comments are invisible and the claim between them shows. Probe: /tmp/k05q2/p_evidence.py",
+   "failing_test": "tests/test_proof_gate.py::EvidenceTests::test_inline_backticks_and_extra_scorecard_markers_do_not_hide_claims",
+   "fix": "proof_gate.py:21: count a line as a fence only when it matches ^\\s{0,3}(`{3,})[^`]*$ or ^\\s{0,3}~{3,}, and close it only with the same fence character and at least the same length. proof_gate.py:108: strip only the one block that write_block owns (the first pair whose content starts with the scorecard header), and read any other marker pair's content as ordinary Evidence lines.",
+   "kind": "quality",
+   "id": "Q2-1",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/verify-app.sh",
+   "line": 48,
+   "problem": "The new setup step has no time limit and cannot be stopped. It runs in the foreground, so bash holds the TERM trap until setup ends, and its children are never added to cleanup. That repeats Q1-4 and Q1-5 for setup. The docs say ready-timeout is 'sized for the install', but the timer (SECONDS=0) starts only after setup.",
+   "evidence": "Fixture branch with '.agent/app' containing 'setup: sleep 4321' and one scenario. Start verify-app, send it kill -TERM 3s later, and check 3s after that: verify-app is still alive, 'sleep 4321' still runs, and the worktree is still listed (git worktree list shows 2). It exits only after the sleep is killed by hand. A stalled 'npm ci' hangs a local run forever, and in CI it burns the checks job's whole 20-minute timeout.",
+   "failing_test": "tests/e2e_verify_app.sh::stopping a run during setup stops setup and a hanging setup fails within its limit",
+   "fix": "verify-app.sh:47-52: run setup the way scenarios run, in the background with an exec'd timeout and a tracked pid: '(exec timeout \"$setup_limit\" bash -c \"$setup\") > \"$work/setup.log\" 2>&1 & setup_pid=$!; wait \"$setup_pid\"'. Call stop_group \"$setup_pid\" in cleanup. Take the limit from a setup-timeout key (or start the ready-timeout clock before setup, as the docs say), and fix the skill and .agent/app wording to match.",
+   "kind": "quality",
+   "id": "Q2-2",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/proof_gate.py",
+   "line": 23,
+   "problem": "A scenario that does nothing still counts as proof: the NO_OP rule is beaten by any command it does not list, so CI says ready with no real check of the app",
+   "evidence": "NO_OP.search is False for 'true && true', ': && :', 'test 1', 'sleep 0', 'env true', 'python3 -c pass'. /tmp/k05s2/probe1.sh: acceptance file 'cart-total: true && true', both reviews recorded, ci-gate.sh ... success prints 'Verdict: ready for you' (exit 0)",
+   "failing_test": "tests/test_proof_gate.py::a scenario built only from no-op commands joined by && || ; is refused (true && true, : && :, test 1, sleep 0, env true)",
+   "fix": "proof_gate.py scenarios(): split the command on && || ; | and refuse it when every part is a no-op word (true, :, test/[ ... ], echo, printf, sleep, exit 0, env/command + no-op); stronger: have verify-app also run each scenario on the merge base and refuse one that passes there too (a no-op passes on base)",
+   "kind": "security",
+   "id": "S2-1",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/proof_gate.py",
+   "line": 111,
+   "problem": "evidence_items treats any line starting with ``` as a code fence, so a line that GitHub renders as inline code hides every Evidence claim after it from the cite rule",
+   "evidence": "body '## Evidence\\n- cart total is right [proof: cart-total]\\n```inline```\\n- refunds are safe and nothing else changed\\n': evidence_items returns only the first line and evidence_problems returns []; CommonMark says a backtick fence info string cannot contain a backtick, so GitHub shows the refunds claim as a normal uncited bullet",
+   "failing_test": "tests/test_proof_gate.py::a backtick line that is not a fence (```x```) does not hide later Evidence claims",
+   "fix": "proof_gate.py FENCE/evidence_items: open a fence only on ^\\s{0,3}(`{3,}|~{3,}) with no backtick after a backtick run, remember the opening char and length, and close only on a line of the same char at least that long with nothing else on it",
+   "kind": "security",
+   "id": "S2-2",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/verify-app.sh",
+   "line": 49,
+   "problem": "setup runs in the foreground with no time limit and no output cap, so a hanging install hangs verify-app forever and a stop (SIGTERM, Ctrl-C to the script only) is ignored until setup ends; setup.log and app.log grow without bound on disk",
+   "evidence": "/tmp/k05s2/r1: .agent/app 'setup: sleep 4321', verify-app.sh started, kill -TERM after 2s: still running 15s later with 'sleep 4321' alive; bash defers the TERM trap while it waits for a foreground child. app.log has no ulimit -f either, while scenarios do",
+   "failing_test": "tests/e2e_verify_app.sh::a hanging setup fails within its timeout and stopping the run during setup stops it",
+   "fix": "verify-app.sh:49: run setup like a scenario, '(ulimit -f 65536; exec timeout \"${setup_timeout:-$limit}\" bash -c \"$setup\") > setup.log 2>&1 & setup_pid=$!; wait', add stop_group \"$setup_pid\" to cleanup, and start the app as 'setsid bash -c \"ulimit -f 65536; $start\"' so app.log is capped",
+   "kind": "security",
+   "id": "S2-3",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
   }
  ]
 }
