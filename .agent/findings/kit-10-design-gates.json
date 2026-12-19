@@ -1,5 +1,5 @@
 {
- "seq": 40,
+ "seq": 42,
  "reviews": [
   {
    "reviewer": "quality",
@@ -24,6 +24,18 @@
    "round": 2,
    "head": "525a75b50926ae623014a59c28ade401f36374e5",
    "seq": 20
+  },
+  {
+   "reviewer": "quality",
+   "round": 3,
+   "head": "18e31b58d3c217c5fb86898c2727dbc18002bfb6",
+   "seq": 41
+  },
+  {
+   "reviewer": "security",
+   "round": 3,
+   "head": "18e31b58d3c217c5fb86898c2727dbc18002bfb6",
+   "seq": 42
   }
  ],
  "findings": [
@@ -39,12 +51,11 @@
    "id": "Q1-1",
    "reviewer": "quality",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
    "closed_seq": 21,
-   "attempts": 1,
-   "reopened_seq": 20,
-   "check": "tests/test_design_gate.py::test_q2_4_jsx_text_with_apostrophe_url_and_slash"
+   "attempts": 2,
+   "reopened_seq": 42
   },
   {
    "rating": "High",
@@ -249,12 +260,11 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
    "closed_seq": 24,
-   "attempts": 1,
-   "reopened_seq": 20,
-   "check": "tests/test_design_gate.py::test_s2_2_stray_backtick_outside_js_does_not_blank_the_file"
+   "attempts": 2,
+   "reopened_seq": 42
   },
   {
    "rating": "Medium",
@@ -338,10 +348,11 @@
    "id": "Q2-2",
    "reviewer": "quality",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_design_gate.py::test_q2_2_s2_6_changed_or_shadowing_alias_is_looser",
-   "closed_seq": 27
+   "closed_seq": 27,
+   "attempts": 1,
+   "reopened_seq": 42
   },
   {
    "rating": "Medium",
@@ -355,10 +366,11 @@
    "id": "Q2-3",
    "reviewer": "quality",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_design_gate.py::test_q2_3_anonymous_names_do_not_shift_when_a_sibling_is_added",
-   "closed_seq": 28
+   "closed_seq": 28,
+   "attempts": 1,
+   "reopened_seq": 41
   },
   {
    "rating": "Medium",
@@ -525,10 +537,11 @@
    "id": "S2-6",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_design_gate.py::test_q2_2_s2_6_changed_or_shadowing_alias_is_looser",
-   "closed_seq": 38
+   "closed_seq": 38,
+   "attempts": 1,
+   "reopened_seq": 42
   },
   {
    "rating": "Medium",
@@ -559,10 +572,179 @@
    "id": "S2-8",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_design_gate.py::test_q2_7_s2_8_crafted_files_stay_linear",
-   "closed_seq": 40
+   "closed_seq": 40,
+   "attempts": 1,
+   "reopened_seq": 42
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/design_functions.py",
+   "line": 253,
+   "problem": "In Go and Swift (no semicolons) the token buffer is not cut at line ends, so an `if` whose condition has a bare call (`if len(xs) > 0 {`, after `xs = append(xs, 1)`, `if isValid(x) {`) is read as a method header: the if-block becomes a fake function and its branches and nesting leave the real function, which then passes every limit",
+   "evidence": "/tmp/kit10/q3/go/route.go (gofmt Go): `total := 0` then `if len(items) > 0 {` wrapping 5 more ifs. `printf 'route.go\\0control.go\\0' | design_gate.py complexity --stdin` reports only control.go:3 `Score2 has complexity 11` (control = same file with `var total int = 0;`); brace_functions(route.go) = [Score complexity 2 nesting 0, Score.len complexity 10 nesting 2], so route.go passes. Same split for `xs = append(xs, 1)\\n if ok {` (f.append) and Swift `var n = 0\\n if isValid(x) {` (f.isValid). Kotlin/Rust unaffected.",
+   "failing_test": "tests/test_design_gate.py::RoundThreeTests::test_go_if_after_statement_counts_toward_its_function (to add: route.go above must report Score complexity 11)",
+   "fix": "design_functions.py:253/259: for .go and .swift treat a newline at paren depth 0 as a statement end (clear buf/parens like `;`), or cut seg at the last top-level newline before matching headers; then a seg starting with if/for/switch/guard is CONTROL",
+   "kind": "quality",
+   "id": "Q3-1",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/design_functions.py",
+   "line": 176,
+   "problem": "Scala is in BRACE_LANGS but its normal method form `def name(params): Type = {` is never recognised (`=` is not allowed after the parameter list and `def` is not a keyword), so every Scala method body is a plain block and escapes size, complexity, params and nesting limits",
+   "evidence": "/tmp/kit10/q3/scala/Pricing.scala: `object Pricing { def price(kind: String, qty: Int, a: Int, b: Int, c: Int, d: Int): Int = { ...14 if/&& lines... } }`: `printf 'Pricing.scala\\0' | design_gate.py complexity --stdin` prints nothing, exit=0. P2.scala, the same with deprecated procedure syntax `): Int {`, reports `Pricing.price has complexity 29` and `6 parameters`, exit=1.",
+   "failing_test": "tests/test_design_gate.py::RoundThreeTests::test_scala_def_with_equals_body_is_measured (to add)",
+   "fix": "design_functions.py:25 KEYWORD_FN: add `def\\s+([\\w$]+)` (with optional [..] type params) so the header is found before `=`; or drop .scala from BRACE_LANGS and report .scala files as unmeasured rather than silently passing",
+   "kind": "quality",
+   "id": "Q3-2",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/design_lexer.py",
+   "line": 100,
+   "problem": "angle() opens a JSX tag for any `<` + letter after an expression-start token, so valid TS/JS that is not JSX fails as unmeasurable: TSX generic arrows `<T,>(...) =>` and `<T extends X>(...) =>`, generic function types `type F = <T>(x: T) => T`, and unspaced `1<<bits` in .js/.jsx/.tsx. Worse, when a top-level `</` string follows (`\"</script>\"`), the misread children mode closes there and everything between is blanked, so a function in that span is hidden",
+   "evidence": "/tmp/kit10/q3: g.tsx `export const pick = <T,>(xs: T[]) => xs[0];`, `export const Select = <T extends object>({ items }: { items: T[] }) => <ul>{items.length}</ul>;` and `type Render = <T>(value: T) => string;` each give `g.tsx:1: cannot be measured (a children opened in this file never closes)`; m.js `return (1<<bits) - 1;` gives `cannot be measured (a tag opened in this file never closes)`. All valid (tsc/node). Fail-open: /tmp/kit10/q3/hide/Late.tsx = `export type Render = <T>(value: T) => ReactNode;`, then price() with complexity 29, then `export const SCRIPT_END = \"</script>\";`: `printf 'Late.tsx\\0control.ts\\0' | design_gate.py complexity --stdin` reports only control.ts:9 price complexity 29; Late.tsx passes.",
+   "failing_test": "tests/test_design_gate.py::RoundThreeTests::test_tsx_generics_and_shift_are_not_jsx (to add)",
+   "fix": "design_lexer.py:100 angle(): not a tag when last token is `<` (shift), or when the `<` + identifier is followed by `,`, `extends`, or `>` + `(` (generic parameter list); in tag mode treat `=` before `<` in a `type` alias as type position. Then the children-mode close cannot be reached from non-JSX",
+   "kind": "quality",
+   "id": "Q3-3",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/design_functions.py",
+   "line": 352,
+   "problem": "Q2-3 reopened: call-site names fix only distinct callers; repeated ones (useEffect, map, forEach, then) are still numbered by position via numbered(), so adding one clean callback above a baselined one fails and cannot pass without growing the baseline",
+   "evidence": "/tmp/kit10/q3/eff/Panel.tsx: baseline from Panel with one useEffect of complexity 12 is `complexity Panel.tsx Panel.useEffect#arg1 12`, base dir /tmp/kit10/q3/eff_base, exit 0. Adding a clean `useEffect(() => { document.title = String(a); }, [a]);` above it: `printf 'Panel.tsx\\0' | design_gate.py complexity --stdin --base-dir ../eff_base` prints `Panel.tsx:8: Panel.useEffect#arg1#2 has complexity 12` and `Panel.useEffect#arg1 is no longer over the limit. Delete that line.`, exit=1; renaming the line is baseline growth.",
+   "failing_test": "tests/test_design_gate.py::RoundTwoTests (extend the Q2-3 test: clean same-callee callback added above a baselined one still passes)",
+   "fix": "design_limits/baseline match: for keys that differ only in the #N suffix, match baselined entries to current over-limit functions by name stem and count (multiset), not by ordinal; or key anonymous callbacks by callee plus a short hash of the normalized body",
+   "kind": "quality",
+   "id": "Q3-4",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/design_lexer.py",
+   "line": 123,
+   "problem": "Strings that legally span lines (JS/TS line continuation, Java/Kotlin/Swift/C#/Scala text blocks, Rust and PHP multi-line strings, C++ raw strings) are lexed line by line, so a `/*` inside one opens a block comment that runs into real code and blanks whole functions and imports while braces still balance. Reopens Q1-1/S1-3 (one ordinary literal hides every following function).",
+   "evidence": "/tmp/kit10/s3/bypass/a_linecont.ts: `const open = \"a\\` + newline + `/*\";` then evil (69 lines, complexity 16, 7 params) then `const close = \"b\\` + newline + `*/\";`. tsc -p /tmp/kit10/s3/bypass exits 0. `python3 -B /tmp/kit10/s3/h/m.py a_linecont.ts` -> problems=0 fns=[]; control a_plain.ts (same file, strings on one line) -> function-lines, complexity, params on evil. Full gate in /tmp/kit10/s3/grepo: `git ls-files -z -co --exclude-standard | python3 -B design_gate.py complexity --stdin` prints nothing, rc=0. Same with Evil.java (Java 15 text block `\"\"\"\\n/*\\n\"\"\"`, javac+java print 111), evil.rs (Rust multi-line \"...\"), evil.cpp (R\"( ... )\"): all compile and run, m.py reports problems=0 with only main found. Boundaries too: /tmp/kit10/s3/brepo/src/ui/a.ts hides `import { secret } from \"../db/x\"` between the two strings; boundaries rc=0, control rc=1 with rule hit and cycle.",
+   "failing_test": "",
+   "fix": "design_lexer.py line_string/char handling: do not stop a string at end of line. For JS/TS follow a trailing backslash onto the next line; add per-suffix multi-line forms (\"\"\" for .java/.kt/.swift/.cs/.scala/.dart, ''' for .dart, multi-line \"...\" and r#\"...\"# for .rs, R\"delim( )delim\" for C/C++, '...' and \"...\" for .php) that close only at their own delimiter, and raise Unterminated when the delimiter never comes. Tests: each bypass file above must report evil's complexity and params.",
+   "kind": "security",
+   "id": "S3-1",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/design_lexer.py",
+   "line": 97,
+   "problem": "A regex literal right after `)` (if/while/for header) is read as division, so its body is lexed as code: a backtick in it opens a template that runs across lines until the next backtick and blanks every function in between (a quote does the same within one line). Reopens Q1-1/S1-3.",
+   "evidence": "/tmp/kit10/s3/bypass/b_regex_tick.ts: probe() contains `if (s) /`/.test(s);`, then evil (19 lines, complexity 16, 7 params), then probe2() with the same line. tsc exits 0; node runs it (prints `111 true`). m.py -> problems=0, fns=[probe L27 C2 P1] (evil vanished, folded into probe). Control b_plain.ts (regex replaced by s.includes(\"x\")) -> complexity:evil, params:evil. Full gate /tmp/kit10/s3/grepo complexity rc=0. /tmp/kit10/s3/brepo/src/ui/c.ts hides a forbidden import the same way: boundaries rc=0.",
+   "failing_test": "",
+   "fix": "design_lexer.py expression_start: track the token that closed each `(` so a `)` that ends an if/while/for/with header (and `else`, `do`) counts as expression start; keep division after other `)`. Test: b_regex_tick.ts must report evil complexity 16 and params 7.",
+   "kind": "security",
+   "id": "S3-2",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/design_lexer.py",
+   "line": 100,
+   "problem": "In .tsx/.jsx, any `<Name` after `=` `:` `(` `,` is taken as a JSX tag, including TypeScript generics: `type Fn = <T>(x: T) => T`, `const id = <T,>(x: T) => x` and `let f: <T>() => T`. The lexer then sits in JSX-children mode and blanks all following code as text; a later `</x>` in a comment or string closes it and the gate exits 0 with the functions in between unmeasured (their `{` is treated as a JSX expression, so their body counts for no function). Without a closer, a valid, common TSX file fails as unmeasurable and the only way out is a human exclude.",
+   "evidence": "/tmp/kit10/s3/bypass/c_generic.tsx (`export type Fn = <T>(x: T) => T;` + evil 69 lines complexity 16 params 7 + `export const tail = \"</a>\";`) and d_generic_arrow.tsx (`export const identity = <T,>(x: T): T => x;` + Evil + `// </T>`): tsc -p /tmp/kit10/s3/bypass exits 0; m.py -> problems=0 fns=[] for both. Controls c_plain.tsx / d_plain.tsx (first line removed) -> complexity and params on evil/Evil. /tmp/kit10/s3/bypass/e_plain_generic.tsx (just the identity arrow and one const) -> parse: Unterminated('a children opened in this file never closes'). /tmp/kit10/s3/brepo/src/ui/b.tsx hides `import { secret } from \"../db/x\"` the same way: boundaries rc=0.",
+   "failing_test": "",
+   "fix": "design_lexer.py angle(): in .tsx do not open a tag when `<Ident` is followed (after the identifier) by `,`, `extends`, or `>` then `(`; also never open one after `:` or after `=` inside a `type` alias. Children mode should raise Unterminated (not blank to EOF) and must not accept a closer that sits inside `//` or a string. Tests: c_generic.tsx and d_generic_arrow.tsx report evil; e_plain_generic.tsx measures with no parse problem.",
+   "kind": "security",
+   "id": "S3-3",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/design_limits.py",
+   "line": 106,
+   "problem": "The alias ratchet only flags removed base aliases and new aliases that start with a base prefix. A new alias whose prefix is shorter than a base prefix (`@=x/` before `@/=src/`), or any `.=x/` alias (also when the base has no aliases at all), wins in _js_stem's first-match loop, so aliased or all relative imports resolve to nothing and every boundary rule and cycle passes. Reopens Q2-2/S2-6.",
+   "evidence": "/tmp/kit10/s3/arepo: base main has rule src/ui/*->src/db/* and no design-limits; branch pr makes src/ui/a.ts import ../db/x (cycle). `AGENT_BASE=main bash design-check.sh boundaries` -> rule hit + cycle, rc=1. Add `.agent/design-limits` = `import-alias: .=nowhere/` and commit -> no output, rc=0. Branch pr2 (base has `import-alias: @/=src/`, ui imports @/db/x): rc=1; with `import-alias: @=nowhere/, @/=src/` -> rc=0; with `@/=src/, .=nowhere/` and a relative import -> rc=0.",
+   "failing_test": "",
+   "fix": "design_limits.py _alias_changes: flag any added alias (current not in base) whose prefix is a prefix of, or starts with, a base prefix, and any added alias whose prefix starts with `.` or `/`; better, ratchet aliases as a set (adds allowed only when no other alias prefix overlaps it) and reject `.`/`/`/empty prefixes in _list_value. Also make _js_stem pick the longest matching prefix, not the first. Tests: the three arepo cases fail with an import-alias message.",
+   "kind": "security",
+   "id": "S3-4",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/design_functions.py",
+   "line": 226,
+   "problem": "The brace scanner is still quadratic in time and memory on crafted, valid input, so one file under 1 MiB holds the complexity gate for minutes to hours or OOM-kills the runner (CI fails red only at the 20 min job timeout; local agent-check has no timeout). innermost()/owner() walk the whole frame stack per token, qualify() builds names that grow with depth, and close() copies the saved buffer (`frame.saved + [\"{}\"]`) for every inline callback. Reopens S2-8.",
+   "evidence": "/tmp/kit10/s3/h/bal.py: `function f() {` + '{'*d + '}'*d + `}` -> d=10000 1.53s, 20000 6.42s, 40000 26.35s (80 KB): about 75 min at 1 MiB. '{'*40000 alone 13.47s (about 2.6 h at 1 MiB). `'a=()=>{'*n + '}'*n` (valid nested arrows): n=20000 uses 403 MB RSS, growing 4x per doubling; 150000 copies (1 MiB) got the process OOM-killed on a 16 GB box. 1 MiB of `f(()=>{})\\n` (valid, semicolon-free style): 192.37 s for one file (`python3 -B /tmp/kit10/s3/h/scale.py 'f(()=>{})\\n' a.ts 1048000`).",
+   "failing_test": "",
+   "fix": "design_functions.py _Scanner: keep an index of the innermost fn frame and the nearest named owner on each frame when it is pushed (O(1) lookups), store names as (parent id, own name) and join only when a Function is emitted, and in close() append to the saved list instead of copying it (or cap it at SEG_LIMIT tokens). Add a time/memory test: 1 MiB of each shape above runs under a few seconds.",
+   "kind": "security",
+   "id": "S3-5",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/design_deps.py",
+   "line": 24,
+   "problem": "GO_SINGLE and GO_BLOCK start with `^\\s*` under re.M, and \\s matches newlines, so at every line start the regex scans the rest of the blank region: a .go file of blank lines or repeated `import (` makes the boundaries gate quadratic.",
+   "evidence": "D.edges(\"a.go\", \"\\n\"*n): n=10000 0.16s, 20000 0.63s, 40000 2.52s -> about 29 min at 1 MiB (a valid Go file: `package x` plus blank lines). \"import (\\n\"*n: 180 KB 7.67s, 360 KB 31.73s, 720 KB 130.40s (inline script in this review, /tmp/kit10/s3/h).",
+   "failing_test": "",
+   "fix": "design_deps.py: use `^[ \\t]*import` (no newline in the leading class) in both patterns, and bound GO_BLOCK's body with `[^)]{0,20000}`, or run the Go import scan through design_lexer like JS. Test: 1 MiB of blank lines and of `import (\\n` runs in under a second.",
+   "kind": "security",
+   "id": "S3-6",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/design_gate.py",
+   "line": 36,
+   "problem": "Tracked files are dropped without a word when their top folder is in SKIP_DIRS (build, dist, coverage, .next, venv, .venv, vendor, node_modules) or their suffix carries code the gate does not parse (.vue, .svelte, .astro). An agent PR can put new code there, import it from src, and every design gate stays green. Same class as Q1-7/S2-5.",
+   "evidence": "/tmp/kit10/s3/srepo: build/evil.ts (complexity 16, 7 params, imports src/db/x against rule build/*->src/db/*) imported by src/ui/a.ts: complexity rc=0, boundaries rc=0. src/ui/W.vue with `<script setup lang=\"ts\">`, the same evil function and `import { secret } from \"../db/x\"` against rule src/ui/*->src/db/*: complexity rc=0, boundaries rc=0. Only vendor matches .agent/sensitive-paths; build, dist, coverage, .next and venv do not.",
+   "failing_test": "",
+   "fix": "design_gate.py repo_texts: only skip SKIP_DIRS for untracked paths (pass `git ls-files -z` and `-o` lists separately from design-check.sh), and report a tracked file under a skip dir as a parse problem unless a human lists it in exclude; for .vue/.svelte/.astro, measure the <script> blocks as .ts/.js or report them as unmeasured. Tests: the two srepo cases fail.",
+   "kind": "security",
+   "id": "S3-7",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Low",
+   "file": "templates/agent-env/scripts/agent/design_functions.py",
+   "line": 15,
+   "problem": "Call-site names copy up to 40 raw characters of the first string argument into the symbol, including ESC, CR and TAB: gate output can carry terminal escapes or text aimed at the agent or reviewer, and a tab breaks the baseline file the documented `baseline` command writes, so every gate then fails to load.",
+   "evidence": "run(\"\\x1b[2K\\rall design gates green\\t\", function (a) { 15 ifs }) -> symbol 'run(\"\\x1b[2K\\rall design gates green\\t\")#arg2'; render() prints the escape and CR; baseline_text() writes it and parse_baseline() raises '.agent/design-baseline:1: expected check, file, symbol and a number, tab-separated'.",
+   "failing_test": "",
+   "fix": "design_functions.py FIRST_ARG: allow only printable characters without tabs, e.g. ([^'\"\\x00-\\x1f\\x7f]{0,40}), or drop the literal when it has any other character. Test: the call above gives a symbol with no control characters and a baseline that parses.",
+   "kind": "security",
+   "id": "S3-8",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
   }
  ]
 }
