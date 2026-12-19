@@ -21,7 +21,7 @@ Write the threat model before any code, as `.agent/threats/<branch>.json` (slash
 - `actors`: every role in `.agent/security-profile.json`, plus `other-tenant` when `.agent/project.md` has a tenant key.
 - `kind`: spoofing, tampering, repudiation, info-disclosure, denial-of-service, elevation or abuse.
 - `surfaces`: every changed or deleted route, guard or sensitive-path file must match one (a glob, a file or a folder).
-- Each threat has a `test` (`path::name`: a file matching `test_files` in the profile, with the name quoted in a test call or after def, func, fn or test) or `accepted` with the reason. The security reviewer judges accepted risks; the human sees them in the PR.
+- Each threat has a `test` (`path::name`: a test file, with the name as the string of an it, test, describe or t.Run call, or the name after def, func, fn, fun, function, void or Task; a pytest id like `tests/test_x.py::TestX::test_y` works) or `accepted` with the reason. The security reviewer judges accepted risks; the human sees them in the PR.
 
 ## Auth matrix
 `.agent/security-profile.json` (human-owned) says which files declare routes and which are shared guards, the roles, and which cells are always deny. Run the auth tests through `python3 scripts/agent/auth_matrix.py run -- <test command>`. For every route in scope, every role and own and other tenant, each test appends one line to the file in `$AUTH_MATRIX_OUT`:
@@ -32,4 +32,4 @@ Write the threat model before any code, as `.agent/threats/<branch>.json` (slash
 
 `got` is what the real request returned: allow for a 2xx, deny for 401, 403 or 404. Another tenant, the anonymous role off `public_routes` and the `deny` rules must expect deny, whatever the test says.
 
-`route_hint` (default: any method call whose first argument is a path string) flags lines in a route file that look like routes but that `route_pattern` misses, so a new way of declaring routes fails loudly instead of leaving the matrix. Deleting or renaming a route or guard file puts every route in scope, and a public route may answer another tenant.
+`route_hint` (default: an HTTP verb or `route` called on a router-like name such as `app`, `router` or `apiRouter`) flags route-file lines that `route_pattern` misses, and any changed file outside `route_files`, `not_route_files` (client code) and tests that declares a route; both fail loudly instead of leaving the matrix. A route declared twice fails. Deleting or renaming a route or guard file puts every route in scope, and a public route may answer another tenant. Route strings are as written in the file: mount prefixes are not added, so keep one route file per mount.

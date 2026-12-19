@@ -21,9 +21,12 @@ DEFAULT_EXEMPT = ("*.md", "docs/*", "LICENSE", ".gitignore", ".agent/*", ".claud
                   ".github/workflows/agent-*", ".github/actions/agent-setup/*",
                   ".github/pull_request_template.md", ".github/copilot-instructions.md")
 TENANT_LINE = re.compile(r"^- Tenant key:\s*(.*)$", re.MULTILINE)
-LIST_KEYS = ("roles", "route_files", "guard_files", "public_routes", "cross_tenant_routes", "exempt", "test_files")
-DEFAULT_TEST_FILES = ("*test*", "*spec*")
-DEFAULT_ROUTE_HINT = r"\.\w+\s*\(\s*[`'\"]/"
+LIST_KEYS = ("roles", "route_files", "guard_files", "public_routes", "cross_tenant_routes", "exempt", "test_files", "not_route_files")
+DEFAULT_TEST_FILES = ("*.test.*", "*.spec.*", "*_test.*", "*_spec.*", "test_*", "*/test_*", "tests/*", "*/tests/*", "test/*", "*/test/*",
+                      "__tests__/*", "*/__tests__/*", "spec/*", "*/spec/*", "*.tests/*")
+HTTP_VERBS = "get|post|put|patch|delete|all|options|head|route"
+ROUTER = r"\b(?:app|api|r|router|routes|server|fastify|hono|\w+Router|\w+_router)\s*"
+DEFAULT_ROUTE_HINT = ROUTER + r"(?:\.\s*(?:" + HTTP_VERBS + r")|\[\s*[`'\"](?:" + HTTP_VERBS + r")[`'\"]\s*\])\s*\("
 GIT_ENV = {"GIT_CONFIG_NOSYSTEM": "1", "GIT_TERMINAL_PROMPT": "0"}
 
 
@@ -43,10 +46,16 @@ def read_capped(path: Path, limit: int) -> str:
 
 
 def inside(root: Path, rel: str) -> Path | None:
-    if not rel or rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", rel):
+    parts = re.split(r"[/\\]", rel)
+    if not rel or rel.startswith(("/", "\\")) or re.match(r"^[A-Za-z]:", rel) or ".." in parts:
         return None
-    target = (root / rel).resolve()
-    return target if target.is_relative_to(root.resolve()) else None
+    target = root.resolve() / rel
+    walked = root.resolve()
+    for part in parts:
+        walked = walked / part
+        if walked.is_symlink():
+            return None
+    return target
 
 
 def matches(path: str, globs) -> bool:

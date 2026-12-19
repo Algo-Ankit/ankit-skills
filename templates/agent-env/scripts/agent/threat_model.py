@@ -30,7 +30,11 @@ THREAT_ID = re.compile(r"^T\d{1,3}$")
 OTHER_TENANT = "other-tenant"
 SENSITIVE_FILE = ".agent/sensitive-paths"
 TEXT_FIELDS = ("what", "mitigation")
-COMMENT = re.compile(r"^\s*(?:#|//|/\*|\*|--|<!--)")
+BLOCK_COMMENT = re.compile(r"/\*.*?\*/|<!--.*?-->", re.DOTALL)
+LINE_COMMENT = re.compile(r"(?:^|\s)(?://|#|--)")
+TEST_CALL = r"\b(?:it|test|describe|context|specify|scenario|t\.Run|s\.Run)(?:\.only)?\s*\(\s*"
+TEST_DECL = r"\b(?:def|func|fn|fun|function|void|Task)\s+"
+NAMED = re.compile(r"[A-Za-z0-9_.-]{3,}")
 
 
 def threat_path(branch: str) -> str:
@@ -52,14 +56,15 @@ def strings(value: object, field: str, problems: list[str]) -> list[str]:
 
 
 def declares(source: str, name: str) -> bool:
-    quoted = re.compile(r"[`'\"]" + re.escape(name) + r"[`'\"]")
-    named = re.compile(r"\b(?:def|func|fn|function|test)\s+" + re.escape(name) + r"\b")
-    code = [line for line in source.splitlines() if not COMMENT.match(line)]
+    quoted = re.compile(TEST_CALL + r"[`'\"]" + re.escape(name) + r"[`'\"]")
+    named = re.compile(TEST_DECL + re.escape(name) + r"\s*\(")
+    code = [LINE_COMMENT.split(line, maxsplit=1)[0] for line in BLOCK_COMMENT.sub("", source).splitlines()]
     return any(quoted.search(line) or named.search(line) for line in code)
 
 
 def test_problems(root: Path, tid: str, ref: str, profile: dict) -> list[str]:
-    rel, sep, name = ref.partition("::")
+    rel, sep, node = ref.partition("::")
+    name = node.rsplit("::", 1)[-1]
     target = sp.inside(root, rel)
     if not sep or not name.strip():
         return [f"{tid}: test must be 'path::test name'"]
@@ -108,9 +113,9 @@ def threat_problems(root: Path, items: object, actors: list[str], profile: dict 
 
 def coverage_problems(root: Path, doc: dict, changed: list[str], profile: dict, tenant: str | None) -> list[str]:
     surfaces = [s for s in doc.get("surfaces", []) if isinstance(s, str)]
-    problems = [f"surface {s!r} names nothing: list the files or folders it covers" for s in surfaces if not s.strip("*/")]
+    problems = [f"surface {s!r} names nothing: list the files or folders it covers" for s in surfaces if not NAMED.search(s)]
     globs = profile["route_files"] + profile["guard_files"] + read_sensitive(root)
-    named = [s for s in surfaces if s.strip("*/")]
+    named = [s for s in surfaces if NAMED.search(s)]
     problems += [f"{p} is a sensitive, route or guard file outside the threat model's surfaces"
                  for p in changed if sp.matches(p, globs) and not any(sp.covers(p, s) for s in named)]
     actors = doc.get("actors", []) if isinstance(doc.get("actors"), list) else []
@@ -129,16 +134,17 @@ def read_sensitive(root: Path) -> list[str]:
     return [s.strip() for s in sp.read_capped(path, MAX_BYTES).splitlines() if s.strip() and not s.startswith("#")]
 
 
-def shape_problems(doc: dict) -> list[str]:
+def shape_problems(doc: dict, needed: list[str]) -> list[str]:
     problems: list[str] = []
     for field in ("ticket", "summary"):
         text(doc.get(field), field, problems)
     strings(doc.get("assets"), "assets", problems)
     actors = strings(doc.get("actors"), "actors", problems)
+    problems += [f"actors must include {role!r}" for role in needed if role not in actors]
     return problems + threat_problems(Path("."), doc.get("threats"), actors, None)
 
 
-def order_problems(root: Path, base: str, rel: str, exempt: list[str]) -> list[str]:
+def order_problems(root: Path, base: str, rel: str, exempt: list[str], needed: list[str]) -> list[str]:
     start = sp.merge_base(root, base)
     for commit in sp.git(root, "rev-list", "--reverse", f"{start}..HEAD").split():
         files = sp.git(root, "diff-tree", "-z", "--cc", "--no-commit-id", "--name-only", "-r", "--no-renames", commit).split("\0")
@@ -149,9 +155,8 @@ def order_problems(root: Path, base: str, rel: str, exempt: list[str]) -> list[s
             doc = json.loads(sp.git(root, "show", f"{commit}:{rel}")[:MAX_BYTES])
         except (ValueError, json.JSONDecodeError):
             return [f"{late} without it"]
-        if not isinstance(doc, dict) or shape_problems(doc):
+        if not isinstance(doc, dict) or shape_problems(doc, needed):
             return [f"{late} while the threat model there is still incomplete"]
-        return []
     return []
 
 
@@ -195,7 +200,7 @@ def check(root: Path, base: str | None, branch: str | None) -> list[str]:
     problems += threat_problems(root, doc.get("threats"), actors, profile)
     problems += coverage_problems(root, doc, code, profile, tenant)
     try:
-        problems += order_problems(root, base, rel, profile["exempt"])
+        problems += order_problems(root, base, rel, profile["exempt"], profile["roles"] + ([OTHER_TENANT] if tenant else []))
     except ValueError as error:
         problems.append(str(error))
     return problems

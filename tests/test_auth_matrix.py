@@ -197,10 +197,37 @@ class AuthMatrixTests(unittest.TestCase):
                 self.repo.write("src/stock.routes.ts", f"router.get('/stock', h)\n{line}\n")
                 self.assertIn("route_pattern", " ".join(self.verify()))
 
-    def test_changed_route_file_with_no_routes_fails(self):
-        self.repo.write("src/stock.routes.ts", "export {}\n")
-        self.repo.commit("empty")
-        self.assertIn("no route", " ".join(self.verify()))
+    def test_route_helper_file_and_plain_calls_pass(self):
+        self.repo.write("src/routes.types.ts", "export type R = 1\n")
+        self.repo.write("src/stock.routes.ts", "router.get('/stock', h)\nrouter.post('/stock/adjust', h)\n"
+                        "res.redirect('/login')\nrouter.use('/admin', admin)\nreq.path.startsWith('/public')\n")
+        head = self.repo.commit("helpers")
+        self.results(rows(head, STOCK))
+        self.assertEqual(self.verify(), [])
+
+    def test_route_with_non_literal_path_fails(self):
+        for line in ("router.post(WIPE, h)", "router['post']('/x', h)", "router.post(`${base}/x`, h)"):
+            with self.subTest(line=line):
+                self.repo.write("src/stock.routes.ts", f"router.get('/stock', h)\n{line}\n")
+                self.assertIn("route_pattern", " ".join(self.verify()))
+
+    def test_route_declared_outside_route_files_fails(self):
+        self.repo.write("src/app.ts", "app.post('/stock/wipe', h)\n")
+        self.repo.commit("sneaky route")
+        self.assertIn("src/app.ts", " ".join(self.verify()))
+
+    def test_client_files_may_call_routes(self):
+        repo = Repo(profile=dict(PROFILE, not_route_files=["web/*"]))
+        self.addCleanup(repo.close)
+        repo.write("web/api.ts", "axios.post('/stock/adjust', body)\n")
+        repo.commit("client")
+        self.assertEqual(matrix.verify(repo.root, "main")[0], [])
+
+    def test_duplicate_route_declaration_fails(self):
+        self.repo.write("src/catalog.routes.ts", "router.get('/catalog', h)\nrouter.get('/stock', dump)\n")
+        head = self.repo.commit("shadow")
+        self.results(rows(head, ["GET /catalog", "GET /stock"]))
+        self.assertIn("declared twice", " ".join(self.verify()))
 
     def test_public_route_may_allow_other_tenant(self):
         self.repo.write("src/catalog.routes.ts", "router.get('/catalog', h)\nrouter.get('/health', h)\n")

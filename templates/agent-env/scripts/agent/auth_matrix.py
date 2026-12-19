@@ -69,9 +69,29 @@ def routes_in(root: Path, rel: str, pattern: re.Pattern, hint: re.Pattern) -> se
         if not any(start <= hit.start() < end for start, end in spans):
             line = source.count("\n", 0, hit.start()) + 1
             raise ValueError(f"{rel}:{line} looks like a route that route_pattern in {sp.PROFILE_FILE} misses: widen the pattern")
-    if not found:
-        raise ValueError(f"{rel} is a changed route file, but route_pattern finds no route in it")
     return found
+
+
+def stray_routes(root: Path, paths: list[str], profile: dict, hint: re.Pattern) -> list[str]:
+    skip = profile["route_files"] + profile["exempt"] + profile["test_files"] + profile["not_route_files"]
+    found = []
+    for rel in paths:
+        if (root / rel).is_file() and not sp.matches(rel, skip):
+            hit = hint.search(sp.read_capped(root / rel, MAX_ROUTE_FILE_BYTES))
+            if hit:
+                found.append(rel)
+    return found
+
+
+def all_routes(root: Path, route_files: list[str], pattern: re.Pattern, hint: re.Pattern) -> dict[str, set[str]]:
+    by_file = {rel: routes_in(root, rel, pattern, hint) for rel in route_files}
+    seen: dict[str, str] = {}
+    for rel, routes in by_file.items():
+        for route in routes:
+            if route in seen:
+                raise ValueError(f"{route} is declared twice, in {seen[route]} and {rel}: one route, one handler")
+            seen[route] = rel
+    return by_file
 
 
 def hint_pattern(profile: dict) -> re.Pattern:
@@ -113,10 +133,14 @@ def scope(root: Path, base: str | None) -> tuple[dict, list[str]]:
     if not route_files:
         raise ValueError(f"{sp.PROFILE_FILE}: route_files match no file in the repo")
     changed = sp.changed_paths(root, sp.resolve_base(root, base))
+    stray = stray_routes(root, changed, profile, hint)
+    if stray:
+        raise ValueError(f"{', '.join(stray)} declares routes outside route_files: move them, or a human adds the file to route_files or not_route_files")
+    by_file = all_routes(root, route_files, pattern, hint)
     gone = sp.deleted(root, changed)
     widen = any(sp.matches(p, profile["guard_files"]) for p in changed) or any(sp.matches(p, profile["route_files"]) for p in gone)
-    in_scope = route_files if widen else [p for p in changed if p not in gone and sp.matches(p, profile["route_files"])]
-    return context, sorted(set().union(*(routes_in(root, p, pattern, hint) for p in in_scope)))
+    in_scope = route_files if widen else [p for p in changed if p in by_file]
+    return context, sorted(set().union(*(by_file[p] for p in in_scope)))
 
 
 def read_rows(path: Path, roles: list[str]) -> tuple[list[dict], list[str]]:

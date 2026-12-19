@@ -14,10 +14,6 @@
     "src/*guard*",
     "src/*middleware*"
   ],
-  "test_files": [
-    "*test*",
-    "*spec*"
-  ],
   "route_pattern": "\\b\\w+\\.(?P<method>get|post|put|patch|delete)\\(\\s*['\"`](?P<path>/[^'\"`]*)",
   "public_routes": [
     "GET /health"
@@ -40,5 +36,6 @@
         "*refund*"
       ]
     }
-  ]
+  ],
+  "not_route_files": []
 }

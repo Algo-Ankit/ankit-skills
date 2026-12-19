@@ -239,6 +239,71 @@ class ThreatModelTests(unittest.TestCase):
         self.repo.commit("model after")
         self.assertIn("before any code", " ".join(self.check()))
 
+    def test_jvm_dotnet_and_pytest_node_ids_count(self):
+        self.repo.write("src/test/StockTest.kt", "@Test fun agentCannotAdjust() {}\n")
+        self.repo.write("src/test/StoreTest.java", "@Test void otherStoreDenied() {}\n")
+        self.repo.write("tests/test_stock.py", "class TestStock:\n    def test_agent(self):\n        pass\n")
+        for first, second in (("src/test/StockTest.kt::agentCannotAdjust", "src/test/StoreTest.java::otherStoreDenied"),
+                              ("tests/test_stock.py::TestStock::test_agent", "src/test/StoreTest.java::otherStoreDenied")):
+            with self.subTest(first=first):
+                doc = threat_doc()
+                doc["threats"][0]["test"], doc["threats"][1]["test"] = first, second
+                self.repo.write(".agent/threats/inv-12-po.json", json.dumps(doc))
+                self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+                self.assertEqual(self.check(), [])
+
+    def test_name_outside_a_real_test_call_fails(self):
+        self.repo.write("tests/fake.test.ts", "it.skip('agent cannot adjust stock')\nconst x = 'other store is denied'\n"
+                        "/* it('agent one') */\nfoo() // it('agent two')\n")
+        self.repo.write("src/latest.ts", "it('agent three')\n")
+        for ref in ("tests/fake.test.ts::agent cannot adjust stock", "tests/fake.test.ts::other store is denied",
+                    "tests/fake.test.ts::agent one", "tests/fake.test.ts::agent two", "src/latest.ts::agent three"):
+            with self.subTest(ref=ref):
+                doc = threat_doc()
+                doc["threats"][0]["test"] = ref
+                self.repo.write(".agent/threats/inv-12-po.json", json.dumps(doc))
+                self.repo.write("tests/stock.test.ts", STOCK_TEST)
+                self.assertIn("T1", " ".join(self.check()))
+
+    def test_dotdot_and_symlink_test_paths_fail(self):
+        (self.repo.root / "tests").mkdir(exist_ok=True)
+        (self.repo.root / "tests/link.test.ts").symlink_to("../.agent/threats/inv-12-po.json")
+        for ref in ("tests/../.agent/threats/inv-12-po.json::agent cannot adjust stock",
+                    "tests/link.test.ts::agent cannot adjust stock"):
+            with self.subTest(ref=ref):
+                doc = threat_doc()
+                doc["threats"][0]["test"] = ref
+                doc["threats"][1]["what"] = "it('agent cannot adjust stock')"
+                self.repo.write(".agent/threats/inv-12-po.json", json.dumps(doc))
+                self.repo.write("tests/stock.test.ts", STOCK_TEST)
+                self.assertIn("T1", " ".join(self.check()))
+
+    def test_every_code_commit_needs_a_complete_model(self):
+        doc = threat_doc(actors=["x"])
+        for threat_item in doc["threats"]:
+            threat_item["who"] = "x"
+        self.repo.write(".agent/threats/inv-12-po.json", json.dumps(doc))
+        self.repo.commit("weak placeholder")
+        self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+        self.repo.commit("code")
+        self.repo.write("tests/stock.test.ts", STOCK_TEST)
+        self.repo.write(".agent/threats/inv-12-po.json", json.dumps(threat_doc()))
+        self.repo.commit("real model")
+        self.assertIn("before any code", " ".join(self.check()))
+
+    def test_merged_side_branch_code_without_model_fails(self):
+        self.model_then_code()
+        self.repo.git("switch", "-q", "-c", "side", "main")
+        self.repo.write("src/guards/auth.ts", "export const guard = 9\n")
+        self.repo.commit("side code")
+        self.repo.git("switch", "-q", "inv-12-po")
+        self.repo.git("merge", "-q", "--no-edit", "side")
+        self.assertIn("before any code", " ".join(self.check()))
+
+    def test_surface_needs_a_real_name(self):
+        self.model_then_code(threat_doc(surfaces=["*s*", "src/stock.routes.ts", "src/guards/*"]))
+        self.assertIn("*s*", " ".join(self.check()))
+
     def test_cli_prints_problems_and_exits_nonzero(self):
         self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
         self.repo.commit("code")
