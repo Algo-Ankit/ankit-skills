@@ -1,5 +1,9 @@
 # How verify-app.sh runs the real app before it runs the acceptance scenarios.
+# It runs in a fresh checkout of the commit: only tracked files, no
+# node_modules, .venv or .env. So setup installs and configures, and secrets
+# come from the environment, never from a file in the repo.
 # Leave start out for a library or CLI: the scenarios then run on their own.
+# setup: npm ci --silent
 # start: npm run start
-# ready: curl -fsS http://localhost:3000/health
+# ready: curl -fsS --max-time 2 http://localhost:3000/health
 # ready-timeout: 60

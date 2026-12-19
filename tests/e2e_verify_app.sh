@@ -58,6 +58,20 @@ echo "ok   a scenario runs against the real app on the exact commit and its log 
 if curl -fsS "http://127.0.0.1:$port/" > /dev/null 2>&1; then fail "the app is still running"; fi
 [ "$(git worktree list | wc -l)" = 1 ] || fail "a checkout was left behind"
 echo "ok   the app is stopped and no checkout is left behind"
+git checkout -q --detach
+GITHUB_HEAD_REF=inv-5 bash scripts/agent/verify-app.sh > "$work/run.txt" || { cat "$work/run.txt"; fail "a detached CI checkout found no branch"; }
+grep -q "ok cart-total" "$work/run.txt" || { cat "$work/run.txt"; fail "a detached CI checkout proved nothing"; }
+git switch -q inv-5
+echo "ok   a detached CI checkout takes the branch from GITHUB_HEAD_REF"
+python3 app.py > /dev/null 2>&1 &
+squatter=$!
+sleep 1
+code=0
+bash scripts/agent/verify-app.sh > "$work/run.txt" 2>&1 || code=$?
+kill "$squatter"
+wait "$squatter" 2> /dev/null || true
+if [ "$code" = 0 ] || ! grep -q "already answers" "$work/run.txt"; then cat "$work/run.txt"; fail "a server already answering the ready check was taken as this commit's app"; fi
+echo "ok   a server already answering the ready check fails the run"
 printf 'cart-total: curl -fsS http://127.0.0.1:%s/ | grep total=11\n' "$port" > "$acc"
 bash scripts/agent/verify-app.sh > "$work/run.txt" || { cat "$work/run.txt"; fail "an uncommitted edit to the scenario was used"; }
 echo "ok   only the committed scenario runs, not an uncommitted edit"
@@ -67,6 +81,37 @@ bash scripts/agent/verify-app.sh > "$work/run.txt" || code=$?
 [ "$code" != 0 ] || fail "a failed scenario passed"
 python3 -c "import json; d = json.load(open('.agent/evidence/proof.json')); assert d['scenarios'][0]['exit'] != 0" || fail "the failure is not in the proof"
 echo "ok   a failed scenario fails the check and is recorded as failed"
+# shellcheck disable=SC2016
+printf 'start: echo "boot GH_TOKEN=$GH_TOKEN"; exit 1\nready: false\n' > .agent/app
+git commit -qam "inv-5: app that crashes printing its token"
+GH_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123 bash scripts/agent/verify-app.sh > "$work/run.txt" 2>&1 || true
+grep -q "stopped before it was ready" "$work/run.txt" || { cat "$work/run.txt"; fail "a crashing app was not reported"; }
+if grep -q ghp_ "$work/run.txt"; then fail "a crashing app printed its token into the check log"; fi
+echo "ok   a crashing app's log is redacted"
+printf 'start: sleep 30\nready: sleep 60\nready-timeout: 2\n' > .agent/app
+git commit -qam "inv-5: ready probe that hangs"
+code=0
+SECONDS=0
+bash scripts/agent/verify-app.sh > "$work/run.txt" 2>&1 || code=$?
+if [ "$code" = 0 ] || [ "$SECONDS" -gt 20 ]; then cat "$work/run.txt"; fail "a hanging ready probe was not cut off (took ${SECONDS}s)"; fi
+echo "ok   a hanging ready probe fails within the ready timeout"
+printf 'start: sleep 1234\n' > .agent/app
+printf 'slow: sleep 77\n' > "$acc"
+git commit -qam "inv-5: slow scenario"
+bash scripts/agent/verify-app.sh > /dev/null 2>&1 &
+run=$!
+sleep 3
+kill -TERM "$run"
+wait "$run" 2> /dev/null || true
+sleep 1
+if pgrep -f "sleep 1234" > /dev/null || pgrep -f "sleep 77" > /dev/null; then fail "a stopped run left the app or the scenario running"; fi
+[ "$(git worktree list | wc -l)" = 1 ] || fail "a stopped run left a checkout behind"
+echo "ok   stopping a run stops the app and the running scenario"
+printf 'setup: printf ready > built.txt\n' > .agent/app
+printf 'uses-setup: grep -q ready built.txt\n' > "$acc"
+git commit -qam "inv-5: scenario needs the setup step"
+bash scripts/agent/verify-app.sh > "$work/run.txt" || { cat "$work/run.txt"; fail "the setup step did not run in the fresh checkout"; }
+echo "ok   setup runs in the fresh checkout before the app and the scenarios"
 printf 'start: sleep 30\nready: false\nready-timeout: 2\n' > .agent/app
 git commit -qam "inv-5: app that never gets ready"
 code=0

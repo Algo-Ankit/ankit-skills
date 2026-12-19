@@ -35,7 +35,7 @@ def write_proof(root, head=HEAD):
              "log": "cart-total.log", "log_sha256": hashlib.sha256(b"200 total=10\n").hexdigest()}
     doc = {"tool": "verify-app.sh", "head": head, "acceptance_sha256": gate.pg.sha256(ACCEPT), "scenarios": [entry]}
     (root / ".agent/evidence/proof.json").write_text(json.dumps(doc))
-    return ["--acceptance", str(root / "acceptance.txt")]
+    return ["--acceptance", str(root / "acceptance.txt"), "--proof", str(root / ".agent/evidence/proof.json")]
 
 
 def finding(**over):

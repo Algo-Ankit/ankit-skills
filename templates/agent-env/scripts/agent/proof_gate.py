@@ -17,13 +17,17 @@ from pathlib import Path
 
 LINE = re.compile(r"^([a-z0-9][a-z0-9-]{0,62}):\s*(\S.*)$")
 REF = re.compile(r"\[(check|proof):\s*([A-Za-z0-9_.-]{1,64})\s*\]")
-HEADING = re.compile(r"^\s*#{1,6}\s+(.*)$")
+HEADING = re.compile(r"^\s{0,3}(#{1,6})\s+(.*)$")
+FENCE = re.compile(r"^\s{0,3}(```|~~~)")
+MARKER = re.compile(r"^(?:>\s*)*(?:[-*+]|\d+[.)])?\s*")
+NO_OP = re.compile(r"^\s*(?:(?::|(?:echo|printf)\b)[^;&|]*|(?:((/usr)?/bin/)?true|exit(\s+0)?)\s*(#.*)?)$"
+                   r"|(\|\||;)\s*(?:(?:echo|printf)\b.*|(?:((/usr)?/bin/)?true|:|exit\s+0)\s*(#.*)?)$")
 SCORECARD = re.compile(r"<!-- review-gate:start -->.*?<!-- review-gate:end -->", re.DOTALL)
 MAX_SCENARIOS = 50
 MAX_LOG_BYTES = 1_000_000
-SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSWORD|PASSWD|API_?KEY|PRIVATE_KEY|CREDENTIAL", re.IGNORECASE)
+SECRET_NAME = re.compile(r"TOKEN|SECRET|PASS|KEY|AUTH|CREDENTIAL|DSN|SESSION|COOKIE|_URL$", re.IGNORECASE)
 SECRET_VALUE = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
-                          r"|xox[abprs]-[A-Za-z0-9-]{10,}|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
+                          r"|xox[abprs]-[A-Za-z0-9-]{10,}|[rs]k_(?:live|test)_[A-Za-z0-9]{8,}|(?<=://)[^/\s:@]+:[^/\s@]+(?=@)|(?i:bearer)\s+[A-Za-z0-9._~+/=-]{8,}|-----BEGIN [A-Z ]*PRIVATE KEY-----)")
 
 
 def sha256(text: str) -> str:
@@ -39,6 +43,8 @@ def scenarios(text: str) -> dict[str, str]:
         match = LINE.match(line)
         if not match:
             raise ValueError(f"acceptance line is not 'name: command' with a lower-case name: {line[:80]}")
+        if NO_OP.search(match.group(2)):
+            raise ValueError(f"acceptance scenario {match.group(1)} does nothing: give it a command that drives the app")
         if match.group(1) in found:
             raise ValueError(f"acceptance scenario {match.group(1)} is listed twice")
         found[match.group(1)] = match.group(2)
@@ -100,17 +106,22 @@ def passed_scenarios(proof, acceptance: str, head: str, logs: Path | None) -> li
 
 def evidence_items(body: str) -> list[str]:
     body = SCORECARD.sub("", re.sub(r"<!--(?!\s*review-gate:).*?-->", "", body, flags=re.DOTALL))
-    items, inside = [], False
+    items, level, fenced = [], 0, False
     for line in body.splitlines():
-        heading = HEADING.match(line)
-        if heading:
-            inside = heading.group(1).strip().lower().startswith("evidence")
+        if FENCE.match(line):
+            fenced = not fenced
             continue
-        item = line.strip()
-        if inside and re.match(r"^[-*+]\s+\S", item):
-            text = item[1:].strip()
-            if not (text.startswith("[ ]") or text.lower().startswith("not run")):
-                items.append(text)
+        heading = None if fenced else HEADING.match(line)
+        if heading:
+            depth = len(heading.group(1))
+            if heading.group(2).strip().lower().startswith("evidence"):
+                level = depth
+            elif level and depth <= level:
+                level = 0
+            continue
+        text = MARKER.sub("", line.strip(), count=1).strip()
+        if level and not fenced and text and not text.startswith("[ ]") and not re.match(r"(?i)not run\b", text):
+            items.append(text)
     return items
 
 
@@ -132,9 +143,17 @@ def evidence_problems(body: str, passed_checks, passed_scenarios_) -> list[str]:
 
 def redact(text: str, env=os.environ) -> str:
     for name, value in env.items():
-        if SECRET_NAME.search(name) and len(value) >= 8:
+        if SECRET_NAME.search(name) and len(value) >= 8 and (not name.upper().endswith("_URL") or "@" in value):
             text = text.replace(value, "[redacted]")
     return SECRET_VALUE.sub("[redacted]", text)
+
+
+def tail(path: Path) -> str:
+    size = path.stat().st_size
+    with path.open("rb") as handle:
+        handle.seek(max(0, size - MAX_LOG_BYTES))
+        data = handle.read(MAX_LOG_BYTES).decode("utf-8", errors="replace")
+    return f"[first {size - MAX_LOG_BYTES} bytes cut]\n" + data if size > MAX_LOG_BYTES else data
 
 
 def write(acceptance_file: Path, head: str, runs: Path, out: Path) -> int:
@@ -143,7 +162,7 @@ def write(acceptance_file: Path, head: str, runs: Path, out: Path) -> int:
     logs.mkdir(parents=True, exist_ok=True)
     entries, failed = [], 0
     for name, command in scenarios(acceptance).items():
-        raw = (runs / f"{name}.raw").read_bytes()[:MAX_LOG_BYTES].decode("utf-8", errors="replace")
+        raw = tail(runs / f"{name}.raw")
         exit_text = (runs / f"{name}.exit").read_text().strip()
         code = int(exit_text) if exit_text.isdigit() else -1
         log = redact(raw).encode("utf-8")
@@ -168,12 +187,15 @@ def main(argv: list[str]) -> int:
         if len(argv) == 3 and argv[0] == "command":
             print(scenarios(Path(argv[1]).read_text(encoding="utf-8"))[argv[2]])
             return 0
+        if len(argv) == 1 and argv[0] == "redact":
+            sys.stdout.write(redact(sys.stdin.read(MAX_LOG_BYTES)))
+            return 0
         if len(argv) == 5 and argv[0] == "write":
             return write(Path(argv[1]), argv[2], Path(argv[3]), Path(argv[4]))
     except (OSError, ValueError, KeyError) as err:
         print(f"proof_gate: {err}", file=sys.stderr)
         return 3
-    print("usage: proof_gate.py names FILE | command FILE NAME | write FILE HEAD RUNS OUT", file=sys.stderr)
+    print("usage: proof_gate.py names FILE | command FILE NAME | redact | write FILE HEAD RUNS OUT", file=sys.stderr)
     return 3
 
 

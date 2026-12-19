@@ -34,8 +34,7 @@ START = "<!-- review-gate:start -->"
 END = "<!-- review-gate:end -->"
 VERDICT_TEXT = {"ready": "ready for you", "changes": "needs changes", "blocked": "blocked", "hold": "hold: no proof yet"}
 EXIT = {"ready": 0, "changes": 1, "blocked": 2, "hold": 4}
-NO_OP = re.compile(r"^\s*(?:(?::|(?:echo|printf)\b)[^;&|]*|(?:((/usr)?/bin/)?true|exit(\s+0)?)\s*(#.*)?)$"
-                   r"|(\|\||;)\s*(?:(?:echo|printf)\b.*|(?:((/usr)?/bin/)?true|:|exit\s+0)\s*(#.*)?)$")
+NO_OP = pg.NO_OP
 TEST_PATH = re.compile(r"(^|[/._-])(tests?|spec)([/._-]|$)")
 LINT_CONFIG = re.compile(r"(^|/)(eslint\.config\.[cm]?[jt]s|\.eslintrc(\.\w+)?|pyproject\.toml|\.?ruff\.toml|setup\.cfg|\.golangci\.\w+|biome\.jsonc?|\.dependency-cruiser\.c?js)$")
 TYPE_CONFIG = re.compile(r"(^|/)(tsconfig[\w.-]*\.json|mypy\.ini|pyproject\.toml|pyrightconfig\.json|setup\.cfg)$")
@@ -311,13 +310,14 @@ def run(argv: list[str], ledger_path: Path) -> int:
         code_head = led.option(args, "--code-head") or head
         acceptance_file = led.option(args, "--acceptance")
         acceptance = led.read_capped(Path(acceptance_file)) if acceptance_file else ""
-        proof_path = Path(led.option(args, "--proof") or root / ".agent/evidence/proof.json")
+        proof_file = led.option(args, "--proof")
         if conclusion is not None:
             steps = check_steps(led.read_capped(root / ".agent/checks"))
             ran = conclusion == "success" and "acceptance" in required and "acceptance" in steps
             proof, logs = pg.ci_proof(acceptance, code_head, ran), None
         else:
-            proof, logs = led.read_json(proof_path), proof_path.parent / "proof"
+            proof = led.read_json(Path(proof_file)) if proof_file else None
+            logs = Path(proof_file).parent / "proof" if proof_file else None
         verdict, reasons = decide(ledger, checks, head, required, body, root, code_head, changed, sensitive, fix_changed,
                                   acceptance, proof, logs)
         card = scorecard(verdict, reasons, ledger, checks, sensitive)

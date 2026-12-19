@@ -106,6 +106,20 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(verdict, "changes")
         self.assertTrue(any("no proof" in r for r in reasons))
 
+    def test_the_verdict_reads_proof_only_from_the_run_it_is_given(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger_path = root / "findings.json"
+            for name in ("quality", "security"):
+                (root / f"{name}.json").write_text(review(name))
+                gate.main(["add", str(root / f"{name}.json"), "--head", HEAD], ledger_path=ledger_path)
+            (root / "checks.md").write_text(GREEN)
+            (root / "pr.md").write_text(BODY)
+            args = write_proof(root)
+            base = ["verdict", "--head", HEAD, "--checks", str(root / "checks.md"), "--body", str(root / "pr.md"), "--root", str(root)]
+            self.assertEqual(gate.main(base + args[:2], ledger_path=ledger_path), 4)
+            self.assertEqual(gate.main(base + args, ledger_path=ledger_path), 0)
+
     def test_proof_must_come_from_the_code_head(self):
         verdict, reasons = gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root, **proof_kw("b" * 40))
         self.assertEqual(verdict, "hold")

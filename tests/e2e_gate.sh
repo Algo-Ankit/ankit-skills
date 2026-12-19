@@ -45,10 +45,12 @@ code_change() { printf '%s\n' "$1" >> src/cart.py; git add -A; git commit -qm "$
 checks() { bash scripts/agent/agent-check.sh > "$work/checks.log" 2>&1 || { cat "$work/checks.log"; fail "agent-check red: $1"; }; }
 form() { printf '{"reviewer": "%s", "round": %s, "findings": [%s], "reopens": [%s]}\n' "$1" "$2" "${3:-}" "${4:-}" > "$work/form.json"; $G add "$work/form.json" --head "$(git rev-parse HEAD)" > /dev/null; }
 verdict() {
-  local code=0 paths="$work/paths"
+  local code=0 paths="$work/paths" proof
+  proof="$(mktemp -d "$work/proof.XXXX")"
   bash scripts/agent/review-paths.sh main HEAD "$AGENT_FINDINGS" "$paths"
+  AGENT_PROOF_DIR="$proof" bash scripts/agent/verify-app.sh > /dev/null || true
   $G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --body "$work/pr.md" \
-    --acceptance "$(bash scripts/agent/acceptance-path.sh)" --changed "$paths/changed" --fix-changed "$paths/fix-changed" > "$work/verdict.txt" || code=$?
+    --acceptance "$(bash scripts/agent/acceptance-path.sh)" --proof "$proof/proof.json" --changed "$paths/changed" --fix-changed "$paths/fix-changed" > "$work/verdict.txt" || code=$?
   echo "$code"
 }
 expect() {

@@ -85,6 +85,38 @@ class ProofTests(unittest.TestCase):
         self.assertIsNone(pg.ci_proof(ACCEPTANCE, HEAD, passed=False))
 
 
+class HardeningTests(unittest.TestCase):
+    def test_a_no_op_scenario_is_not_proof(self):
+        for command in ("true", ":", "echo ok", "exit 0", "curl -s x || true", "printf done"):
+            with self.subTest(command=command):
+                with self.assertRaisesRegex(ValueError, "does nothing"):
+                    pg.scenarios(f"smoke: {command}\n")
+
+    def test_redact_hides_common_secret_names_and_shapes(self):
+        env = {"DATABASE_URL": "postgres://app:hunter2pass@db/prod", "STRIPE_KEY": "rk_live_51abcdefghijkl",
+               "NPM_AUTH": "npmauthvalue12345", "SESSION_SECRET": "s3ss10nvalue", "HOME": "/home/user1234"}
+        text = "db=postgres://app:hunter2pass@db/prod key=rk_live_51abcdefghijkl auth=npmauthvalue12345 s=s3ss10nvalue home=/home/user1234"
+        out = pg.redact(text, env)
+        for secret in ("hunter2pass", "rk_live_51abcdefghijkl", "npmauthvalue12345", "s3ss10nvalue"):
+            self.assertNotIn(secret, out)
+        self.assertIn("/home/user1234", out)
+        self.assertNotIn("pass@", pg.redact("see https://bob:topsecret9@example.com/x", {}))
+        self.assertNotIn("sk_live_", pg.redact("sk_live_abcdefghijklmnop1234", {}))
+
+    def test_write_reads_at_most_the_cap_and_keeps_the_tail(self):
+        root = Path(tempfile.mkdtemp())
+        runs, out = root / "runs", root / "out"
+        runs.mkdir()
+        (root / "acc.txt").write_text("big: python3 tests/big.py\n")
+        (runs / "big.raw").write_bytes(b"x" * (pg.MAX_LOG_BYTES + 5000) + b"\nTHE ERROR\n")
+        (runs / "big.exit").write_text("1\n")
+        self.assertEqual(pg.write(root / "acc.txt", HEAD, runs, out), 1)
+        log = (out / "proof/big.log").read_text()
+        self.assertLessEqual(len(log.encode()), pg.MAX_LOG_BYTES + 100)
+        self.assertTrue(log.startswith("[first "))
+        self.assertIn("THE ERROR", log)
+
+
 class EvidenceTests(unittest.TestCase):
     def setUp(self):
         self.passed_checks = ["tests", "lint"]
@@ -110,6 +142,19 @@ class EvidenceTests(unittest.TestCase):
     def test_empty_evidence_and_unticked_boxes_hold(self):
         self.assertTrue(any("no proof in the PR body" in p for p in self.problems("## Summary\n- x [check: tests]\n")))
         self.assertTrue(any("no proof in the PR body" in p for p in self.problems("## Evidence\n- [ ] agent-check green\n")))
+
+    def test_claims_under_a_subheading_numbered_quoted_or_plain_need_a_citation(self):
+        for claim in ("### App run\n- Checkout charges the right total", "1. Checkout charges the right total",
+                      "> - Refunds verified against Stripe", "Prod load test passed at 10k rps.",
+                      "- Not running out of stock on concurrent orders, verified by hand"):
+            with self.subTest(claim=claim):
+                body = f"## Evidence\n- ok [check: tests]\n{claim}\n"
+                self.assertTrue(any("cannot be checked" in p for p in self.problems(body)))
+
+    def test_a_same_level_heading_ends_evidence_and_fences_hold_output(self):
+        body = "## Evidence\n- ok [check: tests]\n```\n# output\nall good\n```\n## Risk\n- low\n"
+        self.assertEqual(self.problems(body), [])
+        self.assertEqual(self.problems("## Evidence\n- Not run: no browser here\n- ok [check: lint]\n"), [])
 
     def test_scorecard_and_comments_are_ignored(self):
         body = "## Evidence\n<!-- - fake [check: tests] -->\n- ok [check: lint]\n<!-- review-gate:start -->\n- x\n<!-- review-gate:end -->\n"
