@@ -84,13 +84,16 @@ def command_for(cfg: Config, path: str) -> str:
     return cfg.test_command
 
 
-def canary(command: str, ws: Path, paths: list, texts: dict, limit: float) -> None:
+def canary(command: str, ws: Path, paths: list, texts: dict, limit: float, left) -> None:
+    stamp = time.time()
     for path in paths:
-        write_stamped(ws / path, texts[path] + "\n", time.time())
+        if left() < limit:
+            raise ProfileError(f"time-budget ran out while checking that the tests ignore a blank line ({command}): raise time-budget")
+        stamp = write_stamped(ws / path, texts[path] + "\n", stamp)
         try:
             code, tail = run_shell(command, ws, limit)
         finally:
-            write_stamped(ws / path, texts[path], time.time() + 1)
+            stamp = write_stamped(ws / path, texts[path], stamp)
         if code != 0:
             raise ProfileError(f"tests fail when only a blank line is added to {path}, so they check the source text, "
                                f"not behaviour, and mutation results would mean nothing ({command}):\n{tail[-800:]}")
@@ -110,7 +113,8 @@ def run_builtin(cfg: Config, chosen: list, texts: dict, root: Path, now=time.mon
             if code != 0:
                 raise ProfileError(f"tests fail with no mutant planted, in a clean copy of the repo ({command}):\n{tail[-1500:]}")
             limits[command] = max(MIN_MUTANT_SECONDS, 4 * (now() - start))
-            canary(command, spaces[0], sorted({m.path for m in chosen if command_for(cfg, m.path) == command}), texts, limits[command])
+            canary(command, spaces[0], sorted({m.path for m in chosen if command_for(cfg, m.path) == command}), texts,
+                   limits[command], lambda: deadline - now())
 
         def run_chunk(ws: Path, chunk: list) -> list:
             out, stamp = [], time.time()

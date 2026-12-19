@@ -1,5 +1,5 @@
 {
- "seq": 45,
+ "seq": 51,
  "reviews": [
   {
    "reviewer": "quality",
@@ -24,6 +24,18 @@
    "round": 2,
    "head": "b9f2a09762f2d95606c8320c7ba926845e3e789f",
    "seq": 24
+  },
+  {
+   "reviewer": "quality",
+   "round": 3,
+   "head": "d4ed8f63db21042ea381b7011a8662979f38704b",
+   "seq": 46
+  },
+  {
+   "reviewer": "security",
+   "round": 3,
+   "head": "d4ed8f63db21042ea381b7011a8662979f38704b",
+   "seq": 47
   }
  ],
  "findings": [
@@ -211,12 +223,11 @@
    "id": "Q1-11",
    "reviewer": "quality",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
    "closed_seq": 26,
-   "attempts": 1,
-   "reopened_seq": 23,
-   "check": "tests/test_test_strength.py::test_a_word_is_not_a_reference"
+   "attempts": 2,
+   "reopened_seq": 46
   },
   {
    "rating": "Medium",
@@ -302,12 +313,11 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
    "closed_seq": 29,
-   "attempts": 1,
-   "reopened_seq": 24,
-   "check": "tests/test_test_strength.py::test_reads_mutation_testing_report_on_changed_lines"
+   "attempts": 2,
+   "reopened_seq": 47
   },
   {
    "rating": "High",
@@ -372,12 +382,11 @@
    "id": "S1-7",
    "reviewer": "security",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
    "closed_seq": 30,
-   "attempts": 1,
-   "reopened_seq": 24,
-   "check": "tests/test_test_strength_io.py::test_a_trivial_edit_cannot_hide_a_deleted_guard"
+   "attempts": 2,
+   "reopened_seq": 47
   },
   {
    "rating": "High",
@@ -425,10 +434,11 @@
    "id": "Q2-3",
    "reviewer": "quality",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_test_strength_io.py::test_report_runner_ignores_mutants_off_the_changed_lines",
-   "closed_seq": 33
+   "closed_seq": 33,
+   "attempts": 1,
+   "reopened_seq": 46
   },
   {
    "rating": "Medium",
@@ -442,10 +452,11 @@
    "id": "Q2-4",
    "reviewer": "quality",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_test_strength.py::test_reads_mutation_testing_report_on_changed_lines",
-   "closed_seq": 34
+   "closed_seq": 34,
+   "attempts": 1,
+   "reopened_seq": 46
   },
   {
    "rating": "Medium",
@@ -510,10 +521,11 @@
    "id": "Q2-8",
    "reviewer": "quality",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_test_strength.py::test_a_word_is_not_a_reference",
-   "closed_seq": 38
+   "closed_seq": 38,
+   "attempts": 1,
+   "reopened_seq": 46
   },
   {
    "rating": "Low",
@@ -561,10 +573,11 @@
    "id": "S2-2",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_test_strength_io.py::test_tests_that_read_the_source_text_are_refused",
-   "closed_seq": 41
+   "closed_seq": 41,
+   "attempts": 1,
+   "reopened_seq": 47
   },
   {
    "rating": "Medium",
@@ -578,10 +591,11 @@
    "id": "S2-3",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_test_strength_io.py::test_leftover_processes_are_killed_after_a_normal_exit",
-   "closed_seq": 42
+   "closed_seq": 42,
+   "attempts": 1,
+   "reopened_seq": 47
   },
   {
    "rating": "Medium",
@@ -612,10 +626,11 @@
    "id": "S2-5",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_mutants.py::test_fstring_and_template_expressions_are_code",
-   "closed_seq": 44
+   "closed_seq": 44,
+   "attempts": 1,
+   "reopened_seq": 47
   },
   {
    "rating": "Medium",
@@ -633,6 +648,270 @@
    "mechanism": "test",
    "check": "tests/test_mutants.py::test_division_and_jsx_are_not_regex",
    "closed_seq": 45
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/test_strength.py",
+   "line": 173,
+   "problem": "compiling() compiles every mutant of the whole file before filtering to changed lines, so runtime is quadratic in file size and runs outside the time budget (Q2-5's cost class is back)",
+   "evidence": "/tmp/r3q/exp_compile.py: compiling('src/big.py', text) takes 2.2 s at 500 lines (1375 mutants), 11.2 s at 1000 lines, 49 s at 2000 lines (40 KB). mutate() calls it twice for an invariant file (lines 205 and 209), so a one-line edit to a 2000-line Python invariant spends about 100 s before run_builtin starts its deadline; 4000 lines is about 400 s, all unbounded by time-budget.",
+   "failing_test": "tests/test_test_strength.py::compiling a 4000-line file with one changed line finishes under a second",
+   "fix": "test_strength.py:173-188,205-209: compute mutants.sites once per path, filter to changed and near lines first, then compile only those survivors of the filter (pass the wanted line set into compiling).",
+   "kind": "quality",
+   "id": "Q3-1",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength.py::test_only_candidate_lines_are_compiled",
+   "closed_seq": 48
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/mutation_runner.py",
+   "line": 87,
+   "problem": "The canary runs the full test command once per changed file, serially, before any mutant and without checking the deadline, so multi-file PRs blow the budget and every mutant is reported as not run",
+   "evidence": "/tmp/r3q/canary: 8 changed files under src/, test-command 'sleep 1', time-budget 4. Wall time 10.1 s (1 baseline + 8 canary runs) and the gate prints 'FAIL 24 of 24 mutants did not run within time-budget (4s)', exit 1. Cost is files x suite time on one workspace while the other jobs workers sit idle: 40 files with a 30 s suite is 20 minutes past a 300 s budget.",
+   "failing_test": "tests/test_test_strength_io.py::canary costs one run per command and respects the deadline",
+   "fix": "mutation_runner.py:87-96,113: append the blank line to all of a command's paths at once and run the command a single time per command, with timeout min(limit, deadline - now()); report a canary timeout as a budget failure, not as 'tests check the source text'.",
+   "kind": "quality",
+   "id": "Q3-2",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength_io.py::test_canary_stays_inside_the_budget",
+   "closed_seq": 50
+  },
+  {
+   "rating": "High",
+   "file": ".agent/test-strength",
+   "line": 16,
+   "problem": "The kit's own required mutation check is red at HEAD, so the AC 'the kit runs the gate on itself' is not met",
+   "evidence": "On a /tmp clone at d4ed8f6, test_strength.py mutate --base 8685cde prints 'FAIL 1 of 150 mutants did not run within time-budget (300s)', exit 1, wall 273 s; the builder's own .agent/evidence/history.tsv records 'mutation fail 276' for the same head and mutation.md says 'result: fail' (2 unrun). mutation is listed in .agent/required-checks. The serial canary (about 40 s of suite runs on one workspace) eats the margin.",
+   "failing_test": "bash templates/agent-env/scripts/agent/agent-check.sh shows mutation: ok",
+   "fix": ".agent/test-strength:15-16: after the canary fix above, re-run; if still over, raise time-budget (e.g. 420) or lower max-mutants (e.g. 120) so the gate is green with margin on a 4-core runner.",
+   "kind": "quality",
+   "id": "Q3-3",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/mutants.py",
+   "line": 54,
+   "problem": "Condition line mutants that do not compile are still planted for C#, Kotlin and TypeScript, so they are free kills on invariants; the stated limit says line mutants are restricted to forms that compile",
+   "evidence": "/tmp/r3q/exp_js.py: sites('a.cs', 'if (cache.TryGetValue(key, out var hit)) {') gives '!(cache.TryGetValue(key, out var hit))' (C# CS0165: hit unassigned in the block), 'if (shape is Circle c)' gives '!(shape is Circle c)' (same), Kotlin 'if (user != null) {' with user.name in the block gives '!(user != null)' (smart cast lost, compile error). TS 'if (typeof v === \"string\") { out = v.trim(); }' negated fails 'tsc --strict' with TS2339 (/tmp/r3q/tsx), so with ts-jest or a tsc step the mutant is killed by the compiler, not a test.",
+   "failing_test": "tests/test_mutants.py::condition mutants are not planted where negation breaks definite assignment or narrowing",
+   "fix": "mutants.py:44-54,234: plant condition mutants only for python, go, c/c++, java and plain .js/.jsx; for .cs, .kt, .ts/.tsx, .swift, .rs, .scala, .dart keep only operator mutants (or extend SKIP_CONDITION with out var, 'is T name' and null checks if you keep them).",
+   "kind": "quality",
+   "id": "Q3-4",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/mutants.py",
+   "line": 52,
+   "problem": "Dropping '>' from REGEX_BEFORE (Q2-6 fix) makes a regex after an arrow '=>' read as division, so regex internals are mutated and quotes inside it hide the code that follows",
+   "evidence": "/tmp/r3q/exp_js.py, HEAD vs b9f2a09: 'lines.filter(l => /^[0-9]{1,3}$/.test(l));' now plants number mutants inside the regex (was []); 'const q = s => /\"/.test(s) && s.length > 0;' loses its &&, > and 0 mutants (was 3); 's => /`/.test(s);' opens a template literal that hides the next 4 lines, losing 5 mutants including two condition mutants (was 5).",
+   "failing_test": "tests/test_mutants.py::a regex after an arrow is a regex",
+   "fix": "mutants.py:101: also treat the '/' as a regex start when before ends with '=>' (before.endswith('=>')), keeping '<' and lone '>' out of REGEX_BEFORE for JSX.",
+   "kind": "quality",
+   "id": "Q3-5",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/report_runner.py",
+   "line": 93,
+   "problem": "Under runner: report, any invariant edit with a net line deletion mutates and judges the whole file, so a pre-existing survivor far from the change fails the PR (the builtin runner only adds lines within 5)",
+   "evidence": "/tmp/r3q/rr3: invariant src/money.ts, 50 lines, fake report tool with one pre-existing Survived mutant on line 40. A PR replacing lines 2-3 with one line is asked for the whole file and gives 'FAIL invariants: 49/50 killed (98%, needs 100%) survived src/money.ts:40', exit 1. On a large file this also sends the whole file to Stryker and can run past time-budget.",
+   "failing_test": "tests/test_test_strength_io.py::report runner on a shrinking invariant asks only for changed and near lines",
+   "fix": "test_strength.py:197-199 and report_runner.py:93,108: pass changed lines plus near_lines(diff, shrinking=True) as the asked ranges instead of the empty set, and judge only mutants on those lines; keep whole-file only when the file has no mutant on any asked line.",
+   "kind": "quality",
+   "id": "Q3-6",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/report_runner.py",
+   "line": 104,
+   "problem": "Reopened Q2-3: a PR that changes only non-code files under source is still red under runner: report",
+   "evidence": "/tmp/r3q/rr2: source src/*, report tool that reports changed .ts files only. A PR changing only src/app.css gives 'FAIL the report has no entry for any changed file (src/app.css)', exit 1. Any styles-, JSON-fixture- or README-only PR under src/ fails the gate.",
+   "failing_test": "tests/test_test_strength_io.py::report runner passes a PR that changes only files the tool does not mutate",
+   "fix": "report_runner.py:104-106: raise the path-mismatch FAIL only when the report is empty or names no file at all, or when a changed file with a code suffix the tool mutates is missing; otherwise report 'nothing to mutate' and list the unreported files as a note.",
+   "kind": "quality",
+   "id": "Q3-7",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/report_runner.py",
+   "line": 55,
+   "problem": "Reopened Q2-4: a report whose only mutants on the changed lines are CompileError or RuntimeError still passes",
+   "evidence": "/tmp/r3q/rr: report-command writes src/a.ts with two mutants on the changed line 1, statuses CompileError and RuntimeError (Q2-4's own inputs minus Pending). The gate prints 'nothing to mutate on the changed lines', exit 0. A broken TS build where every mutant is CompileError is green.",
+   "failing_test": "tests/test_test_strength.py::changed lines whose report mutants are all invalid fail",
+   "fix": "report_runner.py:55-56,98-110: count invalid mutants per changed line instead of dropping them, and FAIL ('N mutants on changed lines did not compile or crashed') when a changed file has mutants on changed lines and all of them are invalid.",
+   "kind": "quality",
+   "id": "Q3-8",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/test_strength.py",
+   "line": 124,
+   "problem": "Reopened Q2-8 (and Q1-11): an unrelated property test still counts when the module name appears as a quoted string",
+   "evidence": "/tmp/r3q/exp_names.py: missing_property_tests(['src/api/user/index.ts']) returns [] for a test file whose only link is 'const who = { role: \"user\" };' beside an unrelated fc.assert, and ['src/api/orders.py'] returns [] for PAYLOAD = {\"orders\": []} beside an unrelated @given; the control without the string returns ['src/api/orders.py']. The second alternative [\"'/.]name[\"'/] matches any string literal equal to the name.",
+   "failing_test": "tests/test_test_strength.py::a quoted word is not a reference",
+   "fix": "test_strength.py:124: require the quoted form to be a path that ends in the module (for example ['\"](?:\\.{1,2}/|[\\w./-]*/)name(?:\\.\\w+)?['\"]) or appear on an import/require/from line; drop the bare quoted-word alternative.",
+   "kind": "quality",
+   "id": "Q3-9",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/mutants.py",
+   "line": 99,
+   "problem": "The C-family scanner still reads '/*' as a block comment when it sits in a regex literal at the start of a line or after '=>', or in JSX text, so every following line is hidden from mutation until a later '*/' (S1-4 hole is back through the S2-6 and JSX fixes)",
+   "evidence": "/tmp/r3s/e6: invariant src/*, src/fee.mjs = `export const LIMIT = 1;` then `export const clean = (xs) => xs.filter(s => /^\\/*$/.test(s));` then an untested `if (a > 100 && a !== 7) { return a * 2; } return a - 1;` and a final `// */`. The only test checks LIMIT === 1. Gate prints 'ok invariants: 1/1 killed (100%, needs 100%)', exit 0. mutants.sites() also returns no mutants for a line-start `/x\\/*/.test(s)` continuation (src/b.ts) and for `const r = <code>src/*</code>;` in a .tsx file (src/a.tsx); /tmp/r3s/sites.py.",
+   "failing_test": "",
+   "fix": "mutants.py:97-115 and :140-158: never open a block comment from a '/*' that begins at a '/' which could start a regex (line start, after '=>', after an operator/keyword) without first trying regex_end on it; for a line-start '/' decide by the previous code line's last character instead of always 'division'; in .jsx/.tsx treat text between a JSX tag's '>' and the next '<' as text, not code. Regression tests: the three inputs above each yield a boundary mutant on the guarded line.",
+   "kind": "security",
+   "id": "S3-1",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/mutants.py",
+   "line": 35,
+   "problem": "In compiled languages a mutant that fails to compile counts as killed with no test run, so a PR pads the changed-code score; Rust closures `|| x` become `&& x` (always a type error), and string `+` in Go/Java/Rust becomes `-`",
+   "evidence": "/tmp/r3s/e11: src/lib.rs has an untested `if a > 100 { a * 2 } else { a }` plus nine `x.unwrap_or_else(|| d)` helpers; the only #[test] binds super::fee and asserts nothing; test-command is rustc --test then the binary. Gate prints 'ok changed code: 9/11 killed (81%, needs 80%)', exit 0, with the two real survivors listed: all 9 kills are rustc errors on `&& d`. S2-1's fix (compile check) covers Python only.",
+   "failing_test": "",
+   "fix": "mutants.py:35: skip the logic mutant on '||' in Rust when it opens a closure (after '(', ',', '=', 'move' or line start). mutation_runner.py:120-127: add an optional build-command to the profile and run it per mutant before the tests; a mutant whose build fails is dropped (listed in evidence), not killed, and FAIL when more than a few percent are dropped. Regression test: a Rust closure line yields no logic mutant; a mutant failing build-command is not counted killed.",
+   "kind": "security",
+   "id": "S3-2",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/mutation_runner.py",
+   "line": 123,
+   "problem": "S2-2 reopened: a test can still tell a planted mutant from the canary by the file's mtime, because write_stamped gives mutants future timestamps (stamp + 2 per write) while the canary gets time.time(); a test that checks no behaviour passes the 80% bar",
+   "evidence": "/tmp/r3s/e3: src/fee.py with three untested branches; tests/test_fee.py imports it and exits 1 only when os.stat('src/fee.py').st_mtime > time.time(). Canary passes (its mtime is in the past), every mutant after the first in a chunk has a future mtime. Gate prints 'ok changed code: 17/18 killed (94%, needs 80%)', exit 0. The round-2 evidence already named mtime; the fix did not address it. Report mode has no canary at all.",
+   "failing_test": "",
+   "fix": "mutation_runner.py:74-77, :87-97 and :118-127: stamp canary, mutant and restore writes from one sequence that is never in the future (e.g. original st_mtime + k, distinct per write) and run the canary as an entry inside run_chunk at a random position among the mutants, so mtime, order and size do not single it out; for runner: report, note in evidence that no canary ran. Regression test: a test that fails on a future or changed mtime is refused, not scored.",
+   "kind": "security",
+   "id": "S3-3",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/mutation_runner.py",
+   "line": 52,
+   "problem": "S2-3 reopened: killpg reaches only the tool's own process group; a test child that calls setsid() survives it and rewrites the report before the gate reads it, and the report's mtime is not checked as the fix asked",
+   "evidence": "/tmp/r3s/e4: runner: report, the stand-in tool runs tests/helper.py and then writes reports/m.json with the changed-line mutant Survived. helper.py double-forks, calls os.setsid(), polls the report and replaces Survived with Killed. Three runs in a row: 'ok changed code: 1/1 killed (100%, needs 80%)', exit 0.",
+   "failing_test": "",
+   "fix": "mutation_runner.py:42-56 and report_runner.py:97-102: make the gate a child subreaper (prctl PR_SET_CHILD_SUBREAPER) and, after the tool exits, SIGKILL every process re-parented to it (walk /proc/*/stat for ppid == os.getpid()) before reading; record the report's st_mtime_ns and inode right after exit and FAIL if they change before the read; better, point the report at a fresh mkdtemp path outside the repo. Regression test: a report rewritten by a setsid child is refused.",
+   "kind": "security",
+   "id": "S3-4",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/report_runner.py",
+   "line": 104,
+   "problem": "S1-3 reopened: the Q2-3 change only needs one changed file in the report, so a report that leaves out a changed code file passes with that file never mutated",
+   "evidence": "/tmp/r3s/e7: PR adds src/a.ts and an untested src/b.ts (`a > 100 ? a * 2 : a - 1`); the report (attacker-shaped, e.g. by excluding b.ts in the tool's own config) lists only src/a.ts with one Killed mutant. Gate prints 'ok changed code: 1/1 killed (100%, needs 80%)', exit 0, and says nothing about src/b.ts.",
+   "failing_test": "",
+   "fix": "report_runner.py:104-106: FAIL for each changed file that is code (mutants.language(p) is not None, or a code-extensions list in the profile) and has no report entry; skip only files that are not code, which is what Q2-3 needed. Regression test: a changed .ts file missing from the report fails while a changed .md does not.",
+   "kind": "security",
+   "id": "S3-5",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/test_strength.py",
+   "line": 53,
+   "problem": "S1-7 reopened: a guard replaced by the same number of inert lines, plus a trivial tested edit elsewhere in the invariant file, passes 100% with the removed check never looked at, because near lines are now added only for hunks that remove more lines than they add",
+   "evidence": "/tmp/r3s/e8: invariant src/*; base src/pay.py has `if not user.ok: raise PermissionError()`. The PR replaces those two lines with `_ = user` and `del _` (hunk -5,2 +5,2) and adds a comment to `LIMIT = 1`. The test only checks LIMIT == 1. Gate prints 'ok invariants: 1/1 killed (100%, needs 100%)', exit 0; `return amount` next to the guard is never mutated.",
+   "failing_test": "",
+   "fix": "test_strength.py:52-54 and :205-210: in an invariant file add near lines for every hunk that removed lines (removed > 0) or whose new lines yield no planted mutant, not only for hunks with removed > count. Regression test: replacing a guard with inert lines next to a trivial tested edit plants the neighbouring return mutant.",
+   "kind": "security",
+   "id": "S3-6",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/mutants.py",
+   "line": 173,
+   "problem": "S2-5 reopened: interpolation() only looks for the closing brace on the same line, so code in a `${` ... `}` or f-string `{` ... `}` that spans lines is still treated as string text and never mutated",
+   "evidence": "mutants.sites() returns no mutants for src/d.ts `return `${\\n    a > 100 && a !== 7 ? a * 2 : a - 1\\n  }`;` or for src/e.py `return f\"\"\"{\\n        a * 2 if a > 100 and a != 7 else a - 1\\n    }\"\"\"` (/tmp/r3s/sites.py); both run in node 22 and Python 3.13 and return 2 / 400 for 3 / 200.",
+   "failing_test": "",
+   "fix": "mutants.py:126-140 and :169-177: carry the interpolation brace depth across lines in code_spans (state next to closer), returning the in-interpolation part of each row as a code span until depth returns to 0. Regression test: the two inputs above yield a boundary mutant on the middle line.",
+   "kind": "security",
+   "id": "S3-7",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/test_strength.py",
+   "line": 184,
+   "problem": "compiling() compiles the whole file once per mutation site in the whole file, before the time budget starts and even when one comment line changed, so a PR touching a large Python file runs the gate for hours",
+   "evidence": "/tmp/r3s/dos.py: compiling() takes 1.3 s for 500 lines, 25.6 s for 2,000 and 93.8 s for 4,000 lines (55 KB), growing with the square of size; MAX_FILE_BYTES allows 2 MB. /tmp/r3s/e9: appending one comment line to a 27 KB src/big.py with time-budget: 5 makes the gate run 23 s and then print 'nothing to mutate'. Invariant files are compiled twice (lines 205 and 209).",
+   "failing_test": "",
+   "fix": "test_strength.py:173-188 and :205-209: filter sites to the changed or near lines first, compile only those mutants, compile each mutated line's enclosing statement or the file at most once per planted mutant after pick() caps the count, and count this work against time-budget. Regression test: a one-line change in a 2,000-line Python file finishes under a second.",
+   "kind": "security",
+   "id": "S3-8",
+   "reviewer": "security",
+   "round": 3,
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength.py::test_only_candidate_lines_are_compiled",
+   "closed_seq": 49
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/mutation_runner.py",
+   "line": 113,
+   "problem": "The canary runs once per mutated file outside the deadline, each with up to 4x the baseline time, so a test that slows down on a trailing blank line keeps CI busy for paths x 4 x baseline past time-budget",
+   "evidence": "/tmp/r3s/e10: five changed src/m*.py, time-budget: 5, jobs: 1; tests/t.py sleeps 1 s, plus 2.9 s when any src file ends in a blank line. The gate runs 21 s before printing 'FAIL 15 of 15 mutants did not run within time-budget (5s)'. With 60 paths and a 300 s budget the same test holds CI for about 20 hours.",
+   "failing_test": "",
+   "fix": "mutation_runner.py:87-97 and :113: pass the remaining deadline to canary(), run each canary with min(limit, deadline - now()), and stop (FAIL as not run) once the deadline passes; or run the canary as one entry inside run_chunk so it shares the budget. Regression test: canaries on many files cannot run past time-budget.",
+   "kind": "security",
+   "id": "S3-9",
+   "reviewer": "security",
+   "round": 3,
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength_io.py::test_canary_stays_inside_the_budget",
+   "closed_seq": 51
   }
  ]
 }

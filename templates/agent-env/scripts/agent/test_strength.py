@@ -170,8 +170,8 @@ def targets(cfg: Config, changed: dict) -> dict:
             if matches(p, cfg.invariant) or (lines and matches(p, source) and not matches(p, cfg.test))}
 
 
-def compiling(path: str, text: str) -> list:
-    found = mutants.sites(path, text)
+def compiling(path: str, text: str, lines) -> list:
+    found = [m for m in mutants.sites(path, text) if m.line in lines]
     if mutants.language(path) != "python":
         return found
     try:
@@ -202,11 +202,11 @@ def mutate(cfg: Config, root: Path, base: str) -> tuple[bool, list[str]]:
     texts = {p: read_source(root, p) for p in changed if mutants.supported(p)}
     pool, notes = [], []
     for path, text in texts.items():
-        planted = [m for m in compiling(path, text) if m.line in changed[path]]
+        planted = compiling(path, text, changed[path])
         if matches(path, cfg.invariant) and mutants.has_code(path, text):
             diff = git("diff", *PLAIN, "-U0", base, "--", path, root=root)
             near = near_lines(diff) if not planted else near_lines(diff, shrinking=True)
-            extra = [m for m in compiling(path, text) if m.line in near and m.line not in changed[path]]
+            extra = compiling(path, text, near - changed[path])
             if extra:
                 notes.append(f"{clean(path, 80)}: invariant lost or changed lines, so the lines around them were mutated too")
             planted += extra

@@ -380,9 +380,16 @@ class ModuleReferences(unittest.TestCase):
 class Compiling(unittest.TestCase):
     def test_python_mutants_that_do_not_compile_are_dropped(self):
         text = "p = (\n    str(a)\n)\nq = a == b\n"
-        self.assertEqual([(m.line, m.operator) for m in ts.compiling("a.py", text)], [(4, "equality")])
-        self.assertEqual(len(ts.compiling("a.py", "def (\n    f(a)\n")), len(ts.mutants.sites("a.py", "def (\n    f(a)\n")))
-        self.assertEqual(ts.compiling("a.ts", "f(a);\n"), ts.mutants.sites("a.ts", "f(a);\n"))
+        self.assertEqual([(m.line, m.operator) for m in ts.compiling("a.py", text, {1, 2, 3, 4})], [(4, "equality")])
+        self.assertEqual(ts.compiling("a.py", text, {2}), [])
+        self.assertEqual(len(ts.compiling("a.py", "def (\n    f(a)\n", {2})), len(ts.mutants.sites("a.py", "def (\n    f(a)\n")))
+        self.assertEqual(ts.compiling("a.ts", "f(a);\n", {1}), ts.mutants.sites("a.ts", "f(a);\n"))
+
+    def test_only_candidate_lines_are_compiled(self):
+        text = "x = a == b\n" * 300
+        with mock.patch("builtins.compile", wraps=compile) as spy:
+            self.assertEqual(len(ts.compiling("a.py", text, {5})), 1)
+        self.assertEqual(spy.call_count, 2)
 
 
 class Hunks2(unittest.TestCase):

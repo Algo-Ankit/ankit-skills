@@ -199,7 +199,7 @@ class Builtin(Repo):
         self.assertEqual(statuses, {"logic": "killed", "boundary": "survived"})
 
     def test_budget_marks_the_rest_not_run(self):
-        ticks = iter([0, 0, 0, 0, 0])
+        ticks = iter([0, 0, 0, 0, 0, 0])
         pool = [m for m in ts.mutants.sites("src/age.py", AGE) if m.operator in ("boundary", "logic")]
         cfg = ts.parse_config(PROFILE + "jobs: 1\n")
         results = ts.run_builtin(cfg, pool, self.texts, self.root, now=lambda: next(ticks, 299))
@@ -417,7 +417,7 @@ class RoundTwo(Repo):
         self.assertEqual((self.root / "src/cr.py").read_bytes(), text.encode())
         lines = ts.changed_lines(self.base, self.root)["src/cr.py"]
         self.assertIn(2, lines)
-        self.assertEqual({m.line for m in ts.compiling("src/cr.py", text) if m.operator == "boundary"}, {2})
+        self.assertEqual({m.line for m in ts.compiling("src/cr.py", text, {1, 2}) if m.operator == "boundary"}, {2})
 
     def test_a_trivial_edit_cannot_hide_a_deleted_guard(self):
         old = "LIMIT = 10\n\ndef pay(user):\n    if not user.get(\"admin\"):\n        raise PermissionError\n    return LIMIT\n"
@@ -445,6 +445,13 @@ class RoundTwo(Repo):
         cfg = ts.parse_config(PROFILE.replace(GREP, "cmp -s src/age.py golden.txt"))
         with self.assertRaisesRegex(ts.ProfileError, "blank line is added to src/age.py"):
             ts.run_builtin(cfg, ts.mutants.sites("src/age.py", AGE), {"src/age.py": AGE}, self.root)
+
+    def test_canary_stays_inside_the_budget(self):
+        self.write({"src/age.py": AGE})
+        ticks = iter([0, 0, 0, 0])
+        cfg = ts.parse_config(PROFILE + "jobs: 1\n")
+        with self.assertRaisesRegex(ts.ProfileError, "time-budget ran out while checking"):
+            ts.run_builtin(cfg, ts.mutants.sites("src/age.py", AGE), {"src/age.py": AGE}, self.root, now=lambda: next(ticks, 299))
 
     def test_leftover_processes_are_killed_after_a_normal_exit(self):
         code, _ = ts.run_shell("(sleep 0.3; touch late) & exit 0", self.root, 5)
