@@ -1,5 +1,5 @@
 {
- "seq": 36,
+ "seq": 38,
  "reviews": [
   {
    "reviewer": "quality",
@@ -24,6 +24,18 @@
    "round": 2,
    "head": "0038db70662d386012f88d55ff5943bef6cd9163",
    "seq": 20
+  },
+  {
+   "reviewer": "quality",
+   "round": 3,
+   "head": "a841ac5f15329d2947a11ba568c65667a6e37d5e",
+   "seq": 37
+  },
+  {
+   "reviewer": "security",
+   "round": 3,
+   "head": "a841ac5f15329d2947a11ba568c65667a6e37d5e",
+   "seq": 38
   }
  ],
  "findings": [
@@ -404,10 +416,11 @@
    "id": "S2-1",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_gate_workflow.py::test_reports_a_check_run_not_a_commit_status",
-   "closed_seq": 34
+   "closed_seq": 34,
+   "attempts": 1,
+   "reopened_seq": 38
   },
   {
    "rating": "High",
@@ -421,10 +434,11 @@
    "id": "S2-2",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "check-step",
-   "check": ".agent/checks::e2e-gate",
-   "closed_seq": 23
+   "closed_seq": 23,
+   "attempts": 1,
+   "reopened_seq": 38
   },
   {
    "rating": "High",
@@ -472,10 +486,123 @@
    "id": "S2-5",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "check-step",
-   "check": ".agent/checks::e2e-gate",
-   "closed_seq": 25
+   "closed_seq": 25,
+   "attempts": 1,
+   "reopened_seq": 38
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/gate-head.sh",
+   "line": 15,
+   "problem": "A clean merge of any branch, not only the base, counts as no code change, so code merged in from a side branch ships under reviews that never saw it",
+   "evidence": "Scratch repo: agent/x commits fix.txt (reviewed), then merges branch side that adds evil.txt. gate-head.sh prints the reviewed commit 14eef52 although git diff main...HEAD now shows evil.txt; the merge-tree tree equals the merge tree, so the loop never moves code. The comment added in this diff says only updating from main is exempt.",
+   "failing_test": "tests/e2e_gate.sh::a clean merge of a non-base branch makes reviews stale",
+   "fix": "gate-head.sh: take the base as a third arg (usage: gate-head.sh [REV] [LEDGER] [BASE], default origin/$(git symbolic-ref --short refs/remotes/origin/HEAD | sed 's|^origin/||') or origin/main). In the loop, treat a merge as clean only when `git merge-base --is-ancestor \"$merge^2\" \"$base\"` succeeds AND auto equals the merge tree; otherwise set code=\"$merge\" and break. ci-gate.sh:67 passes \"$base\" as the third arg; ship-ticket step 5 passes origin/<default>. Add the e2e scenario: merge a side branch adding a file after review, expect cigate exit 1 with \"not HEAD\".",
+   "kind": "quality",
+   "id": "Q3-1",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 27,
+   "problem": "A workflow_run from a non-pull_request agent-pr run (pull_request_review) shares the head-SHA concurrency group, cancels the running gate, then exits early, leaving the agent-gate check run in_progress so the required check stays pending",
+   "evidence": "agent-pr runs on pull_request_review; its workflow_run carries the PR head_sha, so it lands in group agent-gate-<head> with cancel-in-progress: true. The cancelled run already POSTed the check run as in_progress (cancellation does not fire the ERR trap), and the new run exits at 'Not a pull request run.' before creating a newer check run. Before this diff a cancelled run had posted nothing, so the earlier status stood.",
+   "failing_test": "tests/test_gate_workflow.py::test_non_pr_workflow_runs_never_share_the_gate_group",
+   "fix": "agent-gate.yml:27: group: agent-gate-${{ (github.event_name == 'workflow_run' && github.event.workflow_run.event != 'pull_request') && github.run_id || github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}. Update test_both_triggers_share_one_concurrency_key_per_head to the new string and add a test asserting the run_id branch for non-pull_request workflow_run events.",
+   "kind": "quality",
+   "id": "Q3-2",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/gate-head.sh",
+   "line": 15,
+   "problem": "On git older than 2.38 merge-tree --write-tree fails silently, so every merge of main counts as code and reviews go stale after each update, costing a fresh review round with no message why",
+   "evidence": "2>/dev/null plus '|| auto=\"\"' swallows 'unknown option write-tree' on git 2.34 (Ubuntu 22.04 default); auto is empty, differs from the merge tree, code moves to the merge, and the local verdict in ship-ticket step 5 reports reviews not at HEAD after a clean main merge.",
+   "failing_test": "tests/test_gate_head.py::test_refuses_to_run_without_merge_tree_write_tree",
+   "fix": "gate-head.sh: after set -euo pipefail add `git merge-tree --write-tree HEAD HEAD > /dev/null 2>&1 || { echo \"gate-head.sh needs git 2.38 or newer (git merge-tree --write-tree)\" >&2; exit 3; }`. Replace line 15 with: `if out=\"$(git merge-tree --write-tree \"$merge^1\" \"$merge^2\" 2>/dev/null)\"; then auto=\"${out%%$'\\n'*}\"; else rc=$?; [ \"$rc\" -eq 1 ] || exit 3; auto=\"\"; fi` so only a conflict (exit 1) counts the merge as code and any other git error stops the gate loudly.",
+   "kind": "quality",
+   "id": "Q3-3",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Critical",
+   "file": "templates/agent-env/scripts/agent/gate-head.sh",
+   "line": 14,
+   "problem": "A clean merge of any branch, not only the default branch, counts as no code change, so unreviewed code merged into a reviewed PR keeps the old reviews valid",
+   "evidence": "Reproduced: base main, agent/t commit C (reviewed), side branch off main adds src/evil.py, `git merge --no-edit side` on agent/t. gate-head.sh HEAD .agent/findings/agent-t.json prints C, while HEAD's tree holds src/evil.py. The new rule only compares the merge tree with merge-tree(^1, ^2) and never checks what ^2 is; the first-parent --no-merges walk skips the side commits too, so the verdict sees reviews of C as current and the gate goes green.",
+   "failing_test": "tests/e2e_gate.sh::a clean merge of a branch that is not on main makes reviews stale",
+   "fix": "gate-head.sh: take a third arg BASE (default origin/HEAD; if it does not resolve, treat every merge as code). In the loop, set code=\"$merge\" and break unless all three hold: `[ \"$(git rev-list --parents -n1 \"$merge\" | wc -w)\" -eq 3 ]` (exactly two parents), `git merge-base --is-ancestor \"$merge^2\" \"$BASE\"` (the merged side is already on the default branch), and the merge-tree tree equals \"$merge^{tree}\". ci-gate.sh line 66: call `bash \"$kit/gate-head.sh\" \"$head\" \"$ledger\" \"$base\"`. Update the header comment and SKILL.md step 5 to pass origin/<default>. Add the e2e scenario: branch side off main adds src/evil.py, merge it cleanly into the reviewed branch, expect 1 with \"not HEAD\".",
+   "kind": "security",
+   "id": "S3-1",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 59,
+   "problem": "Anyone with repo write can still post agent-gate green from a workflow on another branch, which no PR diff and no CODEOWNERS rule ever sees (why S2-1 is reopened)",
+   "evidence": "Check runs made with GITHUB_TOKEN are all attributed to the github-actions app, which is the only source the header tells the owner to require. Push branch `x` (never opened as a PR) with .github/workflows/f.yml: `on: [push, workflow_dispatch]`, `permissions: checks: write`, step `gh api -X POST repos/$REPO/check-runs -f name=agent-gate -f head_sha=<PR head> -f status=completed -f conclusion=success`, dispatched after the real gate finishes. It is the newest agent-gate run on the SHA, so branch protection reads green. The PR itself edits no CI, so 'the gate fails any PR that edits CI' and CODEOWNERS on .github/ do not apply; the header's stated limit covers only a PR that adds its own workflow.",
+   "failing_test": "tests/test_gate_workflow.py::test_check_run_is_created_with_the_gate_app_token",
+   "fix": "agent-gate.yml: add `environment: agent-gate` to the job and a first step `uses: actions/create-github-app-token@v1` with `app-id: ${{ vars.AGENT_GATE_APP_ID }}` and `private-key: ${{ secrets.AGENT_GATE_APP_KEY }}` (id: app). Store the key as an environment secret of `agent-gate` whose deployment branches are limited to the default branch, so a workflow on any other branch cannot read it. Use `GH_TOKEN=\"${{ steps.app.outputs.token }}\"` only for the check-runs POST (line 59) and the PATCH in finish(); keep github.token for every read. Drop `checks: write` from permissions. Rewrite the header: require agent-gate in branch protection with the agent-gate App (not GitHub Actions) as its expected source; GitHub Actions-made runs named agent-gate then do not count. Test: assert `create-github-app-token`, `environment: agent-gate`, and that `checks: write` is absent.",
+   "kind": "security",
+   "id": "S3-2",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/ci-gate.sh",
+   "line": 31,
+   "problem": "With AGENT_GATE_SKIP_NO_LEDGER=true the skip exits 0 before reading the problems already found and before the protected-path and other-ledger checks, so the new base and force-push checks, and the CI-edit refusal, are void on any non-agent branch name (why S2-2 and S2-5 are reopened)",
+   "evidence": "ci-gate.sh appends the 'PR targets X' and 'force-pushed' problems at lines 24-29, then the skip at 31-34 prints 'not enforced' and exits 0 without looking at $problems, and before the agent_flow.py protected and 'may change only its own ledger' checks. So with the var on: the agent pushes its reviewed-red work, ledger with an open Critical at .agent/findings/agent-x.json included, as branch fix-x (fix-x.json never existed) and opens a PR into main, or into side branch evil, or edits .github/workflows: each passes green. Renaming the branch defeats the 'never agent/ branches or a branch that once had a ledger' rule.",
+   "failing_test": "tests/e2e_gate.sh::the human-PR skip never covers a PR that carries another branch's ledger, edits CI or targets a side branch",
+   "fix": "ci-gate.sh: replace the early `echo ...; exit 0` with `skip=1` (and add no 'no review ledger' problem in that case). Keep the symlink, agent_flow.py protected, and other-ledger checks running. Right after the other-ledger loop, add: `if [ \"${skip:-0}\" = 1 ]; then if [ -s \"$problems\" ]; then echo \"Verdict: needs changes\"; cat \"$problems\"; exit 1; fi; echo \"Verdict: not enforced (no review ledger, and AGENT_GATE_SKIP_NO_LEDGER is true)\"; exit 0; fi`. e2e, all with AGENT_GATE_SKIP_NO_LEDGER=true and expect 1: branch fix-x whose tree adds .agent/findings/agent-x.json ('may change only its own ledger'); branch fix-x with AGENT_GATE_PR_BASE=release AGENT_GATE_DEFAULT_BRANCH=main ('only passes PRs into main'); branch fix-x that edits .github/workflows/x.yml.",
+   "kind": "security",
+   "id": "S3-3",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 58,
+   "problem": "The verdict is computed from per-PR inputs (branch name, timeline force-pushes, body) but lands on the per-SHA check run, so a second PR on the same head turns a force-pushed PR green",
+   "evidence": "PR 1 on agent/x was force-pushed, so its gate is red. Push the same SHA as branch agent-x (ledger-path.sh maps both names to .agent/findings/agent-x.json) and open PR 2 into main: its timeline has no head_ref_force_pushed, the ledger and base pass, and its gate completes agent-gate success on the shared SHA, which is the newest run PR 1's required check reads. The force-push refusal added in this diff is bypassed without touching PR 1.",
+   "failing_test": "tests/test_gate_workflow.py::test_refuses_a_head_shared_by_another_open_pr",
+   "fix": "agent-gate.yml after line 58: `export AGENT_GATE_SIBLING_PRS; AGENT_GATE_SIBLING_PRS=\"$(gh api \"repos/$REPO/commits/$head/pulls\" --jq \"[.[] | select(.state == \\\"open\\\" and .head.sha == \\\"$head\\\" and .number != $pr) | .number] | map(tostring) | join(\\\",\\\")\")\"`. ci-gate.sh next to the force-push check: `[ -z \"${AGENT_GATE_SIBLING_PRS:-}\" ] || problem \"this commit is also the head of open PR(s) ${AGENT_GATE_SIBLING_PRS}: close them so one PR owns the verdict\"`. Document the env in the usage header; e2e: AGENT_GATE_SIBLING_PRS=7 expects 1 with 'also the head of'.",
+   "kind": "security",
+   "id": "S3-4",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 74,
+   "problem": "The checks conclusion comes from the newest agent-pr run for the head SHA from any PR, so a PR into a branch with a weakened agent-pr.yml supplies a fake 'checks: success'",
+   "evidence": "pull_request runs use the workflow file from the PR's merge ref. Push branch evil = main with agent-pr.yml's checks job reduced to `run: true`, then open PR 2 from PR 1's head into evil. Its run has head_sha = PR 1's head, event pull_request and workflow path agent-pr.yml, is created last, and its checks job succeeds; line 74-75 picks it by sort_by(.created_at) | last, so PR 1's gate gets conclusion success though its real checks failed. PR 1's own diff edits no CI, so the lane check sees nothing.",
+   "failing_test": "tests/test_gate_workflow.py::test_reads_only_the_agent_pr_run_of_this_pr_into_the_default_branch",
+   "fix": "agent-gate.yml line 75: `--jq \".workflow_runs | map(select(.pull_requests | any(.number == $pr and .base.ref == \\$ENV.DEFAULT_BRANCH))) | sort_by(.created_at) | last | .id // empty\"`. Fork PRs have an empty pull_requests list, so they get conclusion missing and stay red: say so in the header ('fork PRs: the checks run cannot be tied to the PR, so the human reviews them'). Update test_reads_the_checks_job_of_the_agent_pr_run_for_this_head to assert `.pull_requests | any(.number == $pr`.",
+   "kind": "security",
+   "id": "S3-5",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
   }
  ]
 }
