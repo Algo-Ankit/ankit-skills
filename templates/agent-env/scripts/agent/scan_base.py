@@ -1,5 +1,5 @@
-"""Shared by security_scan.py and supply_chain.py: the base commit, the lines
-a branch adds, the repo's files and where the pinned scanners live."""
+"""Shared by security_scan.py and supply_chain.py: the base commit, the files
+a branch touches, the repo's files, and where the rules and pinned scanners live."""
 import os
 import re
 import shutil
@@ -7,8 +7,7 @@ import subprocess
 from pathlib import Path
 
 SKIP_DIRS = {".git", "node_modules", "dist", "build", ".venv", "venv", "vendor", ".agent", "__pycache__", ".next"}
-HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
-PLAIN = ["--no-ext-diff", "--no-color", "--no-textconv", "--no-renames", "--src-prefix=a/", "--dst-prefix=b/"]
+HUNK = re.compile(r"^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 INSTALL_HINT = "Run: bash scripts/agent/install-scanners.sh (pinned versions and hashes)."
 ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
 
@@ -22,11 +21,16 @@ class ScanError(Exception):
     pass
 
 
+def security_dir() -> Path:
+    """Rules and the gitleaks config. CI's trusted job points this at the base branch's copy."""
+    return Path(os.environ.get("AGENT_SECURITY_DIR") or ".agent/security")
+
+
 def git(*args: str, check: bool = True) -> str:
-    run = subprocess.run(["git", "-c", "core.quotePath=false", *args], capture_output=True, text=True, check=False)
+    run = subprocess.run(["git", "-c", "core.quotePath=false", *args], capture_output=True, check=False)
     if check and run.returncode != 0:
-        raise ScanError(f"git {' '.join(args)} failed: {run.stderr.strip()}")
-    return run.stdout
+        raise ScanError(f"git {' '.join(args)} failed: {run.stderr.decode('utf-8', 'replace').strip()}")
+    return run.stdout.decode("utf-8", "replace")
 
 
 def root() -> Path:
@@ -42,10 +46,6 @@ def base_ref() -> tuple[str, str]:
             sha = git("merge-base", "HEAD", candidate).strip()
             return sha, f"{candidate} ({sha[:9]})"
     raise ScanError("no base branch found. Set AGENT_BASE (for example origin/main or HEAD~1), or pass --full.")
-
-
-def base_commit() -> str:
-    return base_ref()[0]
 
 
 def unquote(path: str) -> str:
@@ -67,35 +67,8 @@ def unquote(path: str) -> str:
     return out.decode("utf-8", "replace")
 
 
-def added_lines(diff: str) -> dict[str, set[int]]:
-    out: dict[str, set[int]] = {}
-    path = None
-    for line in diff.splitlines():
-        if line.startswith("+++ "):
-            target = unquote(line[4:].rstrip("\t"))
-            path = None if target == "/dev/null" else target[2:]
-            if path is not None:
-                out.setdefault(path, set())
-        elif path is not None and (match := HUNK.match(line)):
-            start, count = int(match[1]), int(match[2] if match[2] is not None else 1)
-            out[path].update(range(start, start + count))
-    return out
-
-
 def untracked() -> list[str]:
     return [p for p in git("ls-files", "--others", "--exclude-standard", "-z").split("\0") if p]
-
-
-def changes(base: str) -> dict[str, set[int]]:
-    """Lines added since base, committed or not, plus every line of new untracked files."""
-    out = added_lines(git("diff", *PLAIN, "-U0", base))
-    for path in untracked():
-        try:
-            count = len(Path(path).read_bytes().splitlines())
-        except OSError:
-            continue
-        out[path] = set(range(1, count + 1))
-    return out
 
 
 def touched(base: str) -> set[str]:

@@ -1,0 +1,72 @@
+name: agent-security
+
+# The trusted run of the four security steps (KIT-07). The scripts, Semgrep
+# rules, gitleaks config and pinned scanners all come from the base branch,
+# and the PR is checked out only as files to read: nothing from the branch
+# runs in this job, so a branch cannot swap a scanner or switch a check off.
+# The dependency reasons are read from the PR, since they are what the human
+# reviews. Make the "security" check of this workflow required on the default
+# branch; the same steps in agent-check are the fast local pre-check.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: agent-security-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
+          path: trusted
+      - name: Check out the PR as files only
+        env:
+          PR: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          git -C trusted fetch -q --no-tags origin "refs/pull/$PR/head"
+          [ "$(git -C trusted rev-parse FETCH_HEAD)" = "$HEAD_SHA" ] || { echo "PR head moved; a newer run checks it"; exit 1; }
+          git -C trusted -c core.hooksPath=/dev/null worktree add -q --detach "$GITHUB_WORKSPACE/pr" "$HEAD_SHA"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-go@v5
+        if: hashFiles('pr/**/go.mod') != ''
+        with:
+          go-version: stable
+          cache: false
+      - name: Install the scanners from the base branch
+        if: hashFiles('trusted/scripts/agent/install-scanners.sh') != ''
+        working-directory: trusted
+        run: bash scripts/agent/install-scanners.sh
+      - name: Run the scans on the PR
+        working-directory: pr
+        env:
+          AGENT_BASE: ${{ github.event.pull_request.base.sha }}
+          AGENT_SECURITY_DIR: ${{ github.workspace }}/trusted/.agent/security
+          GOTOOLCHAIN: local
+        run: |
+          scripts="$GITHUB_WORKSPACE/trusted/scripts/agent"
+          if [ ! -f "$scripts/security_scan.py" ]; then
+            echo "The base branch has no security scans yet (this is the PR that adds them), so nothing trusted ran." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          failed=0
+          for step in "security_scan.py secrets" "security_scan.py sast" "supply_chain.py" "security_scan.py audit"; do
+            read -r script command <<< "$step"
+            echo "::group::${command:-supply-chain}"
+            # shellcheck disable=SC2086
+            python3 -I "$scripts/$script" $command | tee -a "$RUNNER_TEMP/security.md" || failed=1
+            echo "::endgroup::"
+          done
+          cat "$RUNNER_TEMP/security.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$failed"

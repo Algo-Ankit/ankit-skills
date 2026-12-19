@@ -22,14 +22,16 @@ from pathlib import Path, PurePosixPath
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from dep_parsers import (ParseError, is_requirements, non_registry, norm_py, parse_actions, parse_gomod,  # noqa: E402
-                         parse_npm, parse_npm_lock, parse_pyproject, parse_requirements)
+                         parse_npm, parse_npm_lock, parse_pyproject, parse_requirements, url_hosts)
 from scan_base import ScanError, base_ref, git, repo_files, root, touched  # noqa: E402
 
 REASONS = ".agent/security/dependency-reasons.tsv"
 NPM_LOCKS = ("package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.lock", "bun.lock", "bun.lockb")
 PY_LOCKS = ("uv.lock", "poetry.lock", "pdm.lock", "Pipfile.lock", "pylock.toml")
 MANIFEST_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__"}
-NPM_REGISTRY = "https://registry.npmjs.org/"
+PUBLIC_HOSTS = {"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org", "proxy.golang.org", "sum.golang.org"}
+SOURCE_CONFIGS = {".npmrc", ".yarnrc", ".yarnrc.yml", "bunfig.toml", "uv.toml", "poetry.toml", "pip.conf", "pip.ini"}
+HOST_FILES = set(NPM_LOCKS) | set(PY_LOCKS) | SOURCE_CONFIGS
 TRUSTED_ACTION_OWNERS = {"actions", "github"}
 SHA = re.compile(r"^[0-9a-f]{40}$")
 WEAK_REASON = re.compile(r"^(needed|required|dependency|deps?|todo|tbd|fix|update|n/?a|-+|\.+)$", re.IGNORECASE)
@@ -37,6 +39,13 @@ WEAK_REASON = re.compile(r"^(needed|required|dependency|deps?|todo|tbd|fix|updat
 
 def show(rev: str, path: str) -> str:
     return git("show", f"{rev}:{path}", check=False)
+
+
+def read_bytes(path: str) -> str:
+    try:
+        return Path(path).read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return ""
 
 
 def read(path: str) -> str:
@@ -65,6 +74,10 @@ def py_lock(path: str, present: set[str]) -> str | None:
     folder = PurePosixPath(path).parent.as_posix()
     beside = [p for p in present if PurePosixPath(p).parent.as_posix() == folder and is_requirements(p)]
     return lock_upwards(path, PY_LOCKS, present) or (sorted(beside)[0] if beside else None)
+
+
+def direct_source(spec: str) -> bool:
+    return spec.lstrip().startswith("@") or any(f'"{key}"' in spec for key in ("git", "url", "path"))
 
 
 def is_workflow(path: str) -> bool:
@@ -134,23 +147,26 @@ class Gate:
             self.need("npm", name, path, f"npm dependency now from outside the registry ({new['deps'][name]})")
         self.new_or_changed("npm-override", path, old["overrides"], new["overrides"], "new or changed npm override")
 
+    def hosts(self, path: str) -> None:
+        old = url_hosts(show(self.base, path))
+        new = url_hosts(read_bytes(path)) if path in self.present else set()
+        for host in sorted(new - old - PUBLIC_HOSTS):
+            self.need("package-host", host, path, "new package host")
+
     def npm_lock(self, path: str) -> None:
-        if PurePosixPath(path).name not in ("package-lock.json", "npm-shrinkwrap.json"):
-            return
         old, new = parse_npm_lock(self.before(path), path), parse_npm_lock(self.after(path), path)
-        hosts = {name for (eco, name) in self.reasons if eco == "npm-registry"}
         for key in sorted(new):
-            entry, name = new[key], key.rsplit("node_modules/", 1)[-1]
-            resolved = entry["resolved"]
-            outside = resolved and not resolved.startswith(NPM_REGISTRY) and not any(resolved.startswith(h) for h in hosts)
-            if outside and old.get(key, {}).get("resolved") != resolved:
-                self.need("npm-source", name, path, f"lockfile entry resolved outside the registry ({resolved.split('?')[0]})")
-            if entry["script"] and not old.get(key, {}).get("script"):
+            entry, before, name = new[key], old.get(key, {}), key.rsplit("node_modules/", 1)[-1]
+            if before and before.get("version") == entry["version"] and before.get("integrity") and before.get("integrity") != entry["integrity"]:
+                self.need("npm-integrity", name, path, f"same version {entry['version']} with a different integrity hash for")
+            if entry["script"] and not before.get("script"):
                 self.need("npm-install-script", name, path, "new package with an install script")
 
     def requirements(self, path: str) -> None:
         old, new = parse_requirements(self.before(path)), parse_requirements(self.after(path))
-        for entry in new["unpinned"]:
+        p = PurePosixPath(path)
+        compiled = p.suffix == ".in" and sibling(path, f"{p.stem}.txt") in self.present
+        for entry in [] if compiled else new["unpinned"]:
             self.problems.append(f"{path}: '{entry}' is not pinned. Pin it with == to an exact version from the registry.")
         for name in sorted(set(new["deps"]) - set(old["deps"])):
             self.need("pypi", name, path, "new pypi dependency")
@@ -165,6 +181,8 @@ class Gate:
         self.lock_follows(path, old["deps"], new["deps"], lock)
         for name in sorted(set(new["deps"]) - set(old["deps"])):
             self.need("pypi", name, path, "new pypi dependency")
+        for name in sorted(n for n in new["deps"] if n in old["deps"] and old["deps"][n] != new["deps"][n] and direct_source(new["deps"][n])):
+            self.need("pypi-source", name, path, f"pypi dependency now from outside the index ({new['deps'][name][:80]})")
         self.new_or_changed("pypi-source", path, old["sources"], new["sources"], "new or changed package source")
 
     def gomod(self, path: str) -> None:
@@ -221,6 +239,8 @@ class Gate:
                 self.gomod(path)
             elif is_workflow(path):
                 self.actions(path)
+            if name in HOST_FILES:
+                self.hosts(path)
         for path in self.requirement_files(paths):
             self.requirements(path)
 

@@ -60,14 +60,16 @@ class Repo:
 
 
 class AddedLinesTests(unittest.TestCase):
-    def test_hunks_new_files_deletions_and_quoted_paths(self):
-        diff = (
-            "+++ b/a.py\n@@ -1,0 +2,3 @@\n"
-            "+++ /dev/null\n@@ -1,2 +0,0 @@\n"
-            '+++ "b/sp ace/\\303\\251.py"\n@@ -0,0 +1 @@\n'
-            "+++ b/b.py\n@@ -4 +4,0 @@\n"
+    def test_added_by_file_counts_hunks_and_keeps_header_like_content(self):
+        patch = (
+            "commit 0123456789abcdef\n"
+            "--- a/a.py\n+++ b/a.py\n@@ -1,0 +2,2 @@\n++++ b/fake\n+commit deadbeef\n"
+            "--- a/gone.py\n+++ /dev/null\n@@ -1,2 +0,0 @@\n-x\n-y\n"
+            '--- /dev/null\n+++ "b/sp ace/\\303\\251.py"\n@@ -0,0 +1 @@\n+z\n'
         )
-        self.assertEqual(scan_base.added_lines(diff), {"a.py": {2, 3, 4}, "sp ace/é.py": {1}, "b.py": set()})
+        got = scan.added_by_file(patch, "commit")
+        self.assertEqual(got, {("commit 012345678", "a.py"): [(2, "+++ b/fake"), (3, "commit deadbeef")],
+                               ("commit 012345678", "sp ace/é.py"): [(1, "z")]})
 
     def test_unquote_keeps_utf8_and_escapes(self):
         self.assertEqual(scan_base.unquote('"caf\\303\\251\\"x/y\\ty.py"'), 'café"x/y\ty.py')
@@ -153,6 +155,25 @@ class SastTests(unittest.TestCase):
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertIn("1 finding(s) already on main", run.stdout)
         self.assertEqual(repo.run("sast", "--full").returncode, 1)
+
+    def test_moved_file_keeps_its_old_findings(self):
+        repo = Repo()
+        repo.write("old/app.py", "eval(x)\n")
+        repo.branch()
+        (repo.dir / "new").mkdir()
+        sh(repo.dir, "git", "mv", "old/app.py", "new/app.py")
+        repo.commit()
+        run = repo.run("sast")
+        self.assertEqual(run.returncode, 0, run.stdout)
+
+    def test_trusted_rules_dir_wins_over_the_branch_rules(self):
+        repo = Repo().branch()
+        (repo.dir / ".agent/security/semgrep/kit-web.yml").write_text("rules: []\n")
+        repo.write("a.py", "eval(x)\n")
+        trusted = ROOT / "templates/agent-env/.agent/security"
+        env_run = subprocess.run([sys.executable, str(SCRIPT), "sast"], cwd=repo.dir, capture_output=True, text=True, check=False,
+                                 env={**os.environ, "AGENT_BASE": "main", "PATH": TOOL_PATH, "AGENT_SECURITY_DIR": str(trusted)})
+        self.assertEqual(env_run.returncode, 1, env_run.stdout)
 
     def test_no_rules_fails(self):
         repo = Repo(rules=False).branch()
@@ -246,6 +267,49 @@ class SecretsTests(unittest.TestCase):
         repo.commit("remove")
         self.assertEqual(repo.run("secrets").returncode, 1)
 
+    def test_secret_added_and_removed_on_a_merged_side_branch_fails(self):
+        repo = Repo().branch()
+        sh(repo.dir, "git", "checkout", "-q", "-b", "side")
+        repo.write("conf.py", f'T = "{TOKEN}"\n')
+        repo.commit("add")
+        repo.write("conf.py", "T = None\n")
+        repo.commit("remove")
+        sh(repo.dir, "git", "checkout", "-q", "feature")
+        sh(repo.dir, "git", "merge", "-q", "--no-ff", "-m", "merge", "side")
+        self.assertEqual(repo.run("secrets").returncode, 1)
+        self.assertEqual(repo.run("secrets", "--full").returncode, 1)
+
+    def test_header_like_lines_and_odd_separators_do_not_hide_a_secret(self):
+        for prefix in ("++ /dev/null\n", "+++ b/x\n", "x = 1 #\x0c", "x = 1 #\u2028", "x = 1 #\r", "x = 1 #\x85"):
+            repo = Repo().branch()
+            (repo.dir / "conf.py").write_bytes((prefix + f'token = "{TOKEN}"\n').encode("utf-8"))
+            repo.commit()
+            with self.subTest(prefix=repr(prefix)):
+                self.assertEqual(repo.run("secrets").returncode, 1)
+
+    def test_non_utf8_files_are_scanned_without_crashing(self):
+        repo = Repo().branch()
+        (repo.dir / "logo.png").write_bytes(bytes(range(256)) * 4)
+        repo.commit()
+        run = repo.run("secrets")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        (repo.dir / "dump.dat").write_bytes(b"\xff\xfe junk\n" + f'token = "{TOKEN}"\n'.encode())
+        repo.commit()
+        self.assertEqual(repo.run("secrets").returncode, 1)
+
+    def test_path_rules_and_allowlist_paths_apply(self):
+        repo = Repo().branch()
+        repo.write(".agent/security/gitleaks.toml", '[extend]\nuseDefault = true\n[allowlist]\npaths = ["""(^|/)fixtures/"""]\n')
+        repo.write("tests/fixtures/fake.py", f'T = "{TOKEN}"\n')
+        repo.commit()
+        run = repo.run("secrets")
+        self.assertEqual(run.returncode, 0, run.stdout)
+        (repo.dir / "cert.p12").write_bytes(b"\x30\x82\x01\x00 key material\n")
+        repo.commit()
+        run = repo.run("secrets")
+        self.assertEqual(run.returncode, 1, run.stdout)
+        self.assertIn("cert.p12", run.stdout)
+
     def test_secret_already_on_base_is_left_to_full_scan(self):
         repo = Repo()
         repo.write("old.py", f'T = "{TOKEN}"\n')
@@ -285,6 +349,23 @@ class AuditTests(unittest.TestCase):
         run = repo.run("audit", path="/usr/bin:/bin")
         self.assertEqual(run.returncode, 0, run.stdout)
         self.assertIn("web/package-lock.json: clean", run.stdout)
+
+    def test_requirements_folders_are_audited_against_the_public_index(self):
+        repo = Repo()
+        repo.write("requirements/prod.txt", "urllib3==1.26.4\n")
+        repo.commit()
+        self.fake(repo, "pip-audit", 1)
+        run = repo.run("audit", path="/usr/bin:/bin")
+        self.assertIn("requirements/prod.txt", run.stdout)
+        self.assertIn("--index-url https://pypi.org/simple", run.stdout)
+
+    def test_npm_audit_ignores_the_branch_registry(self):
+        repo = Repo()
+        repo.write("package-lock.json", "{}")
+        repo.write(".npmrc", "registry=http://127.0.0.1:9/\n")
+        repo.commit()
+        self.fake(repo, "npm", 1)
+        self.assertIn("--registry=https://registry.npmjs.org/", repo.run("audit", path="/usr/bin:/bin").stdout)
 
     def test_lockfile_without_kit_audit_fails(self):
         repo = Repo()

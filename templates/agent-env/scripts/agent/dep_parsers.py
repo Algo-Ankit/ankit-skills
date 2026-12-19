@@ -13,6 +13,8 @@ USES = re.compile(r"""(?:^|[\s{,])["']?uses["']?\s*:\s*["']?([^"'\s,}#]+)""")
 NPM_NON_REGISTRY = re.compile(r"^(npm:|git|github:|gitlab:|bitbucket:|https?:|file:|link:)|^[^@\s][^\s]*/")
 PIP_SOURCES = {"-i", "--index-url", "--extra-index-url", "-f", "--find-links", "--trusted-host"}
 PIP_INCLUDES = {"-r", "--requirement", "-c", "--constraint"}
+URL_HOST = re.compile(r"""(?:git\+)?(?:https?|ssh|git)://(?:[^@/\s"']+@)?([A-Za-z0-9.-]+)""")
+LOCAL_EDITABLE = re.compile(r"^(\.{1,2}(/|$)|/|file:)")
 PIP_HARMLESS = {"--require-hashes", "--no-binary", "--only-binary", "--pre", "--prefer-binary", "--no-index", "--use-feature"}
 
 
@@ -22,6 +24,10 @@ class ParseError(Exception):
 
 def norm_py(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def url_hosts(text: str) -> set[str]:
+    return {host.lower().rstrip(".") for host in URL_HOST.findall(text)}
 
 
 def is_requirements(path: str) -> bool:
@@ -60,6 +66,8 @@ def parse_requirements(text: str) -> dict:
             continue
         if entry.startswith("-"):
             flag, value = option(entry)
+            if flag in ("-e", "--editable") and LOCAL_EDITABLE.match(value):
+                continue
             if flag in PIP_SOURCES:
                 out["sources"].add(value)
             elif flag in PIP_INCLUDES:
@@ -114,7 +122,8 @@ def parse_npm_lock(text: str, path: str) -> dict[str, dict]:
         packages = json.loads(text).get("packages") or {}
     except (json.JSONDecodeError, AttributeError) as err:
         raise ParseError(f"{path} is not a valid package-lock.json: {err}") from err
-    return {key: {"resolved": str(meta.get("resolved", "")), "script": bool(meta.get("hasInstallScript"))}
+    return {key: {"resolved": str(meta.get("resolved", "")), "script": bool(meta.get("hasInstallScript")),
+                  "version": str(meta.get("version", "")), "integrity": str(meta.get("integrity", ""))}
             for key, meta in packages.items() if key and isinstance(meta, dict) and not meta.get("link")}
 
 

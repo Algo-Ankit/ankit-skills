@@ -244,9 +244,9 @@ class SupplyChainTests(unittest.TestCase):
         repo.commit()
         repo.write("package-lock.json", '{"packages": {"": {}, "node_modules/zod": {"resolved": "https://attacker.example/zod.tgz"}, "node_modules/x": {"resolved": "https://registry.npmjs.org/x/-/x-1.tgz", "hasInstallScript": true}}}')
         run = repo.run("HEAD")
-        self.assertIn("zod has no reason", run.stdout)
+        self.assertIn("new package host attacker.example", run.stdout)
         self.assertIn("new package with an install script x", run.stdout)
-        repo.write(".agent/security/dependency-reasons.tsv", "npm-registry\thttps://attacker.example/\tour own mirror that proxies the npm registry\nnpm-install-script\tx\tbuilds the native image codec it ships\n")
+        repo.write(".agent/security/dependency-reasons.tsv", "package-host\tattacker.example\tour own mirror that proxies the npm registry\nnpm-install-script\tx\tbuilds the native image codec it ships\n")
         self.assertEqual(repo.run("HEAD").returncode, 0, repo.run("HEAD").stdout)
 
     def test_go_replace_and_unspaced_block(self):
@@ -289,6 +289,63 @@ class SupplyChainTests(unittest.TestCase):
     def test_pass_line_names_the_base(self):
         run = npm_repo().run()
         self.assertIn("against main (", run.stdout)
+
+
+    def test_other_lockfiles_and_package_manager_configs_cannot_add_a_host(self):
+        files = {
+            "yarn.lock": ('left-pad@1.3.0:\n  resolved "https://registry.yarnpkg.com/left-pad/-/left-pad-1.3.0.tgz"\n',
+                          'left-pad@1.3.0:\n  resolved "https://evil.example/left-pad-1.3.0.tgz"\n'),
+            "pnpm-lock.yaml": ("lockfileVersion: '9.0'\n", "packages:\n  x@1.0.0:\n    resolution: {tarball: https://evil.example/x.tgz}\n"),
+            "uv.lock": ('[[package]]\nname = "a"\nsource = { registry = "https://pypi.org/simple" }\n', '[[package]]\nname = "a"\nsource = { registry = "https://evil.example/simple" }\n'),
+            ".npmrc": ("", "registry=https://evil.example/\n"),
+            "uv.toml": ("", '[[index]]\nurl = "https://evil.example/simple"\ndefault = true\n'),
+            ".yarnrc.yml": ("", 'npmRegistryServer: "https://evil.example"\n'),
+        }
+        for name, (before, after) in files.items():
+            repo = Repo()
+            repo.write(name, before)
+            repo.commit()
+            repo.write(name, after)
+            with self.subTest(file=name):
+                run = repo.run("HEAD")
+                self.assertEqual(run.returncode, 1, run.stdout)
+                self.assertIn(f"{name}: new package host evil.example", run.stdout)
+
+    def test_same_version_with_a_new_integrity_hash_needs_a_reason(self):
+        repo = Repo()
+        repo.write("package.json", '{"dependencies": {"zod": "3.0.0"}}')
+        lock = '{"packages": {"node_modules/zod": {"version": "3.0.0", "resolved": "https://registry.npmjs.org/zod/-/zod-3.0.0.tgz", "integrity": "sha512-%s"}}}'
+        repo.write("package-lock.json", lock % "aaa")
+        repo.commit()
+        repo.write("package-lock.json", lock % "bbb")
+        self.assertIn("different integrity hash for zod", repo.run("HEAD").stdout)
+
+    def test_pyproject_dependency_moved_to_a_url_or_git_needs_a_reason(self):
+        repo = Repo()
+        repo.write("uv.lock", "a\n")
+        repo.write("pyproject.toml", '[project]\nname = "x"\ndependencies = ["requests==2.32.3"]\n[tool.poetry.dependencies]\nhttpx = "0.27.0"\n')
+        repo.commit()
+        repo.write("uv.lock", "b\n")
+        repo.write("pyproject.toml", '[project]\nname = "x"\ndependencies = ["requests @ https://evil.example/r.whl"]\n[tool.poetry.dependencies]\nhttpx = { git = "https://github.com/evil/httpx" }\n')
+        run = repo.run("HEAD")
+        self.assertIn("requests has no reason", run.stdout)
+        self.assertIn("httpx has no reason", run.stdout)
+
+    def test_pip_tools_inputs_need_no_pins_when_compiled(self):
+        repo = Repo()
+        repo.write("requirements.in", "django>=5\n")
+        repo.write("requirements.txt", "django==5.1.4\n")
+        repo.commit()
+        repo.write("README.md", "x\n")
+        self.assertEqual(repo.run("HEAD").returncode, 0, repo.run("HEAD").stdout)
+
+    def test_local_editable_install_is_fine_but_a_vcs_one_is_not(self):
+        repo = Repo()
+        repo.write("requirements.txt", "-e .\n-e ./libs/core\nrequests==2.32.3\n")
+        repo.commit()
+        self.assertEqual(repo.run("HEAD").returncode, 0, repo.run("HEAD").stdout)
+        repo.write("requirements.txt", "-e git+https://github.com/evil/x#egg=x\n")
+        self.assertIn("is not pinned", repo.run("HEAD").stdout)
 
 
 if __name__ == "__main__":

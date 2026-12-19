@@ -20,84 +20,135 @@ from pathlib import Path, PurePosixPath
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scan_base import HUNK, ScanError, base_ref, git, repo_files, root, tool, touched, unquote, untracked  # noqa: E402
+from dep_parsers import is_requirements  # noqa: E402
+from scan_base import HUNK, ScanError, base_ref, git, repo_files, root, security_dir, tool, touched, unquote, untracked  # noqa: E402
 
-RULES_DIR = Path(".agent/security/semgrep")
-GITLEAKS_CONFIG = Path(".agent/security/gitleaks.toml")
 LEAK_EXIT = 3
+COPY = ".agent-scan-copy"
 BATCH = 400
 ALLOW_MARKER = re.compile("gitleaks" + ":allow", re.IGNORECASE)
+SKIPPED_SUFFIXES = {".bin", ".dat", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".ico", ".tif", ".tiff", ".webp", ".svg", ".pdf",
+                    ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".zip", ".gz", ".tgz", ".tar", ".7z", ".jar", ".exe", ".dll", ".so",
+                    ".dylib", ".woff", ".woff2", ".ttf", ".otf", ".eot", ".mp3", ".mp4", ".mov", ".avi", ".wav", ".psd", ".socket"}
+CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
 
 
-def run(cmd: list[str], cwd: str | None = None, stdin: str | None = None) -> subprocess.CompletedProcess:
-    env = {**os.environ, "SEMGREP_ENABLE_VERSION_CHECK": "0", "SEMGREP_SEND_METRICS": "off"}
+def run(cmd: list[str], cwd: str | None = None, stdin: str | None = None, env: dict | None = None) -> subprocess.CompletedProcess:
+    env = {**os.environ, "SEMGREP_ENABLE_VERSION_CHECK": "0", "SEMGREP_SEND_METRICS": "off", **(env or {})}
     return subprocess.run(cmd, cwd=cwd, input=stdin, env=env, capture_output=True, text=True, check=False)
 
 
-def added_stream(patch: str, origin: str) -> list[tuple[str, str]]:
-    """Added lines of a patch, each with where it came from: path:line (origin commit)."""
-    out, commit, path, number = [], "", None, 0
-    for line in patch.splitlines():
-        if line.startswith("commit ") and len(line.split()) >= 2:
-            commit = " " + line.split()[1][:9]
+def lines_of(text: str) -> list[str]:
+    """Split on newline only: str.splitlines() also breaks on form feeds and Unicode separators."""
+    parts = text.split("\n")
+    if parts and parts[-1] == "":
+        parts.pop()
+    return [p[:-1] if p.endswith("\r") else p for p in parts]
+
+
+def added_by_file(patch: str, origin: str) -> dict[tuple[str, str], list[tuple[int, str]]]:
+    """(origin, path) -> [(line number, text)] for lines a -U0 patch adds. Hunk sizes are counted, so a
+    line whose own text looks like a header ('+++ x', 'commit x') stays content."""
+    out: dict[tuple[str, str], list[tuple[int, str]]] = {}
+    commit, path, old_left, new_left, number = origin, None, 0, 0, 0
+    for line in lines_of(patch):
+        if old_left or new_left:
+            if line.startswith("-"):
+                old_left -= 1
+            elif line.startswith("+"):
+                new_left -= 1
+                if path is not None:
+                    out.setdefault((commit, path), []).append((number, line[1:]))
+                number += 1
+            continue
+        if line.startswith("commit ") and len(line.split()) == 2:
+            commit = f"commit {line.split()[1][:9]}"
         elif line.startswith("+++ "):
             target = unquote(line[4:].rstrip("\t"))
             path = None if target == "/dev/null" else target[2:]
-        elif path is not None and (match := HUNK.match(line)):
-            number = int(match[1])
-        elif path is not None and line.startswith("+"):
-            out.append((line[1:], f"{path}:{number} ({origin}{commit})"))
-            number += 1
+        elif match := HUNK.match(line):
+            old_left = int(match[1] if match[1] is not None else 1)
+            number, new_left = int(match[2]), int(match[3] if match[3] is not None else 1)
     return out
 
 
-def new_file_stream() -> list[tuple[str, str]]:
-    out = []
+def new_files() -> dict[tuple[str, str], list[tuple[int, str]]]:
+    out = {}
     for path in untracked():
         try:
             text = Path(path).read_bytes().decode("utf-8", "replace")
         except OSError:
             continue
-        out += [(line, f"{path}:{i} (new file)") for i, line in enumerate(text.splitlines(), 1)]
+        out[("new file", path)] = list(enumerate(lines_of(text), 1))
     return out
 
 
+def scan_mirror(gitleaks: str, config: Path, files: dict[tuple[str, str], list[tuple[int, str]]]) -> list[str]:
+    """Writes each origin's added lines at their real paths in a scratch tree, so path rules and the
+    config's [allowlist] paths still apply, then maps each finding back to its real line."""
+    problems = []
+    origins = sorted({origin for origin, _ in files})
+    with tempfile.TemporaryDirectory(prefix="agent-secrets-") as scratch:
+        for index, origin in enumerate(origins):
+            tree, numbers = Path(scratch) / str(index), {}
+            for (where, path), rows in files.items():
+                if where != origin or not rows:
+                    continue
+                target = (tree / path).resolve()
+                if tree.resolve() not in target.parents:
+                    continue
+                body = "\n".join(CONTROL.sub(" ", ALLOW_MARKER.sub("", text)) for _, text in rows) + "\n"
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(body)
+                numbers[path] = [n for n, _ in rows]
+                if PurePosixPath(path).suffix.lower() in SKIPPED_SUFFIXES:
+                    Path(f"{target}{COPY}").write_text(body)
+                    numbers[f"{path}{COPY}"] = numbers[path]
+            if not numbers:
+                continue
+            report = Path(scratch) / f"report-{index}.json"
+            result = run([gitleaks, "dir", "--no-banner", "--redact", "--exit-code", str(LEAK_EXIT), "--config", str(config.resolve()),
+                          "--gitleaks-ignore-path", scratch, "--report-format", "json", "--report-path", str(report), "."], cwd=str(tree))
+            if result.returncode not in (0, LEAK_EXIT):
+                raise ScanError(f"gitleaks could not scan {origin} (exit {result.returncode}): {result.stderr.strip()[-800:]}")
+            for finding in json.loads(report.read_text() or "[]") if report.is_file() else []:
+                path = finding.get("File", "").removeprefix("./").removesuffix(COPY)
+                rows = numbers.get(path) or numbers.get(f"{path}{COPY}", [])
+                line = finding.get("StartLine", 0)
+                real = rows[line - 1] if 0 < line <= len(rows) else line
+                problems.append(f"{path}:{real} ({origin}): {finding.get('RuleID')}: a secret is committed. Remove it, rotate it, and load it from the environment.")
+            if result.returncode == LEAK_EXIT and not problems:
+                problems.append(f"gitleaks reported a secret in {origin} but wrote no report")
+    return problems
+
+
 def secrets(full: bool) -> int:
-    """Feeds every added line through gitleaks stdin with inline allow markers removed, so no line can opt out."""
-    gitleaks = tool("gitleaks")
-    if not GITLEAKS_CONFIG.is_file():
-        raise ScanError(f"{GITLEAKS_CONFIG} is missing. Restore it from the kit; without it gitleaks would read a config the branch controls.")
+    """Scans every line the branch adds, in every commit (merges diffed against their first parent),
+    uncommitted or new, with inline allow markers removed so no line can opt out."""
+    gitleaks, config = tool("gitleaks"), security_dir() / "gitleaks.toml"
+    if not config.is_file():
+        raise ScanError(f"{config} is missing. Restore it from the kit; without it gitleaks would read a config the branch controls.")
     base, label = (None, "the whole history") if full else base_ref()
     plain = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--text", "-U0", "--src-prefix=a/", "--dst-prefix=b/"]
-    log = git("log", "-p", "-m", "--first-parent", *plain, "--format=commit %H", "HEAD" if base is None else f"{base}..HEAD")
-    stream = added_stream(log, "commit") + added_stream(git("diff", *plain, "HEAD"), "uncommitted") + new_file_stream()
-    if not stream:
-        print(f"secrets: nothing added against {label}")
-        return 0
-    text = "\n".join(ALLOW_MARKER.sub("", line) for line, _ in stream) + "\n"
-    with tempfile.TemporaryDirectory(prefix="agent-secrets-") as folder:
-        report = Path(folder) / "report.json"
-        result = run([gitleaks, "stdin", "--no-banner", "--redact", "--exit-code", str(LEAK_EXIT), "--config", str(GITLEAKS_CONFIG),
-                      "--gitleaks-ignore-path", folder, "--report-format", "json", "--report-path", str(report)], stdin=text)
-        if result.returncode not in (0, LEAK_EXIT):
-            raise ScanError(f"gitleaks could not scan (exit {result.returncode}): {result.stderr.strip()[-800:]}")
-        findings = json.loads(report.read_text() or "[]") if report.is_file() else []
-    if result.returncode == 0:
-        print(f"secrets: no secrets in {len(stream)} added line(s) against {label}")
-        return 0
-    for finding in findings:
-        where = stream[finding["StartLine"] - 1][1] if 0 < finding["StartLine"] <= len(stream) else "unknown line"
-        print(f"secrets: {where}: {finding['RuleID']}: a secret is committed. Remove it, rotate it, and load it from the environment.")
-    if not findings:
-        print("secrets: gitleaks reported a secret but wrote no report")
-    print(f"secrets: {max(len(findings), 1)} secret(s) against {label}. A false positive is allowed only by a human, in the [allowlist] of {GITLEAKS_CONFIG}.")
-    return 1
+    log = git("log", "-p", "--diff-merges=first-parent", *plain, "--format=commit %H", "HEAD" if base is None else f"{base}..HEAD")
+    files = {**added_by_file(log, "commit"), **added_by_file(git("diff", *plain, "HEAD"), "uncommitted"), **new_files()}
+    count = sum(len(rows) for rows in files.values())
+    problems = scan_mirror(gitleaks, config, files) if count else []
+    problems = list(dict.fromkeys(problems))
+    for problem in problems:
+        print(f"secrets: {problem}")
+    if problems:
+        print(f"secrets: {len(problems)} secret(s) against {label}. A false positive is allowed only by a human, in the [allowlist] of {config}.")
+        return 1
+    print(f"secrets: no secrets in {count} added line(s) against {label}")
+    return 0
 
 
 def rule_configs() -> list[str]:
-    files = sorted(p.resolve() for p in RULES_DIR.glob("*.y*ml") if p.suffix in (".yml", ".yaml"))
+    rules = security_dir() / "semgrep"
+    files = sorted(p.resolve() for p in rules.glob("*.y*ml") if p.suffix in (".yml", ".yaml"))
     if not files:
-        raise ScanError(f"no Semgrep rules in {RULES_DIR}/. Restore kit-web.yml from the kit.")
+        raise ScanError(f"no Semgrep rules in {rules}/. Restore kit-web.yml from the kit.")
     return [arg for p in files for arg in ("--config", str(p))]
 
 
@@ -146,11 +197,24 @@ def new_findings(head: list[dict], base: list[dict], head_dir: Path, base_dir: P
     return keep, older
 
 
+def renamed_from(base: str) -> dict[str, str]:
+    """new path -> old path for files the branch moved, so a moved file keeps its old findings."""
+    fields = git("diff", "--find-renames", "--name-status", "-z", base).split("\0")
+    out, i = {}, 0
+    while i < len(fields) and fields[i]:
+        if fields[i].startswith("R"):
+            out[fields[i + 2]] = fields[i + 1]
+            i += 3
+        else:
+            i += 2
+    return out
+
+
 def base_findings(base: str, targets: list[str]) -> tuple[list[dict], Path]:
     folder = Path(tempfile.mkdtemp(prefix="agent-sast-base-"))
-    present = []
+    present, moved = [], renamed_from(base)
     for path in targets:
-        blob = subprocess.run(["git", "show", f"{base}:{path}"], capture_output=True, check=False)
+        blob = subprocess.run(["git", "show", f"{base}:{moved.get(path, path)}"], capture_output=True, check=False)
         if blob.returncode == 0:
             (folder / path).parent.mkdir(parents=True, exist_ok=True)
             (folder / path).write_bytes(blob.stdout)
@@ -187,20 +251,26 @@ def sast(full: bool) -> int:
     return 0
 
 
+NPM_REGISTRY = "https://registry.npmjs.org/"
+AUDIT_SKIP = {".git", "node_modules", ".venv", "venv", "__pycache__"}
+
+
 def audit_jobs(paths: list[str]) -> list[tuple[str, list[str], str]]:
+    """Audits ask the public advisory databases directly, never a registry the branch configured."""
     jobs, present = [], set(paths)
     for path in paths:
         folder, name = str(PurePosixPath(path).parent), PurePosixPath(path).name
         if name in ("package-lock.json", "npm-shrinkwrap.json"):
-            jobs.append((path, ["npm", "audit", "--audit-level=high"], folder))
+            jobs.append((path, ["npm", "audit", "--audit-level=high", f"--registry={NPM_REGISTRY}"], folder))
         elif name == "pnpm-lock.yaml":
-            jobs.append((path, ["pnpm", "audit", "--audit-level", "high"], folder))
+            jobs.append((path, ["pnpm", "audit", "--audit-level", "high", "--registry", NPM_REGISTRY], folder))
         elif name == "yarn.lock":
             berry = f"{folder}/.yarnrc.yml" if folder != "." else ".yarnrc.yml"
-            cmd = ["yarn", "npm", "audit", "--severity", "high"] if berry in present else ["yarn", "audit", "--level", "high"]
+            cmd = ["yarn", "npm", "audit", "--severity", "high"] if berry in present else ["yarn", "audit", "--level", "high", "--registry", NPM_REGISTRY]
             jobs.append((path, cmd, folder))
-        elif name.startswith("requirements") and name.endswith(".txt"):
-            jobs.append((path, ["pip-audit", "--strict", "--progress-spinner", "off", "-r", name], folder))
+        elif is_requirements(path) and name.endswith(".txt"):
+            jobs.append((path, ["pip-audit", "--strict", "--progress-spinner", "off", "--disable-pip", "--no-deps", "--skip-editable",
+                                "--index-url", "https://pypi.org/simple", "-r", name], folder))
         elif name == "pylock.toml":
             jobs.append((path, ["pip-audit", "--strict", "--progress-spinner", "off", "--locked", "."], folder))
         elif name == "go.mod":
@@ -211,7 +281,7 @@ def audit_jobs(paths: list[str]) -> list[tuple[str, list[str], str]]:
 
 
 def audit() -> int:
-    jobs = audit_jobs(repo_files())
+    jobs = audit_jobs(repo_files(AUDIT_SKIP))
     if not jobs:
         print("audit: no lockfiles or requirements to audit")
         return 0
@@ -221,7 +291,8 @@ def audit() -> int:
             print(f"audit: {path} has no audit command in the kit. Set deps-audit in .agent/checks to your tool's audit (for example uv export --frozen | pip-audit -r /dev/stdin).")
             failed = 1
             continue
-        result = run([tool(cmd[0]), *cmd[1:]], cwd=folder)
+        env = {"YARN_NPM_REGISTRY_SERVER": NPM_REGISTRY, "YARN_NPM_AUDIT_REGISTRY": NPM_REGISTRY, "GOTOOLCHAIN": "local", "GOFLAGS": "-mod=readonly"}
+        result = run([tool(cmd[0]), *cmd[1:]], cwd=folder, env=env)
         if result.returncode != 0:
             print(f"audit: {path}: {' '.join(cmd)} failed (exit {result.returncode}). Upgrade the vulnerable package, or record why it cannot be reached in the tool's own ignore file with an expiry.")
             print((result.stdout + result.stderr).strip()[-3000:])
