@@ -28,6 +28,12 @@ git add -A
 git commit -qm "inv-5: a library with no app to start"
 bash scripts/agent/verify-app.sh > "$work/run.txt" || { cat "$work/run.txt"; fail "a project with no .agent/app could not prove a scenario"; }
 echo "ok   a library with no .agent/app runs its scenarios on their own"
+# shellcheck disable=SC2016
+printf 'proof-dir-hidden: printf "%%s" "${AGENT_PROOF_DIR:-unset}" | grep -qx unset\n' > "$(bash scripts/agent/acceptance-path.sh)"
+git commit -qam "inv-5: a scenario must not see where the proof goes"
+AGENT_PROOF_DIR="$work/outer" bash scripts/agent/verify-app.sh > "$work/run.txt" || { cat "$work/run.txt"; fail "a scenario could see the proof folder"; }
+[ -f "$work/outer/proof.json" ] || fail "AGENT_PROOF_DIR was not used for the proof"
+echo "ok   the proof goes to AGENT_PROOF_DIR, and scenarios cannot see it"
 cat > app.py <<PY
 import http.server, socketserver
 class Handler(http.server.BaseHTTPRequestHandler):

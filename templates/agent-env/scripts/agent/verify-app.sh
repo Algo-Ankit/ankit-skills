@@ -15,6 +15,7 @@ rev="$(git rev-parse --verify "${1:-HEAD}^{commit}")"
 acceptance="${2:-$(bash "$here/acceptance-path.sh")}"
 code_head="$(bash "$here/gate-head.sh" "$rev")"
 out="${AGENT_PROOF_DIR:-$repo/.agent/evidence}"
+unset AGENT_PROOF_DIR
 work="$(mktemp -d)"
 app_pid="" scenario_pid="" setup_pid=""
 stop_group() {
