@@ -1,5 +1,5 @@
 {
- "seq": 27,
+ "seq": 41,
  "reviews": [
   {
    "reviewer": "quality",
@@ -275,11 +275,12 @@
    "id": "S2-1",
    "reviewer": "security",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 20,
+   "closed_seq": 28,
    "attempts": 1,
-   "reopened_seq": 27
+   "reopened_seq": 27,
+   "check": "tests/test_auth_matrix.py::test_route_in_server_code_under_test_named_folder_fails"
   },
   {
    "rating": "Medium",
@@ -344,11 +345,12 @@
    "id": "S2-5",
    "reviewer": "security",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 24,
+   "closed_seq": 30,
    "attempts": 1,
-   "reopened_seq": 27
+   "reopened_seq": 27,
+   "check": "tests/test_threat_model.py::test_every_code_commit_needs_a_complete_model"
   },
   {
    "rating": "Medium",
@@ -362,11 +364,12 @@
    "id": "S2-6",
    "reviewer": "security",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 25,
+   "closed_seq": 31,
    "attempts": 1,
-   "reopened_seq": 27
+   "reopened_seq": 27,
+   "check": "tests/test_auth_matrix.py::test_public_route_declared_in_two_files_fails"
   },
   {
    "rating": "High",
@@ -380,7 +383,10 @@
    "id": "Q3-1",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_same_path_in_two_mounted_routers_passes",
+   "closed_seq": 33
   },
   {
    "rating": "High",
@@ -394,7 +400,10 @@
    "id": "Q3-2",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_large_or_binary_changed_files_are_skipped",
+   "closed_seq": 34
   },
   {
    "rating": "Medium",
@@ -408,7 +417,10 @@
    "id": "Q3-3",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_settings_calls_are_not_routes",
+   "closed_seq": 35
   },
   {
    "rating": "Medium",
@@ -422,7 +434,9 @@
    "id": "Q3-4",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "rejected",
+   "reason": "Route discovery is per framework: decorators (Flask, FastAPI), file-based routes (Next.js) and custom router names are set in the human-owned profile (route_pattern, route_hint, route_files); a generic default cannot cover them without false failures. Documented in templates/agent-env/.agent/checklists/threat-model.md:32.",
+   "closed_seq": 40
   },
   {
    "rating": "Medium",
@@ -436,7 +450,10 @@
    "id": "Q3-5",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_old_commits_are_judged_by_the_profile_of_their_time",
+   "closed_seq": 36
   },
   {
    "rating": "Medium",
@@ -450,7 +467,10 @@
    "id": "Q3-6",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_real_tests_with_comment_like_strings_count",
+   "closed_seq": 37
   },
   {
    "rating": "Low",
@@ -464,7 +484,10 @@
    "id": "Q3-7",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_threat_model.py::test_parametrized_and_backtick_names_count",
+   "closed_seq": 38
   },
   {
    "rating": "Medium",
@@ -478,7 +501,10 @@
    "id": "S3-1",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_route_in_server_code_under_test_named_folder_fails",
+   "closed_seq": 29
   },
   {
    "rating": "Medium",
@@ -492,7 +518,10 @@
    "id": "S3-2",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_unclosed_quote_cannot_hide_next_line",
+   "closed_seq": 39
   },
   {
    "rating": "Medium",
@@ -506,7 +535,10 @@
    "id": "S3-3",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_auth_matrix.py::test_route_declared_twice_in_one_file_fails",
+   "closed_seq": 32
   },
   {
    "rating": "Low",
@@ -520,7 +552,9 @@
    "id": "S3-4",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "rejected",
+   "reason": "Same as Q3-4: router variable names beyond the default list are closed by route_hint in the human-owned profile, documented in templates/agent-env/.agent/checklists/threat-model.md:32; the reviewer rated it Low for that reason.",
+   "closed_seq": 41
   },
   {
    "rating": "Low",
