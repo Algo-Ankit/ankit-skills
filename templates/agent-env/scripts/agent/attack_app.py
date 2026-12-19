@@ -1,14 +1,16 @@
 """A short attack pass against the local running app, on the routes a PR touches.
 
-usage: attack_app.py URL ROUTES_FILE
+usage: attack_app.py URL ROUTES_FILE | attack_app.py alive URL
 ROUTES_FILE holds one route per line, "METHOD /path" with ":id", "{id}" or "[id]"
 parameters, and the word public for a route anyone may call. Each route gets a
 call without credentials (it must refuse unless public), hostile path, query and
 body values, malformed and oversized bodies. Every answer must be free of 5xx
-errors, stack traces, leaked secrets and unescaped reflected markup. With
+errors, stack traces, leaked secrets, unescaped reflected markup and hangs, and
+each route must exist: a 404 where the call should reach it fails. With
 AGENT_ATTACK_AUTH ("Header: value") the hostile calls carry that credential;
 without it they are skipped for routes that need sign-in. Only a local app is
-ever a target. Standard library only; exits 1 on any failure.
+ever a target, never through a proxy. Standard library only; exits 1 on any
+failure or when no route is in scope.
 """
 from __future__ import annotations
 
@@ -16,6 +18,7 @@ import ipaddress
 import json
 import os
 import re
+import socket
 import sys
 import urllib.error
 import urllib.request
@@ -43,7 +46,9 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-OPENER = urllib.request.build_opener(NoRedirect)
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect)
+HUNG = -1
+STRONG = re.compile(r"(?=.*\d)(?=.*[A-Za-z])\S{16,}")
 
 
 def check_target(url: str) -> None:
@@ -85,16 +90,28 @@ def send(url: str, method: str, body: bytes | None, headers: dict) -> tuple[int,
             return answer.status, answer.headers.get("Content-Type", ""), answer.read(MAX_READ).decode("utf-8", "replace")
     except urllib.error.HTTPError as err:
         return err.code, err.headers.get("Content-Type", ""), err.read(MAX_READ).decode("utf-8", "replace")
-    except (urllib.error.URLError, OSError) as err:
+    except (TimeoutError, socket.timeout):
+        return HUNG, "", ""
+    except urllib.error.URLError as err:
+        return (HUNG if isinstance(err.reason, (TimeoutError, socket.timeout)) else 0), "", f"no answer: {err}"
+    except OSError as err:
         return 0, "", f"no answer: {err}"
 
 
-def judge(status: int, kind: str, text: str) -> str | None:
+def env_secrets() -> tuple[str, ...]:
+    return tuple(value for name, value in os.environ.items() if pg.SECRET_NAME.search(name) and STRONG.fullmatch(value))
+
+
+def judge(status: int, kind: str, text: str, secrets=(), dropped_ok: bool = False) -> str | None:
+    if status == HUNG:
+        return f"no answer within {TIMEOUT} s"
+    if status == 0 and not dropped_ok:
+        return "no answer: nothing is listening at the url"
     if status >= 500:
         return f"server error {status}"
     if LEAKS.search(text):
         return "the answer shows a stack trace or database error"
-    if pg.redact(text) != text:
+    if pg.SECRET_VALUE.search(text) or any(secret and secret in text for secret in secrets + env_secrets()):
         return "the answer holds a secret"
     if SCRIPT in text and "html" in kind.lower():
         return "the answer reflects unescaped markup"
@@ -114,40 +131,57 @@ def probes(method: str, path: str) -> list[tuple[str, str, bytes | None]]:
 def attack(base: str, routes, auth: str | None = None) -> list[str]:
     check_target(base)
     base = base.rstrip("/")
-    header = {}
+    header, secrets = {}, ()
     if auth:
         name, _, value = auth.partition(":")
-        header = {name.strip(): value.strip()}
+        header, secrets = {name.strip(): value.strip()}, (value.strip(),)
     lines = []
     for method, path, public in routes:
         label = f"{method} {path}"
-        status, kind, text = send(base + PARAM.sub("1", path), method, b"{}" if method != "GET" else None,
-                                  {"Content-Type": "application/json"})
-        problem = judge(status, kind, text)
+        plain = base + PARAM.sub("1", path)
+        body = b"{}" if method != "GET" else None
+        status, kind, text = send(plain, method, body, {"Content-Type": "application/json"})
+        problem = judge(status, kind, text, secrets)
         if not public and problem is None and status not in DENY:
-            problem = f"answers without auth ({status or 'no answer'})"
+            problem = f"answers without auth ({status})"
+        if public and problem is None and status == 404:
+            problem = "route not found: the routes list or url does not match the app"
         lines.append(f"{'FAIL' if problem else 'ok'} {label} no credentials: {problem or status}")
         if not public and not header:
             lines.append(f"ok {label} hostile values: skipped, set AGENT_ATTACK_AUTH to reach past sign-in")
             continue
-        for name, target, body in probes(method, path):
-            status, kind, text = send(base + target, method, body, {"Content-Type": "application/json", **header})
-            problem = judge(status, kind, text)
+        if not public:
+            status, kind, text = send(plain, method, body, {"Content-Type": "application/json", **header})
+            problem = judge(status, kind, text, secrets) or ("route not found: the routes list or url does not match the app" if status == 404 else None)
+            lines.append(f"{'FAIL' if problem else 'ok'} {label} signed in: {problem or status}")
+        for name, target, payload in probes(method, path):
+            status, kind, text = send(base + target, method, payload, {"Content-Type": "application/json", **header})
+            problem = judge(status, kind, text, secrets, dropped_ok=name == "oversized body")
             lines.append(f"{'FAIL' if problem else 'ok'} {label} {name}: {problem or status}")
     return lines
 
 
+def alive(base: str) -> bool:
+    check_target(base)
+    return send(base, "GET", None, {})[0] > 0
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 2:
-        print("usage: attack_app.py URL ROUTES_FILE", file=sys.stderr)
+        print("usage: attack_app.py URL ROUTES_FILE | attack_app.py alive URL", file=sys.stderr)
         return 3
     try:
+        if argv[0] == "alive":
+            return 0 if alive(argv[1]) else 1
         routes = parse_routes(Path(argv[1]).read_text(encoding="utf-8")[:MAX_READ])
         lines = attack(argv[0], routes, os.environ.get("AGENT_ATTACK_AUTH"))
     except (OSError, ValueError) as err:
         print(f"attack_app: {err}", file=sys.stderr)
         return 3
-    print("\n".join(lines) if lines else "attack_app: no route in scope")
+    if not lines:
+        print("attack_app: no route in scope: a served app lists at least one route its PR touches")
+        return 1
+    print("\n".join(lines))
     failed = sum(line.startswith("FAIL") for line in lines)
     print(f"attack_app: {len(lines) - failed} of {len(lines)} probes passed on {len(routes)} routes")
     return 1 if failed else 0

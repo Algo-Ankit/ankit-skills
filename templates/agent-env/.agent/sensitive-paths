@@ -42,3 +42,4 @@ cart[/_.s-]*
 role[/_.s-]*
 *[/_.-]pric*
 pric*
+.agent/app

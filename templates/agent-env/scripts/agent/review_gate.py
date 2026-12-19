@@ -12,7 +12,7 @@ plan --head SHA [--changed F] [--fix-changed F]
                                       --fix-changed lists paths changed since the last review of each kind)
 history OLD NEW                       refuse a ledger change that rewrites or drops what was recorded
 verdict --head SHA [--code-head SHA] [--checks F | --checks-conclusion C] [--body F] [--root D]
-        [--required F] [--sensitive F] [--changed F] [--fix-changed F] [--acceptance F] [--proof F] [--write]
+        [--required F] [--sensitive F] [--changed F] [--fix-changed F] [--acceptance F] [--proof F] [--base-app F] [--write]
                                       ready (0) | changes (1) | blocked (2) | hold, no proof (4); usage error 3
 
 The ledger is $AGENT_FINDINGS; ship-ticket commits it as .agent/findings/<branch>.json for CI.
@@ -238,10 +238,10 @@ def review_problems(ledger: dict, root: Path, head: str, changed=(), sensitive=l
 
 def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path, code_head: str | None = None,
            changed=(), sensitive=led.DEFAULT_SENSITIVE, fix_changed=(), acceptance: str = "", proof=None,
-           logs: Path | None = None) -> tuple[str, list[str]]:
+           logs: Path | None = None, base_app: str = "") -> tuple[str, list[str]]:
     reasons, stuck = review_problems(ledger, root, code_head or head, changed, sensitive, fix_changed)
     reasons = check_problems(checks, head, required) + no_op_required(root, required) + reasons
-    app = led.read_capped(root / ".agent/app")
+    app = led.read_capped(root / ".agent/app") + "\n" + base_app
     hold = pg.proof_problems(proof, acceptance, code_head or head, logs, app)
     hold += pg.evidence_problems(body, checks_steps(checks)[0], pg.passed_scenarios(proof, acceptance, code_head or head, logs, app))
     if stuck:
@@ -310,15 +310,17 @@ def run(argv: list[str], ledger_path: Path) -> int:
         acceptance_file = led.option(args, "--acceptance")
         acceptance = led.read_capped(Path(acceptance_file)) if acceptance_file else ""
         proof_file = led.option(args, "--proof")
+        base_app_file = led.option(args, "--base-app")
+        base_app = led.read_capped(Path(base_app_file)) if base_app_file else ""
         if conclusion is not None:
             steps = check_steps(led.read_capped(root / ".agent/checks"))
             ran = conclusion == "success" and "acceptance" in required and "acceptance" in steps
-            proof, logs = pg.ci_proof(acceptance, code_head, ran, led.read_capped(root / ".agent/app")), None
+            proof, logs = pg.ci_proof(acceptance, code_head, ran, led.read_capped(root / ".agent/app") + "\n" + base_app), None
         else:
             proof = led.read_json(Path(proof_file)) if proof_file else None
             logs = Path(proof_file).parent / "proof" if proof_file else None
         verdict, reasons = decide(ledger, checks, head, required, body, root, code_head, changed, sensitive, fix_changed,
-                                  acceptance, proof, logs)
+                                  acceptance, proof, logs, base_app)
         card = scorecard(verdict, reasons, ledger, checks, sensitive)
         if "--write" in args:
             body_path.write_text(write_block(body, card), encoding="utf-8")

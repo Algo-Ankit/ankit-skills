@@ -1,6 +1,9 @@
 import http.server
+import importlib
 import json
+import os
 import sys
+import unittest.mock
 import tempfile
 import threading
 import unittest
@@ -32,6 +35,8 @@ def make_handler(flaws: set[str]):
             body = self.rfile.read(length) if length else b""
             if url.path == "/health":
                 return self.reply(200, "ok", "text/plain")
+            if "all-404" in flaws:
+                return self.reply(404, '{"error": "no such route"}')
             if self.headers.get("Authorization") != TOKEN and "no-auth" not in flaws:
                 return self.reply(401, '{"error": "sign in"}')
             if "redirect" in flaws and self.headers.get("Authorization") != TOKEN:
@@ -47,10 +52,14 @@ def make_handler(flaws: set[str]):
                         return self.reply(500, "Traceback (most recent call last):\n  File app.py, line 3", "text/plain")
                     return self.reply(400, '{"error": "bad json"}')
             query = " ".join(v for vals in parse_qs(url.query).values() for v in vals) + " " + url.path
+            if "word" in flaws:
+                return self.reply(200, '{"store": "database"}')
             if "reflect" in flaws:
                 return self.reply(200, f"<p>{query}</p>", "text/html")
             if "leak-token" in flaws:
                 return self.reply(200, '{"debug": "ghp_abcdefghijklmnopqrstuvwxyz0123"}')
+            if "hang" in flaws and body.startswith(b"[["):
+                __import__("time").sleep(aa.TIMEOUT + 2)
             if "crash-on-sql" in flaws and "'" in query:
                 return self.reply(500, "SQLSTATE[42000]: syntax error at or near", "text/plain")
             return self.reply(200, '{"ok": true}')
@@ -113,6 +122,60 @@ class AttackTests(unittest.TestCase):
         paths = aa.fill_params("/orders/:id/items/{item}/[slug]")
         self.assertTrue(paths)
         self.assertTrue(all(":" not in p.split("?")[0][1:] and "{" not in p and "[" not in p for p in paths))
+
+    def test_a_proxy_in_the_environment_is_never_used(self):
+        seen = []
+
+        class Proxy(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                seen.append(self.headers.get("Authorization"))
+                self.send_response(403)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_POST = do_GET
+
+        proxy = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+        threading.Thread(target=proxy.serve_forever, daemon=True).start()
+        self.addCleanup(proxy.server_close)
+        self.addCleanup(proxy.shutdown)
+        address = f"http://127.0.0.1:{proxy.server_address[1]}"
+        with unittest.mock.patch.dict(os.environ, {"http_proxy": address, "HTTP_PROXY": address, "https_proxy": address,
+                                                   "NO_PROXY": "", "no_proxy": ""}):
+            importlib.reload(aa)
+            lines = aa.attack(self.serve({"no-auth"}), aa.parse_routes("GET /orders/:id\n"), auth="Authorization: Bearer x")
+        importlib.reload(aa)
+        self.assertEqual(seen, [])
+        self.assertTrue(any("without auth" in line for line in lines))
+
+    def test_a_probe_that_hangs_fails(self):
+        lines = self.attack(self.serve({"hang"}), routes="POST /cart\n")
+        self.assertTrue(any(line.startswith("FAIL") and "no answer" in line for line in lines), lines)
+
+    def test_a_common_word_in_a_secret_named_env_var_is_not_a_leak(self):
+        with unittest.mock.patch.dict(os.environ, {"SESSION_DRIVER": "database", "AUTH_MODE": "password"}):
+            lines = self.attack(self.serve({"word"}))
+        self.assertFalse(any(line.startswith("FAIL") for line in lines), lines)
+        with unittest.mock.patch.dict(os.environ, {"API_KEY": "k3y-Value-0123456789abc"}):
+            self.assertTrue(aa.judge(200, "application/json", "x k3y-Value-0123456789abc"))
+        self.assertTrue(aa.judge(200, "application/json", "Bearer good-token here", secrets=("Bearer good-token",)))
+
+    def test_a_pass_that_never_reaches_the_app_fails(self):
+        routes = Path(tempfile.mkdtemp()) / "routes.txt"
+        routes.write_text("# nothing\n")
+        self.assertEqual(aa.main([self.serve(), str(routes)]), 1)
+        lines = aa.attack("http://127.0.0.1:1", aa.parse_routes("GET /feed public\n"))
+        self.assertTrue(any(line.startswith("FAIL") and "no answer" in line for line in lines), lines)
+        lines = self.attack(self.serve({"all-404"}), routes="POST /orders\nGET /feed public\n")
+        self.assertTrue(any("route not found" in line for line in lines), lines)
+
+    def test_alive_asks_the_app_itself(self):
+        self.assertEqual(aa.main(["alive", self.serve()]), 0)
+        self.assertEqual(aa.main(["alive", "http://127.0.0.1:1"]), 1)
+        self.assertEqual(aa.main(["alive", "http://example.com"]), 3)
 
     def test_main_exits_non_zero_on_a_flaw(self):
         url = self.serve({"no-auth"})

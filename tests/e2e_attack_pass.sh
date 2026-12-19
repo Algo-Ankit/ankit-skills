@@ -30,6 +30,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(data)
     def handle_any(self):
         flaw = open("FLAW").read().strip() if os.path.exists("FLAW") else ""
+        while os.path.exists("FROZEN"):
+            __import__("time").sleep(1)
         if self.path == "/health":
             return self.answer(200, "ok")
         if self.headers.get("Authorization") != "Bearer t0ken-for-tests" and flaw != "no-auth":
@@ -37,6 +39,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         size = int(self.headers.get("Content-Length") or 0)
         if size > 1000000 and flaw == "dies":
             os._exit(1)
+        if size > 1000000 and flaw == "freeze":
+            open("FROZEN", "w").close()
         body = self.rfile.read(size) if size <= 1000000 else b""
         if size > 1000000:
             return self.answer(413, '{"error": "too big"}')
@@ -92,4 +96,27 @@ for flaw in no-auth crash dies; do
   git commit -qm "inv-9: remove $flaw"
 done
 echo "ok   a route that answers without auth, a crash on bad input and an app that dies under attack each fail the run"
+sed -i '/^ready/d' .agent/app
+printf 'health: sleep 1 && curl -fsS http://127.0.0.1:%s/health | grep -q ok\n' "$port" > "$(bash scripts/agent/acceptance-path.sh)"
+printf 'freeze\n' > FLAW
+git add -f FLAW
+git commit -qam "inv-9: an app with no ready check that freezes under attack"
+code=0
+AGENT_ATTACK_AUTH="Authorization: Bearer t0ken-for-tests" bash scripts/agent/verify-app.sh > "$work/run.txt" 2>&1 || code=$?
+if [ "$code" = 0 ] || ! grep -q "stopped answering" "$work/run.txt"; then cat "$work/run.txt"; fail "an app that froze but stayed up passed"; fi
+git rm -q FLAW
+git commit -qm "inv-9: remove freeze"
+echo "ok   with no ready check, the app must still answer at its url after the attack"
+# shellcheck disable=SC2016
+printf 'setup: printf "%%s" "${AGENT_ATTACK_AUTH:-unset}" > %s/seen-setup\n' "$work" >> .agent/app
+sed -i "s|^routes: |routes: printf '%s' \"\${AGENT_ATTACK_AUTH:-unset}\" > $work/seen-routes; |" .agent/app
+# shellcheck disable=SC2016
+printf 'sees-auth: sleep 1 && printf "%%s" "${AGENT_ATTACK_AUTH:-unset}" | tee %s/seen-scenario | grep -qx unset\n' "$work" >> "$(bash scripts/agent/acceptance-path.sh)"
+git commit -qam "inv-9: steps that print the attack credential"
+AGENT_ATTACK_AUTH="Authorization: Bearer t0ken-for-tests" bash scripts/agent/verify-app.sh > "$work/run.txt" 2>&1 || { cat "$work/run.txt"; fail "the credential check run failed"; }
+for step in setup routes scenario; do
+  [ "$(cat "$work/seen-$step")" = unset ] || fail "the $step step saw AGENT_ATTACK_AUTH"
+done
+grep -q "POST /cart signed in: 200" .agent/evidence/proof/attack.log || fail "the attack pass itself lost the credential"
+echo "ok   only the attack pass sees AGENT_ATTACK_AUTH, never setup, the routes command or a scenario"
 echo "e2e_attack_pass: all scenarios passed"

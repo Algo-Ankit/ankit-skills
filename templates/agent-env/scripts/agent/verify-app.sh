@@ -9,6 +9,8 @@
 # routes, a command that prints the routes in scope ("METHOD /path [public]"),
 # and gets the attack pass (attack_app.py) after the scenarios. Each step gets
 # AGENT_SCENARIO_TIMEOUT seconds (default 300) and writes at most 64 MB.
+# Only the attack pass sees AGENT_ATTACK_AUTH: setup, start, the scenarios and
+# the routes command run without it.
 # usage: verify-app.sh [REV] [ACCEPTANCE_FILE]
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -53,7 +55,7 @@ seconds() { local value; value="$(key "$1")"; [[ "$value" =~ ^[0-9]+$ ]] && echo
 setup="$(key setup)"
 if [ -n "$setup" ]; then
   code=0
-  (ulimit -f 65536; exec timeout "$(seconds setup-timeout 600)" bash -c "$setup") < /dev/null > "$work/setup.log" 2>&1 &
+  (ulimit -f 65536; exec env -u AGENT_ATTACK_AUTH timeout "$(seconds setup-timeout 600)" bash -c "$setup") < /dev/null > "$work/setup.log" 2>&1 &
   setup_pid=$!
   wait "$setup_pid" || code=$?
   setup_pid=""
@@ -70,7 +72,7 @@ if [ -n "$start" ]; then
     echo "verify-app: something already answers the ready check before the app starts; stop it so the proof is of this commit"
     exit 1
   fi
-  setsid bash -c "ulimit -f 65536; $start" < /dev/null > "$work/app.log" 2>&1 &
+  setsid env -u AGENT_ATTACK_AUTH bash -c "ulimit -f 65536; $start" < /dev/null > "$work/app.log" 2>&1 &
   app_pid=$!
   limit="$(seconds ready-timeout 60)"
   SECONDS=0
@@ -94,7 +96,7 @@ run_step() {
 }
 python3 -I "$here/proof_gate.py" names "$acceptance" > "$work/names" || exit 1
 while IFS= read -r name; do
-  run_step bash -c "$(python3 -I "$here/proof_gate.py" command "$acceptance" "$name")"
+  run_step env -u AGENT_ATTACK_AUTH bash -c "$(python3 -I "$here/proof_gate.py" command "$acceptance" "$name")"
 done < "$work/names"
 if [ -n "$start" ]; then
   url="$(key url)" routes="$(key routes)"
@@ -102,14 +104,15 @@ if [ -n "$start" ]; then
     echo "verify-app: a served app needs url and routes in .agent/app for the attack pass"
     exit 1
   fi
-  if ! (ulimit -f 1024; exec timeout 60 bash -c "$routes") < /dev/null > "$work/routes.txt" 2> "$work/routes.err"; then
+  if ! (ulimit -f 1024; exec env -u AGENT_ATTACK_AUTH timeout 60 bash -c "$routes") < /dev/null > "$work/routes.txt" 2> "$work/routes.err"; then
     redacted_tail "$work/routes.err"
     echo "verify-app: the routes command failed"
     exit 1
   fi
   name=attack
   run_step python3 -I "$here/attack_app.py" "$url" "$work/routes.txt"
-  if ! kill -0 "$app_pid" 2> /dev/null || { [ -n "$ready" ] && ! probe "$ready"; }; then
+  if ! kill -0 "$app_pid" 2> /dev/null || ! python3 -I "$here/attack_app.py" alive "$url" > /dev/null 2>&1 \
+      || { [ -n "$ready" ] && ! probe "$ready"; }; then
     redacted_tail "$work/app.log"
     echo "verify-app: the app stopped answering during the scenarios or the attack pass, so they did not test it"
     exit 1
