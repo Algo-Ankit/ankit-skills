@@ -36,7 +36,7 @@ Fix each mistake at the highest layer that can stop it coming back:
 4. Review: the loop below, then the human.
 5. Verification: run the real flow and attach proof (commands, responses, test names).
 
-`G=python3 scripts/agent/review_gate.py` below.
+Below, `G=python3 scripts/agent/review_gate.py` and `export AGENT_FINDINGS="$(bash scripts/agent/ledger-path.sh)"`: the ledger is committed on the branch so CI can recompute the verdict.
 
 ## Build
 0. Pick the builder model: `rg -l <ticket terms> | $G route` (the files the ticket will touch). Use what it prints; again at fix time with `git diff --name-only origin/<default>...HEAD | $G route`.
@@ -48,13 +48,13 @@ Fix each mistake at the highest layer that can stop it coming back:
 ## Self-review loop, before the PR
 Scripts decide, not you.
 1. Commit, then `bash scripts/agent/agent-check.sh` until green on that commit (it records HEAD and whether the tree is clean).
-2. Round 1: two fresh reviewers, each given only the ticket, `git diff origin/<default>...HEAD`, one checklist (`.agent/checklists/quality.md` or `security.md` with project.md) and `.agent/checklists/findings-form.md`. Rounds 2 and 3: a fresh reviewer only for each kind the verdict names, given only the diff since that kind last reviewed (the verdict prints it) and the findings it closes. Each writes `.agent/review/r<N>-<name>.json` and never edits. Light mode: one `combined` reviewer with both checklists.
+2. Round 1: two fresh reviewers, each given only the ticket, `git diff origin/<default>...HEAD`, one checklist (`.agent/checklists/quality.md` or `security.md` with project.md) and `.agent/checklists/findings-form.md`. Rounds 2 and 3: a fresh reviewer only for each kind the verdict names, given only the diff since that kind last reviewed (the verdict prints it) and the findings it closes. Each writes `.agent/review/r<N>-<name>.json` and never edits. Light mode: one `combined` reviewer with both checklists; each of its findings names `kind`, and security ones go to Opus.
 3. `$G add .agent/review/r<N>-<name>.json --head "$(git rev-parse HEAD)"` for each. It refuses a malformed form or a finding without a fix, and drops findings without evidence.
 4. For each Critical, High or Medium, on the model `$G route --finding <ID>` names: apply the `fix` test-first, then the check that stops it coming back (correction-to-check), then `$G resolve <ID> fixed --check <path>::<name> --mechanism test|type|lint|banned-pattern|check-step`. Not real: `$G resolve <ID> rejected --reason "<why, with file:line>"`; a fresh reviewer must confirm it. A user correction at any time: `$G correct "<their words>"`, handled the same way; only the user can drop it.
-5. Commit, rerun agent-check, then `$G verdict --head "$(git rev-parse HEAD)" --body .agent/evidence/pr.md --write`. It prints `Verdict:` and writes the scorecard into the PR body. "needs changes" lists exactly what is missing: do that, back to step 2. After round 3, "blocked" keeps the PR draft and asks the human.
+5. Commit, rerun agent-check, then `$G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --body .agent/evidence/pr.md --write`, and commit the ledger. It prints `Verdict:` and writes the scorecard into the PR body. "needs changes" lists exactly what is missing: do that, back to step 2. After round 3, "blocked" keeps the PR draft and asks the human.
 
 ## PR
-- One draft PR into the default branch, title starting with the ticket ID.
+- One draft PR into the default branch, title starting with the ticket ID. CI's `gate` job recomputes the verdict and fails a PR taken out of draft unless it is ready; make `gate` a required check.
 - Body: `.agent/evidence/pr.md` with the Evidence section (prove-it), the review-gate scorecard, and open questions about behaviour, money or sensitive writes. Open it only after the verdict says ready for you, or blocked with the question.
 - Never merge, force-push or deploy unless the human says so for this PR.
 - In an interactive run, set the ticket's row in `.claude/TICKETS.md` to in-review with the PR link. Unattended runs leave that file alone.

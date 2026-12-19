@@ -60,7 +60,7 @@ def text(value: object, field: str, required: bool = True) -> str:
     return value.strip()
 
 
-def parse_finding(raw: object) -> dict | None:
+def parse_finding(raw: object, reviewer: str) -> dict | None:
     if not isinstance(raw, dict):
         raise ValueError("each finding must be an object")
     rating = raw.get("rating")
@@ -77,7 +77,10 @@ def parse_finding(raw: object) -> dict | None:
         "evidence": text(raw.get("evidence"), "evidence", required=False),
         "failing_test": text(raw.get("failing_test"), "failing_test", required=False),
         "fix": text(raw.get("fix"), "fix (what to change, and where, so the builder only applies it)"),
+        "kind": raw.get("kind") if reviewer == "combined" else reviewer,
     }
+    if item["kind"] not in ("quality", "security"):
+        raise ValueError("a combined reviewer's finding needs kind: quality or security")
     if len(item["evidence"]) < MIN_EVIDENCE and not item["failing_test"]:
         return None
     return item
@@ -114,7 +117,7 @@ def add(ledger: dict, raw_text: str, head: str) -> list[str]:
         raise ValueError(f"findings must be a list of at most {MAX_FINDINGS}")
     if any(r["reviewer"] == reviewer and r["round"] == round_ for r in ledger["reviews"]):
         raise ValueError(f"{reviewer} round {round_} is already recorded; a new round needs a fresh reviewer")
-    parsed = [parse_finding(item) for item in raw]
+    parsed = [parse_finding(item, reviewer) for item in raw]
     seq = next_seq(ledger)
     reopen(ledger, doc.get("reopens", []), seq)
     dropped = [f"dropped {i + 1}: no evidence (give {MIN_EVIDENCE}+ characters or a failing_test)" for i, f in enumerate(parsed) if f is None]
@@ -173,7 +176,7 @@ def route_paths(paths: list[str], globs) -> str:
 
 def route_finding(ledger: dict, fid: str, globs=DEFAULT_SENSITIVE) -> str:
     item = find(ledger, fid)
-    hard = item.get("attempts", 0) >= ESCALATE_AFTER or item["rating"] == "Critical" or item["reviewer"] in ("security", "human")
+    hard = item.get("attempts", 0) >= ESCALATE_AFTER or item["rating"] == "Critical" or item["reviewer"] == "human" or item.get("kind") == "security"
     return ESCALATED_MODEL if hard or (item["file"] and route_paths([item["file"]], globs) == ESCALATED_MODEL) else BUILDER_MODEL
 
 

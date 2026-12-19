@@ -12,7 +12,7 @@ Write exactly this JSON to the file your prompt names, then stop. Nothing else i
 ], "reopens": []}
 ```
 
-- `reviewer`: quality, security, or combined (light mode). `round`: 1 to 3.
+- `reviewer`: quality, security, or combined (light mode). `round`: 1 to 3. A combined reviewer adds `"kind": "quality"` or `"security"` to each finding.
 - `rating`: Critical (data loss, security hole, money wrong), High (a real user hits a bug), Medium (breaks under edge cases or blocks safe change later), Low (style, naming).
 - `evidence`: what input breaks it and how you know, at least 15 characters, or a `failing_test` you wrote. A finding without evidence is dropped by `review_gate.py add`.
 - `fix`: required. What to change and where, precise enough that the builder only applies it. A finding without one is refused.

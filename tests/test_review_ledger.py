@@ -119,6 +119,15 @@ class FixAndRouteTests(unittest.TestCase):
         self.assertEqual(led.route_paths(["src/ui/button.tsx", "src/payments/refund.ts"], globs), "opus")
         self.assertEqual(led.route_paths(["db/migrate/001.sql"], globs), "opus")
 
+    def test_combined_findings_name_their_kind_and_security_goes_to_the_large_builder(self):
+        with self.assertRaises(ValueError):
+            led.add(led.empty_ledger(), review("combined", findings=[finding(file="src/ui/a.ts")]), HEAD)
+        ledger = ledger_with(review("combined", findings=[finding(rating="Low", file="src/ui/a.ts", kind="security"),
+                                                          finding(rating="Low", file="src/ui/b.ts", kind="quality")]))
+        self.assertEqual([led.route_finding(ledger, f["id"]) for f in ledger["findings"]], ["opus", "sonnet"])
+        with self.assertRaises(ValueError):
+            led.add(led.empty_ledger(), review("combined", findings=[finding(kind="style")]), HEAD)
+
     def test_reviewers_always_use_the_large_model(self):
         self.assertEqual(led.REVIEWER_MODEL, "opus")
 

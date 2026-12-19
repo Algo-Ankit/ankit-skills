@@ -21,7 +21,7 @@ mkdir -p "$EVIDENCE_DIR/logs"
 SUMMARY="$EVIDENCE_DIR/checks.md"
 printf '# Checks\n\nhead: %s\ndirty: %s\n\n' \
   "$(git rev-parse HEAD 2>/dev/null || echo none)" \
-  "$([ -z "$(git status --porcelain 2>/dev/null)" ] && echo no || echo yes)" > "$SUMMARY"
+  "$([ -z "$(git status --porcelain -- . ':(exclude).agent/findings' 2>/dev/null)" ] && echo no || echo yes)" > "$SUMMARY"
 failed=0
 
 step() {

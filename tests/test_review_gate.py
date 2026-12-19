@@ -136,6 +136,22 @@ class CliTests(unittest.TestCase):
             self.assertEqual(code, 0)
             self.assertIn(gate.START, (root / "pr.md").read_text())
 
+    def test_ci_reads_required_checks_from_a_file_it_trusts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ledger_path = root / "findings.json"
+            for name in ("quality", "security"):
+                (root / f"{name}.json").write_text(review(name))
+                gate.main(["add", str(root / f"{name}.json"), "--head", HEAD], ledger_path=ledger_path)
+            (root / "checks.md").write_text(GREEN)
+            (root / "pr.md").write_text(BODY)
+            (root / ".agent").mkdir()
+            (root / ".agent/required-checks").write_text("lint\n")
+            (root / "base-required").write_text("lint\nmutation-tests\n")
+            args = ["verdict", "--head", HEAD, "--checks", str(root / "checks.md"), "--body", str(root / "pr.md"), "--root", str(root)]
+            self.assertEqual(gate.main(args, ledger_path=ledger_path), 0)
+            self.assertEqual(gate.main(args + ["--required", str(root / "base-required")], ledger_path=ledger_path), 1)
+
     def test_usage_error_is_not_ready(self):
         self.assertEqual(gate.main([], ledger_path=Path("unused.json")), 3)
 
@@ -169,6 +185,13 @@ class HardeningTests(unittest.TestCase):
         self.assertTrue(any("security" in r and "HEAD" in r for r in reasons))
         led.add(ledger, review("security", 2), HEAD)
         self.assertEqual(self.decide(ledger)[0], "ready")
+
+    def test_reviews_are_matched_to_the_code_head_not_the_ledger_commit(self):
+        ledger = ledger_with(review("quality"), review("security"))
+        ledger_commit = "d" * 40
+        checks = GREEN.replace(HEAD, ledger_commit)
+        self.assertEqual(gate.decide(ledger, checks, ledger_commit, led.DEFAULT_REQUIRED, BODY, self.root, code_head=HEAD)[0], "ready")
+        self.assertEqual(gate.decide(ledger, checks, ledger_commit, led.DEFAULT_REQUIRED, BODY, self.root)[0], "changes")
 
     def test_latest_review_must_cover_head(self):
         ledger = ledger_with(review("quality"), review("security"), head="c" * 40)
@@ -238,6 +261,13 @@ class HardeningTests(unittest.TestCase):
                 verdict, reasons = self.decide(ledger_with(review("quality"), review("security")))
                 self.assertEqual(verdict, "changes")
                 self.assertTrue(any("tests" in r and "does nothing" in r for r in reasons))
+
+    def test_ok_line_for_a_step_not_in_checks_file_does_not_count(self):
+        steps = "".join(f"{n}: run-{n}\n" for n in led.DEFAULT_REQUIRED if n != "secrets")
+        (self.root / ".agent/checks").write_text(steps)
+        verdict, reasons = self.decide(ledger_with(review("quality"), review("security")))
+        self.assertEqual(verdict, "changes")
+        self.assertTrue(any("secrets" in r and "not in .agent/checks" in r for r in reasons))
 
     def test_real_command_that_echoes_is_not_a_no_op(self):
         for command in ("echo start && npm test", "npm test | tee out.log", "pytest -q", "npm test || exit", "npm test; exit",

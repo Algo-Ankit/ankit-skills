@@ -143,11 +143,13 @@ flowchart TD
     V -- needs changes, rounds left --> R
     V -- blocked after 3 rounds --> H[Draft PR asks you]
     V -- ready for you --> P["Draft PR with proof and scorecard<br/>L5 human review"]
-    P --> M[You merge]
+    P --> G{"CI gate job: base-branch scripts recompute the verdict<br/>from the committed ledger, CI's own checks and the PR body"}
+    G -- not ready --> R
+    G -- ready --> M[You merge]
     M -. your correction .-> X["review_gate.py correct<br/>only you can drop it"] -.-> F
 ```
 
-Layers: L1 code design, L2 static checks, L3 tests and runtime proof, L4 written rules, L5 review. Every PR body gets a scorecard (checks, findings by rating, rounds, models, verdict) written by `review_gate.py verdict --write`. Scripts do the deciding for free; Opus is spent on review and on the hard parts of the build.
+Layers: L1 code design, L2 static checks, L3 tests and runtime proof, L4 written rules, L5 review. CI's `gate` job recomputes the verdict, so a PR cannot mark itself ready; make it a required check. `tests/e2e_gate.sh` replays the loop on a sample repo. Every PR body gets a scorecard (checks, findings by rating, rounds, models, verdict) written by `review_gate.py verdict --write`. Scripts do the deciding for free; Opus is spent on review and on the hard parts of the build.
 
 How it all fits, and the human's part: [`OPERATING_MODEL.md`](OPERATING_MODEL.md). Layers and token rules: [`docs/agent-env/README.md`](docs/agent-env/README.md). Setup: [`docs/agent-env/SETUP.md`](docs/agent-env/SETUP.md). Personal pattern: [`ENGINEERING_PRINCIPLES.md`](ENGINEERING_PRINCIPLES.md).
 

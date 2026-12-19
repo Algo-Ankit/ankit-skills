@@ -6,10 +6,10 @@ resolve ID rejected --reason TEXT     close a finding; fixed ones must name the 
 correct TEXT                          record a human correction as an open High
 route [--finding ID]                  builder model: changed paths on stdin vs .agent/sensitive-paths,
                                       or one finding (Critical, security, human, sensitive file, failed fix) -> opus, else sonnet
-verdict --head SHA [--checks F] [--body F] [--root D] [--write]
+verdict --head SHA [--code-head SHA] [--checks F] [--body F] [--root D] [--required F] [--write]
                                       ready (0) | changes (1) | blocked (2); usage error 3
 
-The ledger is .agent/review/findings.json (AGENT_FINDINGS overrides it).
+The ledger is $AGENT_FINDINGS; ship-ticket commits it as .agent/findings/<branch>.json for CI.
 Plain standard library only: no subprocess, no network.
 """
 from __future__ import annotations
@@ -66,7 +66,8 @@ def no_op_required(root: Path, required) -> list[str]:
     if not path.is_file():
         return []
     steps = check_steps(led.read_capped(path))
-    return [f"required check {r} does nothing in .agent/checks: give it a real command" for r in required if r in steps and NO_OP.search(steps[r])]
+    problems = [f"required check {r} is not in .agent/checks, so its result cannot be trusted" for r in required if r not in steps]
+    return problems + [f"required check {r} does nothing in .agent/checks: give it a real command" for r in required if r in steps and NO_OP.search(steps[r])]
 
 
 def check_problems(checks: str, head: str, required) -> list[str]:
@@ -157,8 +158,8 @@ def review_problems(ledger: dict, root: Path, head: str) -> tuple[list[str], boo
     return problems, stuck
 
 
-def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path) -> tuple[str, list[str]]:
-    reasons, stuck = review_problems(ledger, root, head)
+def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path, code_head: str | None = None) -> tuple[str, list[str]]:
+    reasons, stuck = review_problems(ledger, root, code_head or head)
     reasons = check_problems(checks, head, required) + no_op_required(root, required) + reasons
     if not has_proof(body):
         reasons.append("no proof in the PR body's Evidence section")
@@ -217,7 +218,9 @@ def run(argv: list[str], ledger_path: Path) -> int:
         checks_path = Path(option(args, "--checks") or root / os.environ.get("AGENT_EVIDENCE_DIR", ".agent/evidence") / "checks.md")
         body_path = Path(option(args, "--body") or root / ".agent/evidence/pr.md")
         ledger, checks, body = led.load(ledger_path), led.read_capped(checks_path), led.read_capped(body_path)
-        verdict, reasons = decide(ledger, checks, head, led.globs(root, ".agent/required-checks", led.DEFAULT_REQUIRED), body, root)
+        required_file = option(args, "--required")
+        required = led.globs(Path(required_file).parent, Path(required_file).name, led.DEFAULT_REQUIRED) if required_file else led.globs(root, ".agent/required-checks", led.DEFAULT_REQUIRED)
+        verdict, reasons = decide(ledger, checks, head, required, body, root, option(args, "--code-head"))
         card = scorecard(verdict, reasons, ledger, checks, led.globs(root, ".agent/sensitive-paths", led.DEFAULT_SENSITIVE))
         if "--write" in args:
             body_path.write_text(write_block(body, card), encoding="utf-8")
