@@ -138,7 +138,7 @@ flowchart TD
     C -- red --> B
     C -- green --> R["Fresh Opus reviewers each round: quality + security<br/>fixed form: rating, file:line, evidence, fix, failing test<br/>L5 review"]
     R --> A["review_gate.py add<br/>refuses no fix, drops no evidence"]
-    A --> F["Builder applies each Critical, High, Medium fix test-first<br/>and lands a check: L2/L3, AGENTS.md only for judgment (L4)<br/>a fix reopened twice moves to Opus"]
+    A --> F["Builder applies each Critical, High, Medium fix test-first<br/>and lands a check: L2/L3, AGENTS.md only for judgment (L4)<br/>Critical, security, sensitive or reopened fixes move to Opus"]
     F --> V{"review_gate.py verdict<br/>green on HEAD, required checks real, no open C/H/M,<br/>closed ones confirmed by a fresh reviewer, checks exist, proof"}
     V -- needs changes, rounds left --> R
     V -- blocked after 3 rounds --> H[Draft PR asks you]

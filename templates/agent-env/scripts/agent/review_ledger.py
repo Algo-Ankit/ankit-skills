@@ -15,9 +15,12 @@ MECHANISMS = ("type", "lint", "banned-pattern", "test", "check-step", "prose")
 REVIEWER_MODEL = "opus"
 BUILDER_MODEL = "sonnet"
 ESCALATED_MODEL = "opus"
-ESCALATE_AFTER = 2
-DEFAULT_SENSITIVE = ("*auth*", "*login*", "*session*", "*token*", "*secret*", "*crypto*", "*payment*", "*billing*", "*invoice*",
-                     "*money*", "*price*", "*wallet*", "*ledger*", "*migration*", "*.sql", "*schema*", "*permission*", "*security*")
+ESCALATE_AFTER = 1
+DEFAULT_SENSITIVE = ("*auth*", "*login*", "*session*", "*token*", "*secret*", "*crypto*", "*password*", "*credential*", "*oauth*",
+                     "*jwt*", "*rbac*", "*role*", "*permission*", "*security*", "*tenant*", "*payment*", "*billing*", "*invoice*",
+                     "*money*", "*pric*", "*wallet*", "*ledger*", "*checkout*", "*cart*", "*order*", "*refund*", "*payout*",
+                     "*charge*", "*tax*", "*currency*", "*stock*", "*inventory*", "*vendor*", "*purchase*", "*migration*", "*.sql",
+                     "*schema*")
 SHA = re.compile(r"^[0-9a-f]{7,64}$")
 DEFAULT_REQUIRED = ("lint", "types", "boundaries", "tests", "secrets", "deps-audit", "dead-code", "complexity", "size", "no-new-comments")
 MAX_ROUNDS = 3
@@ -167,8 +170,10 @@ def route_paths(paths: list[str], globs) -> str:
     return ESCALATED_MODEL if hit else BUILDER_MODEL
 
 
-def route_finding(ledger: dict, fid: str) -> str:
-    return ESCALATED_MODEL if find(ledger, fid).get("attempts", 0) >= ESCALATE_AFTER else BUILDER_MODEL
+def route_finding(ledger: dict, fid: str, globs=DEFAULT_SENSITIVE) -> str:
+    item = find(ledger, fid)
+    hard = item.get("attempts", 0) >= ESCALATE_AFTER or item["rating"] == "Critical" or item["reviewer"] in ("security", "human")
+    return ESCALATED_MODEL if hard or (item["file"] and route_paths([item["file"]], globs) == ESCALATED_MODEL) else BUILDER_MODEL
 
 
 def read_capped(path: Path) -> str:
@@ -184,9 +189,18 @@ def load(path: Path) -> dict:
     if not data:
         return empty_ledger()
     ledger = json.loads(data)
-    if not isinstance(ledger, dict) or not isinstance(ledger.get("reviews"), list) or not isinstance(ledger.get("findings"), list):
+    if not well_formed(ledger):
         raise ValueError(f"{path} is not a findings ledger; delete it to start over")
     return ledger
+
+
+def well_formed(ledger: object) -> bool:
+    if not isinstance(ledger, dict) or not isinstance(ledger.get("reviews"), list) or not isinstance(ledger.get("findings"), list):
+        return False
+    review_types = {"reviewer": str, "round": int, "seq": int, "head": str}
+    finding_types = {"id": str, "status": str, "rating": str, "reviewer": str, "round": int, "file": str, "problem": str}
+    return all(isinstance(r, dict) and all(isinstance(r.get(k), t) for k, t in review_types.items()) for r in ledger["reviews"]) and all(
+        isinstance(f, dict) and all(isinstance(f.get(k), t) for k, t in finding_types.items()) for f in ledger["findings"])
 
 
 def globs(root: Path, name: str, default) -> list[str]:

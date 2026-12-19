@@ -5,7 +5,7 @@ resolve ID fixed --check PATH::NAME --mechanism M
 resolve ID rejected --reason TEXT     close a finding; fixed ones must name the check
 correct TEXT                          record a human correction as an open High
 route [--finding ID]                  builder model: changed paths on stdin vs .agent/sensitive-paths,
-                                      or a finding the builder already failed twice -> opus, else sonnet
+                                      or one finding (Critical, security, human, sensitive file, failed fix) -> opus, else sonnet
 verdict --head SHA [--checks F] [--body F] [--root D] [--write]
                                       ready (0) | changes (1) | blocked (2); usage error 3
 
@@ -28,7 +28,11 @@ END = "<!-- review-gate:end -->"
 VERDICT_TEXT = {"ready": "ready for you", "changes": "needs changes", "blocked": "blocked"}
 EXIT = {"ready": 0, "changes": 1, "blocked": 2}
 HEADING = re.compile(r"^\s*#{1,6}\s+(.*)$")
-NO_OP = re.compile(r"^\s*(true|:|exit\s+0|echo\b.*|printf\b.*)\s*$|(\|\||;)\s*(true|:|exit\s+0)\s*$")
+NO_OP = re.compile(r"^\s*(((/usr)?/bin/)?true|:(\s.*)?|exit(\s+0)?|echo\b[^;&|]*|printf\b[^;&|]*)\s*(#.*)?$"
+                   r"|(\|\||;)\s*(((/usr)?/bin/)?true|:|exit(\s+0)?|echo\b.*|printf\b.*)\s*(#.*)?$")
+TEST_PATH = re.compile(r"(^|[/._-])(tests?|spec)([/._-]|$)")
+LINT_CONFIG = re.compile(r"(^|/)(eslint\.config\.[cm]?[jt]s|\.eslintrc(\.\w+)?|pyproject\.toml|\.?ruff\.toml|setup\.cfg|\.golangci\.\w+|biome\.jsonc?|\.dependency-cruiser\.c?js)$")
+TYPE_CONFIG = re.compile(r"(^|/)(tsconfig[\w.-]*\.json|mypy\.ini|pyproject\.toml|pyrightconfig\.json|setup\.cfg)$")
 
 
 def checks_steps(checks: str) -> tuple[list[str], list[str], dict[str, str]]:
@@ -45,27 +49,24 @@ def checks_steps(checks: str) -> tuple[list[str], list[str], dict[str, str]]:
 
 
 def missing_required(names: list[str], required: list[str] | tuple[str, ...]) -> list[str]:
-    def covers(name: str, req: str) -> bool:
-        tokens, want = name.split("-"), req.split("-")
-        return any(tokens[i:i + len(want)] == want for i in range(len(tokens))) and len(tokens) - len(want) <= 1
-    return [r for r in required if not any(covers(n, r) for n in names)]
+    return [r for r in required if r not in names]
+
+
+def check_steps(text: str) -> dict[str, str]:
+    steps = {}
+    for line in text.splitlines():
+        if line.strip() and not line.startswith("#") and ":" in line:
+            name, command = line.split(":", 1)
+            steps[name.strip()] = command
+    return steps
 
 
 def no_op_required(root: Path, required) -> list[str]:
     path = root / ".agent/checks"
     if not path.is_file():
         return []
-    steps = {}
-    for line in led.read_capped(path).splitlines():
-        if line.strip() and not line.startswith("#") and ":" in line:
-            name, command = line.split(":", 1)
-            steps[name.strip()] = command
-    found = []
-    for r in required:
-        commands = [c for n, c in steps.items() if not missing_required([n], [r])]
-        if commands and all(NO_OP.search(c) for c in commands):
-            found.append(f"required check {r} does nothing in .agent/checks: give it a real command")
-    return found
+    steps = check_steps(led.read_capped(path))
+    return [f"required check {r} does nothing in .agent/checks: give it a real command" for r in required if r in steps and NO_OP.search(steps[r])]
 
 
 def check_problems(checks: str, head: str, required) -> list[str]:
@@ -106,13 +107,22 @@ def check_exists(check: str, mechanism: str, root: Path) -> bool:
     if not name or root.resolve() not in target.parents or not target.is_file() or target.stat().st_size > led.MAX_FILE_BYTES:
         return False
     body = target.read_text(encoding="utf-8", errors="replace")
+    word = re.compile(rf"(?<![\w-]){re.escape(name)}(?![\w-])")
     if mechanism == "check-step":
-        return path == ".agent/checks" and any(line.split(":", 1)[0].strip() == name for line in body.splitlines() if ":" in line)
-    if mechanism == "banned-pattern" and path != ".agent/banned-patterns.tsv":
-        return False
-    if mechanism == "test" and not re.search(r"(^|[/._-])(tests?|spec)([/._-]|$)", path.lower()):
-        return False
-    return name in body
+        steps = check_steps(body)
+        return path == ".agent/checks" and name in steps and not NO_OP.search(steps[name])
+    if mechanism == "banned-pattern":
+        rules = [line.split("\t", 1)[0] for line in body.splitlines() if line.strip() and not line.startswith("#")]
+        return path == ".agent/banned-patterns.tsv" and any(name in rule for rule in rules)
+    if mechanism == "test":
+        quoted = re.escape(name)
+        declared = rf"(def|func|fn)\s+{quoted}\s*\(|\b(it|test|describe)\s*\(\s*['\"`]{quoted}['\"`]"
+        return bool(TEST_PATH.search(path.lower()) and re.search(declared, body))
+    if mechanism == "lint":
+        return bool(LINT_CONFIG.search(path) and word.search(body))
+    if mechanism == "type":
+        return bool((TYPE_CONFIG.search(path) or TEST_PATH.search(path.lower())) and word.search(body))
+    return False
 
 
 def review_problems(ledger: dict, root: Path, head: str) -> tuple[list[str], bool]:
@@ -121,9 +131,11 @@ def review_problems(ledger: dict, root: Path, head: str) -> tuple[list[str], boo
     problems, stuck = [], False
     if "combined" not in reviewers:
         problems += [f"no {name} review recorded" for name in ("quality", "security") if name not in reviewers]
-    latest = max(reviews, key=lambda r: r["seq"], default=None)
-    if latest and latest.get("head") != head:
-        problems.append("the newest review saw another commit: review the diff up to HEAD")
+    kinds = ["combined"] if "combined" in reviewers and not reviewers & {"quality", "security"} else ["quality", "security"]
+    for kind in kinds:
+        newest = max((r for r in reviews if r["reviewer"] in {kind, "combined"}), key=lambda r: r["seq"], default=None)
+        if newest and newest["head"] != head:
+            problems.append(f"the {kind} review saw {newest['head'][:12]}, not HEAD: a fresh {kind} reviewer gets git diff {newest['head'][:12]}..HEAD")
     last = max((r["round"] for r in reviews), default=0)
     open_blocking = [f for f in ledger["findings"] if f["status"] == "open" and f["rating"] in led.BLOCKING]
     problems += [f"open {f['rating']}: {f['id']}" for f in open_blocking]
@@ -159,7 +171,7 @@ def clean(value: str, limit: int = 120) -> str:
     return f"`{value}`" if value else ""
 
 
-def scorecard(verdict: str, reasons: list[str], ledger: dict, checks: str) -> str:
+def scorecard(verdict: str, reasons: list[str], ledger: dict, checks: str, sensitive=led.DEFAULT_SENSITIVE) -> str:
     ok, failed, _ = checks_steps(checks)
     rounds = max((r["round"] for r in ledger["reviews"]), default=0)
     counts = []
@@ -169,12 +181,12 @@ def scorecard(verdict: str, reasons: list[str], ledger: dict, checks: str) -> st
     lines = [START, f"### Review gate: {VERDICT_TEXT[verdict]}", "",
              "| Checks | Critical | High | Medium | Low | Rounds |", "| --- | --- | --- | --- | --- | --- |",
              f"| {len(ok)} ok, {len(failed)} failed | " + " | ".join(counts) + f" | {rounds} of {led.MAX_ROUNDS} |", "",
-             f"Reviewers: {led.REVIEWER_MODEL}. Builder: {led.BUILDER_MODEL}, {led.ESCALATED_MODEL} for sensitive paths and for a finding fixed {led.ESCALATE_AFTER} times.", ""]
+             f"Reviewers: {led.REVIEWER_MODEL}. Builder: {led.BUILDER_MODEL}, {led.ESCALATED_MODEL} for sensitive files, Critical, security and your corrections, and a fix that failed once.", ""]
     lines += [f"- {clean(r)}" for r in reasons]
     for f in ledger["findings"]:
         where = f"{clean(f['file'] + ':' + str(f['line']), 80)} " if f["file"] else ""
         how = f"check {clean(f.get('check', ''), 80)} ({f['mechanism']})" if f["status"] == "fixed" and f.get("check") else clean(f.get("reason", ""), 80)
-        model = f" ({led.route_finding(ledger, f['id'])} builder)" if f["status"] == "open" else ""
+        model = f" ({led.route_finding(ledger, f['id'], sensitive)} builder)" if f["status"] == "open" else ""
         lines.append(f"- {f['id']} {f['rating']} {f['status']}{model}: {where}{clean(f['problem'])}" + (f" -> {how}" if how else ""))
     lines.append(END)
     return "\n".join(lines) + "\n"
@@ -205,7 +217,7 @@ def run(argv: list[str], ledger_path: Path) -> int:
         body_path = Path(option(args, "--body") or root / ".agent/evidence/pr.md")
         ledger, checks, body = led.load(ledger_path), led.read_capped(checks_path), led.read_capped(body_path)
         verdict, reasons = decide(ledger, checks, head, led.globs(root, ".agent/required-checks", led.DEFAULT_REQUIRED), body, root)
-        card = scorecard(verdict, reasons, ledger, checks)
+        card = scorecard(verdict, reasons, ledger, checks, led.globs(root, ".agent/sensitive-paths", led.DEFAULT_SENSITIVE))
         if "--write" in args:
             body_path.write_text(write_block(body, card), encoding="utf-8")
         print(f"Verdict: {VERDICT_TEXT[verdict]}")
@@ -216,7 +228,8 @@ def run(argv: list[str], ledger_path: Path) -> int:
     if command == "route":
         fid = option(args, "--finding")
         paths = re.split(r"[\0\n]", sys.stdin.read()) if fid is None else []
-        print(led.route_finding(ledger, fid) if fid else led.route_paths([p for p in paths if p], led.globs(Path("."), ".agent/sensitive-paths", led.DEFAULT_SENSITIVE)))
+        sensitive = led.globs(Path("."), ".agent/sensitive-paths", led.DEFAULT_SENSITIVE)
+        print(led.route_finding(ledger, fid, sensitive) if fid else led.route_paths([p for p in paths if p], sensitive))
         return 0
     if command == "add" and len(args) == 3:
         for note in led.add(ledger, led.read_capped(Path(args[0])), option(args, "--head") or ""):
