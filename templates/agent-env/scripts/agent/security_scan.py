@@ -1,7 +1,7 @@
 """Security scans for agent-check (KIT-07). Each command fails closed: a
 missing scanner, an unknown base or a scanner error is a failure, not a pass.
 
-usage: security_scan.py secrets [--full]   gitleaks on the branch's commits, merges, binaries and uncommitted changes
+usage: security_scan.py secrets [--full]   gitleaks on every line the branch adds: commits, merges, binaries, uncommitted
        security_scan.py sast [--full]      Semgrep rules in .agent/security/semgrep/: findings the branch adds
        security_scan.py audit              known vulnerabilities in locked dependencies
 
@@ -20,11 +20,10 @@ from pathlib import Path, PurePosixPath
 
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from scan_base import ScanError, base_ref, git, repo_files, root, tool, touched, untracked  # noqa: E402
+from scan_base import HUNK, ScanError, base_ref, git, repo_files, root, tool, touched, unquote, untracked  # noqa: E402
 
 RULES_DIR = Path(".agent/security/semgrep")
 GITLEAKS_CONFIG = Path(".agent/security/gitleaks.toml")
-GITLEAKS_IGNORE = Path(".agent/security/gitleaksignore")
 LEAK_EXIT = 3
 BATCH = 400
 ALLOW_MARKER = re.compile("gitleaks" + ":allow", re.IGNORECASE)
@@ -35,64 +34,64 @@ def run(cmd: list[str], cwd: str | None = None, stdin: str | None = None) -> sub
     return subprocess.run(cmd, cwd=cwd, input=stdin, env=env, capture_output=True, text=True, check=False)
 
 
-def is_binary(path: str) -> bool:
-    try:
-        with open(path, "rb") as handle:
-            return b"\0" in handle.read(8192)
-    except OSError:
-        return False
+def added_stream(patch: str, origin: str) -> list[tuple[str, str]]:
+    """Added lines of a patch, each with where it came from: path:line (origin commit)."""
+    out, commit, path, number = [], "", None, 0
+    for line in patch.splitlines():
+        if line.startswith("commit ") and len(line.split()) >= 2:
+            commit = " " + line.split()[1][:9]
+        elif line.startswith("+++ "):
+            target = unquote(line[4:].rstrip("\t"))
+            path = None if target == "/dev/null" else target[2:]
+        elif path is not None and (match := HUNK.match(line)):
+            number = int(match[1])
+        elif path is not None and line.startswith("+"):
+            out.append((line[1:], f"{path}:{number} ({origin}{commit})"))
+            number += 1
+    return out
 
 
-def added_text(base: str | None) -> str:
-    """Lines the branch adds (committed, uncommitted and new files), or every tracked line with no base."""
-    if base is None:
-        return "\n".join(Path(p).read_text(errors="replace") for p in repo_files() if not is_binary(p))
-    diff = git("diff", "--no-ext-diff", "--no-color", "--no-textconv", "-U0", base)
-    lines = [line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++")]
-    lines += [Path(p).read_text(errors="replace") for p in untracked() if Path(p).is_file() and not is_binary(p)]
-    return "\n".join(lines)
-
-
-def suppressions(base: str | None) -> list[str]:
-    if not ALLOW_MARKER.search(added_text(base)):
-        return []
-    return [f"an inline gitleaks allow marker was added; gitleaks would skip that line. Remove it, or have a human add the finding's fingerprint to {GITLEAKS_IGNORE}."]
-
-
-def gitleaks_args() -> list[str]:
-    if not GITLEAKS_CONFIG.is_file():
-        raise ScanError(f"{GITLEAKS_CONFIG} is missing. Restore it from the kit; without it gitleaks would read a config the branch controls.")
-    return ["--no-banner", "--redact", "--exit-code", str(LEAK_EXIT), "--config", str(GITLEAKS_CONFIG),
-            "--gitleaks-ignore-path", str(GITLEAKS_IGNORE)]
+def new_file_stream() -> list[tuple[str, str]]:
+    out = []
+    for path in untracked():
+        try:
+            text = Path(path).read_bytes().decode("utf-8", "replace")
+        except OSError:
+            continue
+        out += [(line, f"{path}:{i} (new file)") for i, line in enumerate(text.splitlines(), 1)]
+    return out
 
 
 def secrets(full: bool) -> int:
-    gitleaks, common = tool("gitleaks"), gitleaks_args()
+    """Feeds every added line through gitleaks stdin with inline allow markers removed, so no line can opt out."""
+    gitleaks = tool("gitleaks")
+    if not GITLEAKS_CONFIG.is_file():
+        raise ScanError(f"{GITLEAKS_CONFIG} is missing. Restore it from the kit; without it gitleaks would read a config the branch controls.")
     base, label = (None, "the whole history") if full else base_ref()
-    span = "HEAD" if base is None else f"{base}..HEAD"
-    jobs = []
-    if base is None or git("rev-list", "--count", span).strip() != "0":
-        jobs.append(("commits and merges", ["git", *common, f"--log-opts=-m --first-parent {span}", "."], None))
-    diff = git("diff", "--no-ext-diff", "--no-color", "--no-textconv", "-U0", "HEAD")
-    pending = [line[1:] for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++")]
-    pending += [Path(p).read_text(errors="replace") for p in untracked() if Path(p).is_file() and not is_binary(p)]
-    if any(line.strip() for line in pending):
-        jobs.append(("uncommitted changes", ["stdin", *common], "\n".join(pending)))
-    binaries = [p for p in (repo_files() if base is None else sorted(touched(base))) if Path(p).is_file() and is_binary(p)]
-    jobs += [(f"binary file {p}", ["dir", *common, p], None) for p in binaries]
-    problems = suppressions(base)
-    for name, cmd, stdin in jobs:
-        result = run([gitleaks, *cmd], stdin=stdin)
-        if result.returncode == LEAK_EXIT:
-            problems.append(f"gitleaks found a secret in {name}. Remove it, rotate it, and load it from the environment.\n" + (result.stdout + result.stderr).strip()[-4000:])
-        elif result.returncode != 0:
-            raise ScanError(f"gitleaks could not scan {name} (exit {result.returncode}): {result.stderr.strip()[-800:]}")
-    for problem in problems:
-        print(f"secrets: {problem}")
-    if problems:
-        return 1
-    print(f"secrets: no secrets in {len(jobs)} scan(s) against {label}")
-    return 0
+    plain = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--text", "-U0", "--src-prefix=a/", "--dst-prefix=b/"]
+    log = git("log", "-p", "-m", "--first-parent", *plain, "--format=commit %H", "HEAD" if base is None else f"{base}..HEAD")
+    stream = added_stream(log, "commit") + added_stream(git("diff", *plain, "HEAD"), "uncommitted") + new_file_stream()
+    if not stream:
+        print(f"secrets: nothing added against {label}")
+        return 0
+    text = "\n".join(ALLOW_MARKER.sub("", line) for line, _ in stream) + "\n"
+    with tempfile.TemporaryDirectory(prefix="agent-secrets-") as folder:
+        report = Path(folder) / "report.json"
+        result = run([gitleaks, "stdin", "--no-banner", "--redact", "--exit-code", str(LEAK_EXIT), "--config", str(GITLEAKS_CONFIG),
+                      "--gitleaks-ignore-path", folder, "--report-format", "json", "--report-path", str(report)], stdin=text)
+        if result.returncode not in (0, LEAK_EXIT):
+            raise ScanError(f"gitleaks could not scan (exit {result.returncode}): {result.stderr.strip()[-800:]}")
+        findings = json.loads(report.read_text() or "[]") if report.is_file() else []
+    if result.returncode == 0:
+        print(f"secrets: no secrets in {len(stream)} added line(s) against {label}")
+        return 0
+    for finding in findings:
+        where = stream[finding["StartLine"] - 1][1] if 0 < finding["StartLine"] <= len(stream) else "unknown line"
+        print(f"secrets: {where}: {finding['RuleID']}: a secret is committed. Remove it, rotate it, and load it from the environment.")
+    if not findings:
+        print("secrets: gitleaks reported a secret but wrote no report")
+    print(f"secrets: {max(len(findings), 1)} secret(s) against {label}. A false positive is allowed only by a human, in the [allowlist] of {GITLEAKS_CONFIG}.")
+    return 1
 
 
 def rule_configs() -> list[str]:

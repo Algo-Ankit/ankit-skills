@@ -187,7 +187,7 @@ class SecretsTests(unittest.TestCase):
         repo.commit("remove")
         run = repo.run("secrets")
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("found a secret in commits", run.stdout)
+        self.assertIn("config.py:1 (commit ", run.stdout)
         self.assertNotIn(TOKEN, run.stdout + run.stderr)
 
     def test_untracked_file_with_secret_fails(self):
@@ -195,14 +195,17 @@ class SecretsTests(unittest.TestCase):
         repo.write("new.env.example", f"GITHUB_TOKEN={TOKEN}\n")
         run = repo.run("secrets")
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("found a secret in uncommitted", run.stdout)
+        self.assertIn("new.env.example:1 (new file): github-pat", run.stdout)
 
-    def test_inline_allow_marker_fails(self):
+    def test_inline_allow_marker_does_not_hide_a_secret(self):
         repo = Repo().branch()
-        repo.write("a.json", '{"t": "x", "note": "gitleaks' + ':allow"}\n')
+        repo.write("a.json", '{"t": "' + TOKEN + '", "note": "gitleaks' + ':allow"}\n')
+        repo.commit()
+        repo.write("b.py", f'T = "{TOKEN}"  # gitleaks' + ':allow\n')
         run = repo.run("secrets")
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("inline gitleaks allow marker", run.stdout)
+        self.assertIn("a.json:1 (commit", run.stdout)
+        self.assertIn("b.py:1 (new file)", run.stdout)
 
     def test_branch_gitleaks_config_is_ignored_and_kit_config_is_required(self):
         repo = Repo().branch()
@@ -233,7 +236,15 @@ class SecretsTests(unittest.TestCase):
         repo.commit()
         run = repo.run("secrets")
         self.assertEqual(run.returncode, 1, run.stdout)
-        self.assertIn("binary file prod.env", run.stdout)
+        self.assertIn("prod.env:1 (commit", run.stdout)
+
+    def test_secret_in_a_deleted_binary_file_fails(self):
+        repo = Repo().branch()
+        (repo.dir / "dump.bin").write_bytes(b"\0\1" + f"\nkey={TOKEN}\n".encode())
+        repo.commit("add")
+        (repo.dir / "dump.bin").unlink()
+        repo.commit("remove")
+        self.assertEqual(repo.run("secrets").returncode, 1)
 
     def test_secret_already_on_base_is_left_to_full_scan(self):
         repo = Repo()

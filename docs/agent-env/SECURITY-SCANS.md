@@ -4,7 +4,7 @@ Four steps in `.agent/checks` run on every agent-check, locally and in CI, and e
 
 | Step | What it blocks | Tool |
 | --- | --- | --- |
-| `secrets` | A secret in any commit on the branch (also one added and then deleted, one added in a merge, or one in a binary file) or in uncommitted and new files, and any new inline gitleaks allow marker. Only the kit's gitleaks config is used. Output is redacted. | gitleaks |
+| `secrets` | A secret in any commit on the branch (also one added and then deleted, one added in a merge, or one in a binary file) or in uncommitted and new files, Every added line goes through gitleaks with inline allow markers stripped, so no line can opt out, and only the kit's gitleaks config is read. Output is redacted. | gitleaks |
 | `sast` | A finding the branch adds, judged against the same files on the base, so removing a check above an old line counts: code from strings, shell commands, SQL built from strings, HTML from data, TLS checks off, request data reaching a file path, redirect or database filter, unsafe loaders, unsigned tokens, debug servers. Findings already on the base are counted, not blocking; `--full` lists them. `nosemgrep` comments are ignored. | Semgrep, kit rules plus yours |
 | `supply-chain` | A manifest without a lockfile, an unpinned requirement, dependencies changed without the lockfile, and with no stated reason: a new package, a package moved to a new source (npm alias, git or URL spec, override, lockfile entry outside the registry, Go replace, pip index, uv or poetry source), a new install script, a new third-party action or container image. New actions must be pinned to a commit SHA and images to a digest. | kit script, no network |
 | `deps-audit` | Known vulnerabilities (high and above for npm) in locked dependencies. | npm, pnpm or yarn audit, pip-audit, govulncheck |
@@ -17,7 +17,7 @@ CodeQL runs as its own workflow, `agent-codeql.yml`: on by default for public re
 3. A new dependency goes in `.agent/security/dependency-reasons.tsv` as `ecosystem<TAB>name<TAB>reason`. The ecosystem is the word the error names (npm, npm-override, npm-source, npm-install-script, npm-registry for a private registry URL, pypi, pypi-index, pypi-source, go, go-replace, actions, no-lockfile). supply-chain prints each accepted reason into the PR's check summary, so the reviewer sees why it is there.
 4. On GitHub, turn on secret scanning and push protection (Settings > Code security; free on public repositories) and make the `CodeQL` check required.
 
-Agent branches cannot change `.agent/security/` (rules, reasons, the gitleaks config and `gitleaksignore`): allowing a finding, adding a reason or weakening a rule is a human decision. Each pass line names the base it compared against, so a run against the wrong base shows in the evidence.
+Agent branches cannot change `.agent/security/` (rules, reasons and the gitleaks config, whose `[allowlist]` is the one place to accept a false positive): allowing a finding, adding a reason or weakening a rule is a human decision. Each pass line names the base it compared against, so a run against the wrong base shows in the evidence.
 
 ## Keep it current
 | When | What |
