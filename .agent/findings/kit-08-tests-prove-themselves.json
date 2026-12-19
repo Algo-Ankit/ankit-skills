@@ -1,5 +1,5 @@
 {
- "seq": 2,
+ "seq": 22,
  "reviews": [
   {
    "reviewer": "quality",
@@ -27,7 +27,10 @@
    "id": "Q1-1",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_review_ledger.py::test_template_lists_match_the_defaults",
+   "closed_seq": 3
   },
   {
    "rating": "High",
@@ -41,7 +44,10 @@
    "id": "Q1-2",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength_io.py::test_report_runner_fails_closed",
+   "closed_seq": 4
   },
   {
    "rating": "High",
@@ -55,7 +61,10 @@
    "id": "Q1-3",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_mutants.py::test_multiline_returns_get_no_return_mutant",
+   "closed_seq": 5
   },
   {
    "rating": "High",
@@ -69,7 +78,10 @@
    "id": "Q1-4",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength.py::test_default_jobs",
+   "closed_seq": 6
   },
   {
    "rating": "High",
@@ -83,7 +95,10 @@
    "id": "Q1-5",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_agent_flow.py::test_test_strength_profile_is_protected",
+   "closed_seq": 7
   },
   {
    "rating": "Medium",
@@ -97,7 +112,10 @@
    "id": "Q1-6",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength_io.py::test_invariants_are_never_skipped",
+   "closed_seq": 8
   },
   {
    "rating": "Medium",
@@ -111,7 +129,10 @@
    "id": "Q1-7",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_mutants.py::test_postfix_bang_is_not_a_negation",
+   "closed_seq": 9
   },
   {
    "rating": "Medium",
@@ -125,7 +146,10 @@
    "id": "Q1-8",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_mutants.py::test_lines_are_counted_by_newline_only",
+   "closed_seq": 10
   },
   {
    "rating": "Medium",
@@ -139,7 +163,10 @@
    "id": "Q1-9",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength_io.py::test_gitattributes_cannot_hide_changes",
+   "closed_seq": 11
   },
   {
    "rating": "Medium",
@@ -153,7 +180,10 @@
    "id": "Q1-10",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength_io.py::test_red_baseline_is_refused_with_its_output",
+   "closed_seq": 12
   },
   {
    "rating": "Medium",
@@ -167,7 +197,10 @@
    "id": "Q1-11",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength_io.py::test_boundaries_need_a_real_reference",
+   "closed_seq": 13
   },
   {
    "rating": "Medium",
@@ -181,7 +214,10 @@
    "id": "Q1-12",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::property-tests",
+   "closed_seq": 14
   },
   {
    "rating": "Medium",
@@ -195,7 +231,10 @@
    "id": "Q1-13",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength.py::test_accepted_equivalents_are_dropped",
+   "closed_seq": 15
   },
   {
    "rating": "High",
@@ -209,7 +248,10 @@
    "id": "S1-1",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_mutants.py::test_lines_are_counted_by_newline_only",
+   "closed_seq": 16
   },
   {
    "rating": "High",
@@ -223,7 +265,10 @@
    "id": "S1-2",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength_io.py::test_gitattributes_cannot_hide_changes",
+   "closed_seq": 17
   },
   {
    "rating": "High",
@@ -237,7 +282,10 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength_io.py::test_report_runner_fails_closed",
+   "closed_seq": 18
   },
   {
    "rating": "High",
@@ -251,7 +299,10 @@
    "id": "S1-4",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_mutants.py::test_regex_literals_do_not_open_comments",
+   "closed_seq": 19
   },
   {
    "rating": "Medium",
@@ -265,7 +316,10 @@
    "id": "S1-5",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength.py::test_any_mutant_left_unrun_fails",
+   "closed_seq": 20
   },
   {
    "rating": "Medium",
@@ -279,7 +333,10 @@
    "id": "S1-6",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength.py::test_command_is_an_argument_list",
+   "closed_seq": 21
   },
   {
    "rating": "Medium",
@@ -293,7 +350,10 @@
    "id": "S1-7",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_test_strength_io.py::test_deleting_invariant_lines_mutates_the_whole_file",
+   "closed_seq": 22
   }
  ]
 }

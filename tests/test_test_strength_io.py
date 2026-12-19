@@ -340,6 +340,17 @@ class RoundOneFixes(Repo):
         self.assertFalse(ok)
         self.assertIn("no entry for changed file src/a.ts", lines[0])
 
+    def test_report_runner_ignores_mutants_off_the_changed_lines(self):
+        tool = ("import json, pathlib\npathlib.Path('r.json').write_text(json.dumps({'files': {'src/a.ts': {'mutants': ["
+                "{'status': 'Survived', 'location': {'start': {'line': 2}}}]}}}))\n")
+        self.write({"src/a.ts": "a\nb === c\n", "tool.py": tool})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "a")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True).stdout.strip()
+        self.write({"src/a.ts": "x\nb === c\n"})
+        profile = f"runner: report\nreport-command: {sys.executable} tool.py {{mutate}}\nreport-file: r.json\ninvariant: none\nsource: src/*\n"
+        self.assertEqual(ts.mutate(ts.parse_config(profile), self.root, head), (True, ["nothing to mutate on the changed lines"]))
+
     def test_report_runner_judges_untouched_invariant_files_whole(self):
         tool = ("import json, pathlib, sys\npathlib.Path('args').write_text(sys.argv[1])\n"
                 "pathlib.Path('r.json').write_text(json.dumps({'files': {'src/money/fee.ts': {'mutants': ["

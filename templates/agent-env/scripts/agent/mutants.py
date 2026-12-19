@@ -201,7 +201,11 @@ def sites(path: str, text: str) -> list[Mutant]:
 
 
 def line_mutants(path: str, number: int, row: str, spans, lang: str) -> list[Mutant]:
-    code = row[: spans[-1][1]] if spans else ""
+    if not spans:
+        return []
+    marker = "#" if lang == "python" else "//"
+    end = spans[-1][1]
+    code = row[:end] if row[end:].lstrip().startswith(marker) else row
     rules = [("condition", *CONDITION.get(lang, C_CONDITION))]
     if lang in CALL:
         rules.append(("call", *CALL[lang]))
@@ -214,7 +218,8 @@ def line_mutants(path: str, number: int, row: str, spans, lang: str) -> list[Mut
         if not match or (operator == "return" and match.group(group) in NO_RETURN_VALUE):
             continue
         value = match.group(group)
-        if balanced(value) and inside(spans, match.start(group), match.end(group)):
+        keyword = len(code) - len(code.lstrip())
+        if balanced(value) and inside(spans, keyword, keyword + 1):
             replacement = template.format(value) if "{}" in template else template
             found.append(Mutant(path, number, match.start(group), value, replacement, operator))
     return found

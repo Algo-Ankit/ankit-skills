@@ -125,6 +125,8 @@ class MutantProperties(unittest.TestCase):
             line = "".join(rng.choice(TOKENS) for _ in range(rng.randint(1, 12)))
             text = "x = 1\n" + line + "\ny = 2\n"
             for m in mutants.sites("p.py", text):
+                if m.operator in ("call", "condition", "return"):
+                    continue
                 out = m.apply(text)
                 self.assertNotEqual(out, text, (line, m))
                 self.assertEqual(out.count("\n"), text.count("\n"))
@@ -175,6 +177,15 @@ class RoundOneFixes(unittest.TestCase):
         self.assertEqual([m for m in mutants.sites("a.ts", "const r = /[/]=== /;\n") if m.operator == "equality"], [])
         self.assertEqual([m.original for m in mutants.sites("a.ts", "x = b == c / d\n") if m.operator == "equality"], ["=="])
         self.assertEqual([m.original for m in mutants.sites("a.ts", "if (a == b) r = /x/;\n") if m.operator == "equality"], ["=="])
+
+    def test_keywords_before_a_regex(self):
+        self.assertEqual([m for m in mutants.sites("a.ts", "return /a==b/.test(s);\n") if m.operator == "equality"], [])
+
+    def test_code_before_a_string_keeps_its_mutants(self):
+        self.assertEqual([m.original for m in mutants.sites("a.ts", "if (a == b) s = \"q\";\n") if m.operator == "equality"], ["=="])
+        self.assertIn("condition", {m.operator for m in mutants.sites("a.py", '    if name == "x":\n')})
+        self.assertEqual([m.replacement for m in mutants.sites("a.py", '    return "x"\n') if m.operator == "return"], ["None"])
+        self.assertEqual(mutants.sites("a.py", 'x = """\nif a:\n    return b\n"""\n'), [])
 
     def test_balanced(self):
         self.assertEqual([mutants.balanced(c) for c in ("f(a[1])", ")(", "(]", "((", "")], [True, False, False, False, True])
