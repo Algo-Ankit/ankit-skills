@@ -92,12 +92,18 @@ cigate() {
 }
 expect 0 "$(cigate "$(git rev-parse HEAD)" success)" "" "CI gate agrees the reviewed PR is ready"
 expect 1 "$(cigate "$(git rev-parse HEAD)" failure)" "the checks job ended failure" "CI gate fails when CI's own checks failed"
+cigate "$(git rev-parse HEAD)" success > /dev/null
+grep -q "Revert rate, last 90 days" "$work/verdict.txt" || fail "no revert rate line"
+echo "ok   CI gate reports the revert rate"
+plan="$(git diff --name-only HEAD~1 HEAD | $G plan --head "$(bash scripts/agent/gate-head.sh HEAD "$AGENT_FINDINGS" main)")"
+case "$plan" in none:*) echo "ok   the plan ends early when nothing is left to confirm" ;; *) fail "plan: $plan" ;; esac
 
 git switch -q main
 printf 'notes\n' > NOTES.md
 git add NOTES.md
 git commit -qm "main moves on"
 git switch -q "$branch"
+expect 1 "$(cigate "$(git rev-parse HEAD)" success)" "behind main" "a branch behind main is re-checked before merge"
 git merge -q --no-edit main
 expect 0 "$(cigate "$(git rev-parse HEAD)" success)" "" "updating the branch from main keeps clean reviews"
 

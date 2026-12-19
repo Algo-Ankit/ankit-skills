@@ -121,6 +121,49 @@ class ScorecardTests(unittest.TestCase):
         self.assertNotIn("a | b", card)
 
 
+class PlanTests(unittest.TestCase):
+    SENSITIVE = led.DEFAULT_SENSITIVE
+
+    def plan(self, ledger, changed=("src/ui/list.ts",), head=HEAD):
+        return gate.plan(ledger, list(changed), head, self.SENSITIVE)
+
+    def test_first_pass_is_two_strong_reviewers(self):
+        self.assertEqual(self.plan(led.empty_ledger())[0], "quality+security")
+
+    def test_small_fix_round_gets_one_fresh_checker(self):
+        ledger = ledger_with(review("quality", 1, [finding(file="src/ui/list.ts")]), review("security", 1), head="c" * 40)
+        led.resolve(ledger, "Q1-1", "fixed", check="tests/x.test.ts::y", mechanism="test")
+        self.assertEqual(self.plan(ledger)[0], "combined")
+
+    def test_sensitive_change_critical_or_security_fix_gets_both_again(self):
+        ledger = ledger_with(review("quality", 1), review("security", 1), head="c" * 40)
+        self.assertEqual(self.plan(ledger, ["src/payments/refund.ts"])[0], "quality+security")
+        for rating, reviewer in (("Critical", "quality"), ("Medium", "security")):
+            with self.subTest(rating=rating, reviewer=reviewer):
+                ledger = ledger_with(review(reviewer, 1, [finding(rating=rating, file="src/ui/list.ts")]),
+                                     review("quality" if reviewer == "security" else "security", 1), head="c" * 40)
+                led.resolve(ledger, ledger["findings"][0]["id"], "fixed", check="tests/x.test.ts::y", mechanism="test")
+                self.assertEqual(self.plan(ledger)[0], "quality+security")
+
+    def test_nothing_to_confirm_and_reviews_on_head_ends_early(self):
+        ledger = ledger_with(review("quality", 1), review("security", 1))
+        self.assertEqual(self.plan(ledger, [])[0], "none")
+
+    def test_no_rounds_left_goes_to_the_human(self):
+        ledger = ledger_with(review("quality", 1), review("security", 1), review("combined", 2), review("combined", 3), head="c" * 40)
+        self.assertEqual(self.plan(ledger)[0], "human")
+
+    def test_a_closed_critical_needs_its_own_kind_not_a_combined_checker(self):
+        root = Path(tempfile.mkdtemp())
+        (root / "tests").mkdir()
+        (root / "tests/cart.test.ts").write_text("it('rejects client price', () => {})\n")
+        ledger = ledger_with(review("security", 1, [finding(rating="Critical", file="src/ui/a.ts")]), review("quality", 1))
+        led.resolve(ledger, "S1-1", "fixed", check="tests/cart.test.ts::rejects client price", mechanism="test")
+        led.add(ledger, review("combined", 2), HEAD)
+        problems, _ = gate.review_problems(ledger, root, HEAD)
+        self.assertTrue(any("S1-1" in p for p in problems))
+
+
 class CliTests(unittest.TestCase):
     def test_round_trip_through_files(self):
         with tempfile.TemporaryDirectory() as tmp:

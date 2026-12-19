@@ -6,6 +6,8 @@ resolve ID rejected --reason TEXT     close a finding; fixed ones must name the 
 correct TEXT                          record a human correction as an open High
 route [--finding ID]                  builder model: changed paths on stdin vs .agent/sensitive-paths,
                                       or one finding (Critical, security, human, sensitive file, failed fix) -> opus, else sonnet
+plan --head SHA                       next review: quality+security, combined, fix, none or human
+                                      (paths changed since the last review on stdin)
 history OLD NEW                       refuse a ledger change that rewrites or drops what was recorded
 verdict --head SHA [--code-head SHA] [--checks F | --checks-conclusion C] [--body F] [--root D]
         [--required F] [--sensitive F] [--write]
@@ -129,6 +131,38 @@ def check_exists(check: str, mechanism: str, root: Path) -> bool:
     return False
 
 
+def confirming_kinds(f: dict) -> set[str]:
+    if f["reviewer"] == "human":
+        return set(led.REVIEWERS)
+    if f["rating"] == "Critical" and f["reviewer"] != "combined":
+        return {f["reviewer"]}
+    return {f["reviewer"], "combined"}
+
+
+def unconfirmed(ledger: dict) -> list[dict]:
+    return [f for f in ledger["findings"] if f["status"] != "open" and f["rating"] in led.BLOCKING
+            and not any(r["reviewer"] in confirming_kinds(f) and r["seq"] > f.get("closed_seq", 0) for r in ledger["reviews"])]
+
+
+def plan(ledger: dict, changed: list[str], head: str, sensitive) -> tuple[str, str]:
+    reviews = ledger["reviews"]
+    if not reviews:
+        return "quality+security", "first pass: two fresh strong reviewers, the whole diff"
+    if any(f["status"] == "open" and f["rating"] in led.BLOCKING for f in ledger["findings"]):
+        return "fix", "fix the open Critical, High and Medium findings first"
+    pending = unconfirmed(ledger)
+    stale = any(r["head"] != head for r in reviews if r["seq"] == max(x["seq"] for x in reviews))
+    if not pending and not stale:
+        return "none", "nothing to confirm and the reviews saw HEAD: run the verdict"
+    if max(r["round"] for r in reviews) >= led.MAX_ROUNDS:
+        return "human", "all rounds used: the human reviews what changed"
+    hard = [f["id"] for f in pending if f["rating"] == "Critical" or f.get("kind", f["reviewer"]) in ("security", "human")]
+    touched = [p for p in changed if led.route_paths([p], sensitive) == led.ESCALATED_MODEL]
+    if hard or touched:
+        return "quality+security", "two fresh strong reviewers: " + ", ".join(hard + touched)[:300]
+    return "combined", "one fresh strong checker on the fix diff, with both checklists"
+
+
 def review_problems(ledger: dict, root: Path, head: str) -> tuple[list[str], bool]:
     reviews = ledger["reviews"]
     reviewers = {r["reviewer"] for r in reviews}
@@ -149,7 +183,7 @@ def review_problems(ledger: dict, root: Path, head: str) -> tuple[list[str], boo
             problems.append(f"{f['id']} is fixed but its check {f.get('check')!r} is not a real {f.get('mechanism')} in the repo")
         if f["status"] == "open" or f["rating"] not in led.BLOCKING:
             continue
-        kinds = set(led.REVIEWERS) if f["reviewer"] == "human" else {f["reviewer"], "combined"}
+        kinds = confirming_kinds(f)
         if any(r["reviewer"] in kinds and r["seq"] > f.get("closed_seq", 0) for r in reviews):
             continue
         if last >= led.MAX_ROUNDS:
@@ -241,6 +275,13 @@ def run(argv: list[str], ledger_path: Path) -> int:
         for reason in reasons:
             print(f"- {reason}")
         return EXIT[verdict]
+    if command == "plan":
+        ledger = led.load(ledger_path)
+        sensitive = led.globs(Path("."), ".agent/sensitive-paths", led.DEFAULT_SENSITIVE)
+        changed = [p for p in re.split(r"[\0\n]", sys.stdin.read()) if p and not p.startswith(".agent/findings/")]
+        choice, why = plan(ledger, changed, option(args, "--head") or "", sensitive)
+        print(f"{choice}: {why}")
+        return 0
     if command == "history" and len(args) == 2:
         problems = led.append_only(led.load(Path(args[0])), led.load(Path(args[1])))
         for problem in problems:
