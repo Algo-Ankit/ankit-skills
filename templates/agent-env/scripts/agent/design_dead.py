@@ -38,7 +38,7 @@ def _python_defs(text: str) -> list[tuple[int, str]]:
 def definitions(rel: str, text: str) -> list[tuple[int, str]]:
     if rel.endswith(".py"):
         return _python_defs(text)
-    pattern = JS_DEFS if rel.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")) else GO_DEFS if rel.endswith(".go") else None
+    pattern = JS_DEFS if rel.endswith((".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")) else GO_DEFS if rel.endswith(".go") else None
     if pattern is None:
         return []
     return [(text.count("\n", 0, m.start(1)) + 1, m.group(1)) for m in pattern.finditer(text)]

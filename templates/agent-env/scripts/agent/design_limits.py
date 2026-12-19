@@ -16,10 +16,13 @@ LISTS = {
                                    "*.spec.*", "*__init__.py", "*__main__.py", "*conftest.py")),
     "dead-code-keep": ("keep", ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "generateMetadata",
                                  "generateStaticParams", "getServerSideProps", "getStaticProps", "getStaticPaths",
-                                 "middleware", "loader", "action")),
+                                 "middleware", "loader", "action", "metadata", "viewport", "revalidate", "dynamic",
+                                 "dynamicParams", "runtime", "preferredRegion", "maxDuration", "fetchCache", "config",
+                                 "generateViewport", "generateImageMetadata", "generateSitemaps")),
     "import-alias": ("aliases", ()),
 }
 NOT_RATCHETED = {"aliases"}
+
 KEY_LINE = re.compile(r"^([a-z-]+):(.*)$")
 ALIAS = re.compile(r"^[^=\s]+=[^=\s]*$")
 
@@ -95,8 +98,16 @@ def loosened(current: Limits, base: Limits) -> list[str]:
             problems.append(f"{keys[field.name]} {then} -> {now}")
         elif isinstance(now, tuple) and set(now) - set(then):
             problems.append(f"{keys[field.name]} adds {', '.join(sorted(set(now) - set(then)))}")
+    problems += _alias_changes(current.aliases, base.aliases)
     return [f".agent/design-limits: {p} is looser than the base branch. A human changes limits on the default branch."
             for p in problems]
+
+
+def _alias_changes(current: tuple[str, ...], base: tuple[str, ...]) -> list[str]:
+    removed = [a for a in base if a not in current]
+    base_prefixes = [a.split("=", 1)[0] for a in base]
+    shadowing = [a for a in current if a not in base and any(a.startswith(p) for p in base_prefixes)]
+    return [f"import-alias drops or changes {a}" for a in removed] + [f"import-alias {a} shadows a base alias" for a in shadowing]
 
 
 def parse_baseline(text: str) -> dict[tuple[str, str, str], int]:

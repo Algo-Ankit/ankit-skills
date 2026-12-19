@@ -5,27 +5,14 @@ import bisect
 import re
 from dataclasses import dataclass
 
+import design_lexer
 from design_limits import Limits, Problem
 
-BRACE_LANGS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".swift", ".c", ".h",
-               ".cc", ".cpp", ".cs", ".scala", ".dart", ".php"}
-CHAR_QUOTE_LANGS = {".go", ".rs", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".cs", ".scala", ".swift"}
-COMMENTS = r"//[^\n]*|/\*.*?(?:\*/|\Z)"
-DOUBLE = r'"(?:\\.|[^\\"\n])*"'
-SINGLE = r"'(?:\\.|[^\\'\n])*'"
-CHAR = r"'(?:\\.|[^\\'\n])'"
-BACKTICK = r"`(?:\\.|[^\\`])*(?:`|\Z)"
-RAW_BACKTICK = r"`[^`]*(?:`|\Z)"
-REGEX_LITERAL = (r"(?:(?<=[(,=:\[!&|?{};])|(?<=\breturn)|(?<=\btypeof)|(?<=\bcase)|^)[ \t]*"
-                 r"/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[A-Za-z]*")
-JS_LANGS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
-LEXERS = {
-    "js": re.compile("|".join((COMMENTS, DOUBLE, SINGLE, BACKTICK, REGEX_LITERAL)), re.S | re.M),
-    "go": re.compile("|".join((COMMENTS, DOUBLE, CHAR, RAW_BACKTICK)), re.S | re.M),
-    "char": re.compile("|".join((COMMENTS, DOUBLE, CHAR, BACKTICK)), re.S | re.M),
-    "other": re.compile("|".join((COMMENTS, DOUBLE, SINGLE, BACKTICK)), re.S | re.M),
-}
+BRACE_LANGS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".go", ".rs", ".java", ".kt", ".swift",
+               ".c", ".h", ".cc", ".cpp", ".cxx", ".hpp", ".hh", ".hxx", ".cs", ".scala", ".dart", ".php"}
 TYPE_NAME = re.compile(r"\b(?:class|interface|struct|enum|impl|trait|object|record)\s+([\w$]+)")
+TYPE_POSITION = re.compile(r"(?:[:<|&,=]|\bextends)\s*$")
+FIRST_ARG = re.compile(r"\s*(['\"])([^'\"\n]{0,40})\1")
 OPENERS, CLOSERS = "([{<", ")]}>"
 PY_BRANCHES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.IfExp, ast.ExceptHandler, ast.match_case)
 PY_BLOCKS = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.Match)
@@ -38,7 +25,7 @@ TYPE_DECL = re.compile(r"^\s*(?:(?:export|public|private|protected|internal|abst
 KEYWORD_FN = re.compile(r"\b(?:function\b\s*\*?\s*([\w$]*)|func\b\s*(?:\([^()]*\)\s*)?([\w$]*)|(?:fn|fun)\s+(?:<[^()]*?>\s*)?([\w$]+))\s*(?:<[^()]*?>|\[[^()]*?\])?\s*\(")
 METHOD = re.compile(r"(?:^|[^\w$.])([\w$]+)\s*(?:<[^()]*>)?\s*\($")
 ARROW_NAME = re.compile(r"(?<![\w$])([\w$]+)\s*(?::\s*[^=()]+)?\s*(?:=(?![=>])|:)\s*(?:async\b\s*)?(?:\(|[\w$]+\s*=>|function\b)")
-SUFFIX = re.compile(r"^[\w$<>\[\],.?&*|:\-\s]*$")
+SUFFIX = re.compile(r"^[\w$<>\[\]{},.?&*|:;\-\s]*$")
 SEG_LIMIT = 400
 
 
@@ -119,20 +106,8 @@ def python_functions(source: str) -> list[Function]:
     return sorted(found, key=lambda f: (f.line, f.name))
 
 
-def _blank(match: re.Match[str]) -> str:
-    return re.sub(r"[^\n]", " ", match.group(0))
-
-
-def lexer(suffix: str) -> re.Pattern[str]:
-    if suffix in JS_LANGS:
-        return LEXERS["js"]
-    if suffix == ".go":
-        return LEXERS["go"]
-    return LEXERS["char"] if suffix in CHAR_QUOTE_LANGS else LEXERS["other"]
-
-
 def strip_code(source: str, suffix: str) -> str:
-    return lexer(suffix).sub(_blank, source)
+    return design_lexer.lex(source, suffix).text
 
 
 def _group(text: str, open_at: int) -> str:
@@ -234,12 +209,14 @@ class _Frame:
 
 
 class _Scanner:
-    def __init__(self, text: str) -> None:
+    def __init__(self, source: str, text: str, suffix: str) -> None:
+        self.source = source
         self.starts = [0] + [m.end() for m in re.finditer("\n", text)]
+        self.go = suffix == ".go"
         self.found: list[Function] = []
         self.stack: list[_Frame] = []
         self.buf: list[str] = []
-        self.parens: list[int] = []
+        self.parens: list[tuple[int, int]] = []
         self.anonymous: dict[str, int] = {}
         self.unbalanced = False
 
@@ -257,26 +234,32 @@ class _Scanner:
             self.open(offset)
         elif word == "}":
             self.close(offset)
-        elif word == ";" and not self.parens and not CONTROL.match("".join(self.buf)):
+        elif word == ";" and not self.parens and not self.go_header():
             self.buf = []
         else:
-            self.track(word)
+            self.track(word, offset)
 
-    def track(self, word: str) -> None:
+    def go_header(self) -> bool:
+        head = next((t for t in self.buf if not t.isspace()), "")
+        return self.go and CONTROL.match(head) is not None
+
+    def track(self, word: str, offset: int) -> None:
         if word == "(":
-            self.parens.append(len(self.buf))
+            self.parens.append((len(self.buf), offset))
         elif word == ")" and self.parens:
             self.parens.pop()
         self.buf.append(word)
 
     def open(self, offset: int) -> None:
-        start = self.parens[-1] + 1 if self.parens else 0
+        start = self.parens[-1][0] + 1 if self.parens else 0
         seg = "".join(self.buf[max(start, len(self.buf) - SEG_LIMIT):])
         self.stack.append(self.frame_for(seg, offset))
         self.buf, self.parens = [], []
 
     def frame_for(self, seg: str, offset: int) -> _Frame:
         saved = (self.buf, self.parens, bool(self.parens))
+        if TYPE_POSITION.search(seg[-SEG_LIMIT:]):
+            return _Frame("block", self.buf, self.parens, True)
         found = header(seg)
         if found is not None:
             return _Frame("fn", *saved, name=self.name(found[0]), line=self.line(offset), params=found[1])
@@ -286,17 +269,42 @@ class _Scanner:
         self.deepen(1)
         return _Frame("control", *saved)
 
+    def owner(self) -> str:
+        return next((f.name for f in reversed(self.stack) if f.name), "")
+
     def qualify(self, name: str) -> str:
-        owner = next((f.name for f in reversed(self.stack) if f.name), "")
+        owner = self.owner()
         return f"{owner}.{name}" if owner else name
 
     def name(self, raw: str) -> str:
         if raw:
             return self.qualify(raw)
-        owner = next((f.name for f in reversed(self.stack) if f.name), "")
+        call = self.call_site()
+        if call:
+            return self.qualify(call)
+        owner = self.owner()
         self.anonymous[owner] = self.anonymous.get(owner, 0) + 1
-        label = f"<anonymous#{self.anonymous[owner]}>"
-        return f"{owner}.{label}" if owner else label
+        return self.qualify(f"<anonymous#{self.anonymous[owner]}>")
+
+    def call_site(self) -> str:
+        if not self.parens:
+            return ""
+        at, offset = self.parens[-1]
+        callee = next((t for t in reversed(self.buf[:at]) if not t.isspace()), "")
+        if not re.fullmatch(r"[A-Za-z_$][\w$]*", callee):
+            return ""
+        slot = 1 + sum(1 for t in self._top_level(self.buf[at + 1:]) if t == ",")
+        literal = FIRST_ARG.match(self.source, offset + 1)
+        label = f"{callee}({literal.group(1)}{literal.group(2)}{literal.group(1)})" if literal else callee
+        return f"{label}#arg{slot}"
+
+    @staticmethod
+    def _top_level(tokens: list[str]):
+        depth = 0
+        for t in tokens:
+            depth += (t in "([") - (t in ")]")
+            if depth == 0:
+                yield t
 
     def deepen(self, step: int) -> None:
         fn = self.innermost()
@@ -320,7 +328,7 @@ class _Scanner:
 
 def brace_functions(source: str, suffix: str) -> list[Function]:
     text = strip_code(source, suffix)
-    scanner = _Scanner(text)
+    scanner = _Scanner(source, text, suffix)
     for token in TOKEN.finditer(text):
         scanner.feed(token.group(0), token.start())
     if scanner.unbalanced or scanner.stack:

@@ -56,33 +56,48 @@ def _wanted(rel: str, exclude: tuple[str, ...]) -> bool:
     return not any(fnmatch.fnmatch(rel, glob) for glob in exclude)
 
 
-def _read(path: Path) -> str | None:
-    if path.is_symlink() or not path.is_file():
-        return None
+def _target(path: Path, root: Path) -> Path | None:
+    if not path.is_symlink():
+        return path if path.is_file() else None
+    target = path.resolve()
+    return target if target.is_file() and root.resolve() in target.parents else None
+
+
+def _decode(path: Path) -> str | None:
     try:
         return path.read_bytes().decode("utf-8", errors="replace" if path.suffix in SOURCE else "strict")
     except (UnicodeDecodeError, OSError):
         return None
 
 
+def _classify(rel: str, root: Path) -> str | None:
+    path = root / rel
+    target = _target(path, root)
+    if Path(rel).suffix in SOURCE and (path.is_symlink() or path.exists()):
+        if target is None or target.stat().st_size > MAX_BYTES:
+            raise OSError(rel)
+    if target is None or target.stat().st_size > MAX_BYTES:
+        return None
+    return _decode(target)
+
+
 def repo_texts(raw: str, root: Path, exclude: tuple[str, ...]) -> Repo:
-    texts, oversize = {}, []
-    for rel in sorted(set(raw.split("\0"))):
-        if not _wanted(rel, exclude):
+    texts, unreadable = {}, []
+    for rel in (r for r in sorted(set(raw.split("\0"))) if _wanted(r, exclude)):
+        try:
+            text = _classify(rel, root)
+        except OSError:
+            unreadable.append(rel)
             continue
-        path = root / rel
-        if path.suffix in SOURCE and not path.is_symlink() and path.is_file() and path.stat().st_size > MAX_BYTES:
-            oversize.append(rel)
-            continue
-        text = _read(path) if path.is_file() and path.stat().st_size <= MAX_BYTES else None
         if text is not None:
             texts[rel] = text
-    return Repo(texts, tuple(oversize))
+    return Repo(texts, tuple(unreadable))
 
 
 def _oversize(rel: str) -> design_limits.Problem:
     return design_limits.Problem("parse", rel, 1, "parse", 1, 0,
-                                 "is over 1 MiB, so it cannot be measured. Split it, or a human adds it to exclude.")
+                                 "is over 1 MiB or a symlink that leaves the repo, so it cannot be measured. "
+                                 "Split it or replace the link, or a human adds it to exclude.")
 
 
 def find(check: str, repo: Repo, limits: design_limits.Limits, rules) -> list[design_limits.Problem]:

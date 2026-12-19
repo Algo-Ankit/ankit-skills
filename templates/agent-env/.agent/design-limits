@@ -9,6 +9,6 @@ min-duplicate-lines: 8
 exclude: scripts/agent/*, .claude/*
 # Files whose definitions are entry points, and names a framework calls by name.
 dead-code-entry: tests/*, test/*, */tests/*, test_*, */test_*, *_test.*, *.test.*, *.spec.*, *__init__.py, *__main__.py, *conftest.py
-dead-code-keep: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, generateMetadata, generateStaticParams, getServerSideProps, getStaticProps, getStaticPaths, middleware, loader, action
+dead-code-keep: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, generateMetadata, generateStaticParams, getServerSideProps, getStaticProps, getStaticPaths, middleware, loader, action, metadata, viewport, revalidate, dynamic, dynamicParams, runtime, preferredRegion, maxDuration, fetchCache, config, generateViewport, generateImageMetadata, generateSitemaps
 # Import path aliases the gate resolves, prefix=path, like a tsconfig paths entry: @/=src/
 import-alias:

@@ -161,7 +161,7 @@ class BraceFunctionTests(unittest.TestCase):
             }
         """)
         names = [f.name for f in design_functions.brace_functions(src, ".ts")]
-        self.assertEqual(names, ["load", "load.<anonymous#1>", "Shop.total"])
+        self.assertEqual(names, ["load", "load.forEach#arg1", "Shop.total"])
 
     def test_go_receiver_and_rust_lifetime(self):
         go = "func (s *Store) Save(ctx context.Context, item Item) error {\n\tif err != nil {\n\t\treturn err\n\t}\n\treturn nil\n}\n"
@@ -323,11 +323,9 @@ class CliTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("a.py:1: f has 6 parameters, limit 5.", out)
 
-    def test_paths_outside_repo_and_symlinks_skipped(self):
+    def test_paths_outside_repo_skipped(self):
         outside = Path(self.tmp.name).parent / "outside_design_gate.py"
-        Path("link.py").symlink_to(self.root / "real.py")
-        Path("real.py").write_text("def f(a, b, c, d, e, g):\n    return a\n")
-        code, out = self.run_gate(["complexity", "--stdin"], ["../" + outside.name, str(outside), "link.py"])
+        code, out = self.run_gate(["complexity", "--stdin"], ["../" + outside.name, str(outside)])
         self.assertEqual((code, out), (0, ""))
 
     def test_excluded_glob_skipped(self):
@@ -515,6 +513,109 @@ class RoundOneCliTests(CliTests):
         self.assertEqual(code, 1)
         self.assertIn("latin.py:3: f has 6 parameters", out)
         self.assertIn("huge.py:1:", out)
+
+
+
+def evil_body(indent="  "):
+    return "".join(f"{indent}if (a === {i}) {{ n += {i}; }}\n" for i in range(14))
+
+
+class RoundTwoTests(unittest.TestCase):
+    def names(self, src, suffix=".ts"):
+        return {f.name: f.complexity for f in design_functions.brace_functions(src, suffix)}
+
+    def test_q2_1_type_literal_in_return_type_is_not_the_body(self):
+        for head in ("export async function load(a: number): Promise<{ ok: boolean; value: number }> {",
+                     "function load(a: number): { ok: boolean } {",
+                     "function load<T extends { id: string }>(a: T) {"):
+            self.assertEqual(self.names(head + "\n  let n = 0;\n" + evil_body() + "  return n;\n}\n").get("load"), 15, head)
+
+    def test_q2_1_method_return_type(self):
+        src = "class Repo {\n  async load(a: number): Promise<{ ok: boolean }> {\n" + evil_body("    ") + "    return a;\n  }\n}\n"
+        self.assertEqual(self.names(src).get("Repo.load"), 15)
+
+    def test_s2_1_code_inside_template_substitution_is_measured(self):
+        src = "export const report = (a) => `${(() => {\n  let n = 0;\n" + evil_body() + "  return n;\n})()}`;\n"
+        self.assertIn(15, self.names(src).values())
+
+    def test_s2_2_stray_backtick_outside_js_does_not_blank_the_file(self):
+        rust = 'pub const HELP: &str = r#"say "hi`"#;\n\nfn evil(a: i32) -> i32 {\n    let mut n = 0;\n' + evil_body("    ").replace("===", "==") + "    n\n}\n"
+        self.assertEqual(self.names(rust, ".rs").get("evil"), 15)
+        tsx = "export const Tick = () => <code>`</code>;\n\nfunction evil(a) {\n  let n = 0;\n" + evil_body() + "  return n;\n}\n"
+        self.assertEqual(self.names(tsx, ".tsx").get("evil"), 15)
+
+    def test_s2_2_unterminated_template_or_comment_fails_closed(self):
+        for src in ("const a = `abc\nfunction f() {}\n", "/* open\nfunction f() {}\n"):
+            self.assertEqual([p.check for p in design_functions.function_problems("a.js", src, LIMITS)], ["parse"])
+
+    def test_q2_4_jsx_text_with_apostrophe_url_and_slash(self):
+        src = ("export function Notice({ count, done, links }) {\n"
+               "  return <p>Don't forget your {count > 1 ? 'items' : 'item'} at https://example.com {done}/{links.map(function (l) {\n"
+               "    let n = 0;\n" + evil_body("    ") + "    return n;\n  })}</p>;\n}\n")
+        found = self.names(src, ".tsx")
+        self.assertEqual(found.get("Notice"), 2)
+        self.assertIn(15, found.values())
+
+    def test_q2_3_anonymous_names_do_not_shift_when_a_sibling_is_added(self):
+        one = "on('7', (x) => {\n" + evil_body() + "  return x;\n});\n"
+        two = "on('0', (x) => { return x; });\n" + one
+        self.assertEqual(set(self.names(one, ".js")), {"on('7')#arg2"})
+        self.assertIn("on('7')#arg2", self.names(two, ".js"))
+
+    def test_q2_7_s2_8_crafted_files_stay_linear(self):
+        import time
+        crafted = ['"' + '\\"' * 40000, "(/[" * 20000, "if (typeof w === 'u') g.x = 1;\n" + "register('k', 1);\n" * 30000,
+                   "import (" * 20000]
+        start = time.monotonic()
+        for text in crafted:
+            design_functions.function_problems("a.js", text, LIMITS)
+            design_deps.boundary_problems({"a.js": text}, [])
+        self.assertLess(time.monotonic() - start, 10)
+
+    def test_s2_5_module_and_cpp_suffixes_are_measured(self):
+        for suffix in (".mts", ".cts", ".hpp", ".cxx"):
+            self.assertIn(suffix, design_functions.BRACE_LANGS)
+
+    def test_q2_5_default_import_named_type_is_a_runtime_edge(self):
+        files = {"src/a.ts": "import typeDefs from './b';\n", "src/b.ts": "import { a } from './a';\n"}
+        self.assertEqual(len(by_check(design_deps.boundary_problems(files, []), "cycle")), 1)
+
+    def test_s2_7_imports_with_comments_long_lists_and_backticks(self):
+        rules = design_deps.parse_rules("src/ui/*\tsrc/db/*\tno\n")
+        names = ", ".join(f"name{i}" for i in range(80))
+        cases = ["import {\n  q, // don't remove\n} from './../db/x';\n", "import { " + names + " } from '../db/x';\n",
+                 "const { q } = require(`../db/x`);\n"]
+        for src in cases:
+            files = {"src/ui/a.ts": src, "src/db/x.ts": "export const q = 1;\n"}
+            self.assertEqual(len(design_deps.boundary_problems(files, rules)), 1, src)
+
+    def test_q2_6_next_route_config_is_not_dead(self):
+        files = {"app/blog/page.tsx": "export const revalidate = 60;\nexport const dynamic = 'force-static';\nexport const metadata = { title: 'Blog' };\n"}
+        self.assertEqual(design_dead.dead_problems(files, design_limits.parse_limits("")), [])
+
+    def test_q2_2_s2_6_changed_or_shadowing_alias_is_looser(self):
+        base = design_limits.parse_limits("import-alias: @/=src/\n")
+        for head in ("import-alias:\n", "import-alias: @/=nowhere/\n", "import-alias: @/db/=nowhere/, @/=src/\n"):
+            self.assertTrue(design_limits.loosened(design_limits.parse_limits(head), base), head)
+        self.assertEqual(design_limits.loosened(design_limits.parse_limits("import-alias: @/=src/, ~/=lib/\n"), base), [])
+
+
+class RoundTwoCliTests(CliTests):
+    def test_s2_4_symlinked_source_is_measured_through_its_target(self):
+        os.makedirs("assets")
+        Path("assets/evil.txt").write_text("def f(a, b, c, d, e, g):\n    return a\n")
+        Path("evil.py").symlink_to("assets/evil.txt")
+        code, out = self.run_gate(["complexity", "--stdin"], ["evil.py", "assets/evil.txt"])
+        self.assertEqual(code, 1)
+        self.assertIn("evil.py:1: f has 6 parameters", out)
+
+    def test_s2_4_symlink_out_of_the_repo_fails_closed(self):
+        outside = Path(tempfile.mkdtemp()) / "x.py"
+        outside.write_text("x = 1\n")
+        Path("out.py").symlink_to(outside)
+        code, out = self.run_gate(["complexity", "--stdin"], ["out.py"])
+        self.assertEqual(code, 1)
+        self.assertIn("out.py:1:", out)
 
 
 if __name__ == "__main__":

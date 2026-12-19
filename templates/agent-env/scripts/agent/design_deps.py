@@ -1,16 +1,24 @@
 from __future__ import annotations
 
 import ast
+import bisect
 import fnmatch
 import posixpath
 import re
 from dataclasses import dataclass
 
+import design_lexer
 from design_limits import Problem
 
-JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
-JS_IMPORT = re.compile(
-    r"""(?:\bimport\s[^'";]{0,500}?\bfrom\s*|\bexport\s[^'";]{0,500}?\bfrom\s*|\bimport\s*|\b(?:require|import)\s*\(\s*)['"]([^'"\n]{1,300})['"]""")
+JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts")
+IMPORT_WORD = re.compile(r"\b(import|export|require)\b")
+IMPORT_FORMS = {
+    "import": re.compile(r"^(?:\s*\(\s*|[\s\w$,{}*]*\bfrom\s*|\s*)$"),
+    "export": re.compile(r"^[\s\w$,{}*]*\bfrom\s*$"),
+    "require": re.compile(r"^\s*\(\s*$"),
+}
+TYPE_ONLY = re.compile(r"^\s*type\s+(?:\{|\*|[\w$]+\s*(?:,|\bfrom\b))")
+MAX_IMPORT_SPAN = 20000
 JS_SOURCE_FOR = {".js": (".ts", ".tsx", ".js", ".jsx"), ".jsx": (".tsx", ".jsx"), ".mjs": (".mts", ".mjs"), ".cjs": (".cts", ".cjs")}
 SOURCE_ROOTS = ("", "src", "lib")
 GO_SINGLE = re.compile(r'^\s*import\s+(?:[\w.]+\s+)?"([^"\n]+)"', re.M)
@@ -123,10 +131,22 @@ def _resolve_js(rel: str, spec: str, known: set[str], aliases: tuple[str, ...]) 
 
 
 def _js_edges(rel: str, text: str, known: set[str], aliases: tuple[str, ...]) -> list[Edge]:
+    try:
+        lexed = design_lexer.lex(text, posixpath.splitext(rel)[1])
+    except ValueError:
+        return []
+    starts = [start for start, _end in lexed.strings]
     found = []
-    for m in JS_IMPORT.finditer(text):
-        typed = m.group(0).startswith(("import type", "export type"))
-        found.append(Edge(_line_of(text, m.start(1)), m.group(1), _resolve_js(rel, m.group(1), known, aliases), typed))
+    for m in IMPORT_WORD.finditer(lexed.text):
+        k = bisect.bisect_left(starts, m.end())
+        if k == len(starts) or starts[k] - m.end() > MAX_IMPORT_SPAN:
+            continue
+        start, end = lexed.strings[k]
+        between = lexed.text[m.end():start]
+        if IMPORT_FORMS[m.group(1)].match(between):
+            spec = text[start + 1:end - 1]
+            typed = m.group(1) != "require" and TYPE_ONLY.match(between) is not None
+            found.append(Edge(_line_of(text, start), spec, _resolve_js(rel, spec, known, aliases), typed))
     return found
 
 
