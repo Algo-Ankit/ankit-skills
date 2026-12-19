@@ -1,5 +1,5 @@
 {
- "seq": 11,
+ "seq": 13,
  "reviews": [
   {
    "reviewer": "quality",
@@ -12,6 +12,18 @@
    "round": 1,
    "head": "5f325dd9bba3071d7cdef90bd79a1df1c07a7a66",
    "seq": 2
+  },
+  {
+   "reviewer": "quality",
+   "round": 2,
+   "head": "7433af0e9520c514ab7b10bf321de75fa3d1c6f5",
+   "seq": 12
+  },
+  {
+   "reviewer": "security",
+   "round": 2,
+   "head": "7433af0e9520c514ab7b10bf321de75fa3d1c6f5",
+   "seq": 13
   }
  ],
  "findings": [
@@ -129,10 +141,11 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_threat_model.py::test_test_reference_must_be_a_real_test",
-   "closed_seq": 7
+   "closed_seq": 7,
+   "attempts": 1,
+   "reopened_seq": 13
   },
   {
    "rating": "Medium",
@@ -146,10 +159,11 @@
    "id": "S1-4",
    "reviewer": "security",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_threat_model.py::test_placeholder_model_at_first_code_commit_fails",
-   "closed_seq": 10
+   "closed_seq": 10,
+   "attempts": 1,
+   "reopened_seq": 13
   },
   {
    "rating": "Medium",
@@ -179,6 +193,132 @@
    "id": "S1-6",
    "reviewer": "security",
    "round": 1,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/security_profile.py",
+   "line": 26,
+   "problem": "The default route_hint flags any method call whose first argument starts with '/', so ordinary non-route lines in a route file fail the whole auth matrix, and only the human can change the profile",
+   "evidence": "Fixture repo with the template profile (api true). src/stock.routes.ts changed to \"router.get('/stock', (req, res) => res.redirect('/login'))\\nrouter.use('/admin', admin)\": matrix.scope raises 'src/stock.routes.ts:1 looks like a route that route_pattern in .agent/security-profile.json misses: widen the pattern'. Same for a line \"if (req.path.startsWith('/public')) next()\" (line 2). Widening route_pattern to cover them would make redirect/use/startsWith into routes (or hit the 'not an HTTP method' error), so an honest Express project is blocked until the human edits route_hint. Script: /tmp/kit06-q2/probe.py cases A and D.",
+   "failing_test": "tests/test_auth_matrix.py::redirect, use and startsWith calls in a route file are not routes (new: route file with res.redirect('/login'), router.use('/admin', a) and req.path.startsWith('/x') plus one real route, scope returns only the real route)",
+   "fix": "security_profile.py:26: limit the default hint to HTTP verbs and route builders, e.g. r\"\\.(?:get|post|put|patch|delete|head|options|all|route)\\s*\\(\\s*[`'\\\"]/\", and say in the threat-model checklist that route_hint is per project.",
+   "kind": "quality",
+   "id": "Q2-1",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/auth_matrix.py",
+   "line": 73,
+   "problem": "The new zero-route error fires for every file matching route_files, including helper files with no routes, so a guard change (which widens scope to all route files) or an edit to such a helper blocks the matrix; the message also calls an unchanged file 'changed'",
+   "evidence": "Fixture repo, template profile (route_files src/*routes*, which matches src/routes/types.ts because * crosses '/'). Files src/routes/stock.ts (router.get('/stock', h)), src/routes/types.ts ('export type Ctx = {}'), src/authguard.ts. Branch edits only src/authguard.ts: matrix.scope raises 'src/routes/types.ts is a changed route file, but route_pattern finds no route in it' although types.ts did not change. Editing only src/routes/types.ts gives the same error. Before round 1 both cases scoped GET /stock. Script: /tmp/kit06-q2/probe.py case C, /tmp/kit06-q2/probe3.py 'helper edit'.",
+   "failing_test": "tests/test_auth_matrix.py::guard change with a route-folder helper that declares no routes scopes the real routes (new)",
+   "fix": "auth_matrix.py:59-73 and 118: raise the zero-route error only for files in the changed list (not files pulled in by a guard widen), and only when that file declared routes at the merge base (git show base:path through the same pattern); route_hint already catches unmatched route-like lines. Fix the message to name why the file is in scope.",
+   "kind": "quality",
+   "id": "Q2-2",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/threat_model.py",
+   "line": 56,
+   "problem": "The stricter test-name rule rejects real tests in JVM and .NET frameworks and pytest node ids with a class, so those projects cannot back a threat with a real test",
+   "evidence": "Threat T1 test refs, each file present and matching test_files: 'src/test/kotlin/StockTest.kt::agentCannotAdjust' with '@Test fun agentCannotAdjust() {}' -> \"T1: no test named 'agentCannotAdjust'\"; Java '@Test void agentCannotAdjust() {}' -> same; C# '[Fact] public void AgentCannotAdjust() {}' -> same; pytest 'tests/test_stock.py::TestStock::test_agent_cannot_adjust' with 'class TestStock:' and 'def test_agent_cannot_adjust(self):' -> \"no test named 'TestStock::test_agent_cannot_adjust'\" (that is the exact id pytest prints). vitest describe/it and go t.Run names pass. Script: /tmp/kit06-q2/probe2.py.",
+   "failing_test": "tests/test_threat_model.py::kotlin, java, csharp and pytest class test names count (new)",
+   "fix": "threat_model.py:54-58: add fun and void (and a typed-method form such as an identifier followed by NAME and '(') to the declaration keywords, and when the name contains '::' check the last segment (and that each earlier segment is declared as a class) so pytest node ids work; update the checklist line to match.",
+   "kind": "quality",
+   "id": "Q2-3",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/auth_matrix.py",
+   "line": 118,
+   "problem": "A route declared in any file outside route_files never enters the matrix, and the threat model does not need that file in its surfaces, so a new agent-writable stock route skips both gates",
+   "evidence": "Fixture repo (tests/security_fixtures.Repo, route_files src/*routes*.ts; template uses src/*routes*). Model committed, then src/app.ts with 'app.post('/stock/wipe', wipeAllStores)'. threat_model.check -> [] ; auth_matrix.scope -> [] ; verify -> ([], ['no routes in scope']), so the evidence file reads clean with zero auth tests. /tmp/kit06-s2/prove.py case A.",
+   "failing_test": "tests/test_auth_matrix.py::route declared outside route_files fails (new: add src/app.ts with app.post('/stock/wipe', h), verify must report it)",
+   "fix": "auth_matrix.py scope: run route_hint over every changed, non-deleted, non-exempt file that is not a route file (and not a test file) and fail with 'route outside route_files: add the file to route_files in the profile'; threat_model coverage_problems: treat such a hit as a route file that must be in surfaces. Regression test as above for both scripts.",
+   "kind": "security",
+   "id": "S2-1",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/security_profile.py",
+   "line": 26,
+   "problem": "DEFAULT_ROUTE_HINT only flags calls whose first argument is a literal string starting with '/', so ordinary route declarations with a constant, a template expression, concatenation or bracket access still drop silently out of scope (S1-2's failure, other forms)",
+   "evidence": "Changed src/stock.routes.ts = \"router.get('/stock', h)\" plus one of: \"const WIPE = '/stock/wipe'\\nrouter.post(WIPE, h)\", \"router['post']('/stock/wipe', h)\", \"router.post(`${base}/wipe`, h)\", 'router.post(\"\" + \"/stock/wipe\", h)'. Each gives scope ['GET /stock'] with no error, so no agent-deny cell is required for the stock write. /tmp/kit06-s2/prove.py case B.",
+   "failing_test": "tests/test_auth_matrix.py::test_route_like_line_the_pattern_misses_fails (extend with the four lines above)",
+   "fix": "security_profile.py:26: key the hint on the method name, not the argument, e.g. r\"(?:\\.|\\[\\s*['\\\"`])(?:get|post|put|patch|delete|all|route|use)\\b\\s*['\\\"`]?\\s*\\]?\\s*\\(\" so any HTTP-method call in a route file the pattern did not consume fails loudly; keep the span check. Extend the regression test with the four forms.",
+   "kind": "security",
+   "id": "S2-2",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/threat_model.py",
+   "line": 54,
+   "problem": "declares() accepts the name anywhere it appears quoted on a non-comment line of a file matching *test* or *spec*, so a skipped test, an unused constant, a block comment, a trailing comment or a non-test source like src/latest.ts backs a threat",
+   "evidence": "With the fixture model (T1 'agent cannot adjust stock', T2 'other store is denied'): tests/stock.test.ts = \"it.skip('agent cannot adjust stock', () => {})\\nconst unused = 'other store is denied'\" -> check []; tests/stock.test.ts = \"/*\\n'agent cannot adjust stock'\\n*/\\nfoo() // 'other store is denied'\" -> check []; T1 test 'src/latest.ts::agent cannot adjust stock' where src/latest.ts is \"export const a = 'agent cannot adjust stock'\" -> check []. /tmp/kit06-s2/prove.py case D.",
+   "failing_test": "tests/test_threat_model.py::test_test_reference_must_be_a_real_test (add the skip, const, block comment and src/latest.ts refs)",
+   "fix": "threat_model.py:54-58: require the name as the first argument of a test call, e.g. \\b(?:it|test|describe)(?:\\.only)?\\s*\\(\\s*['\"`]NAME['\"`], or after def test_/func Test/fn; refuse .skip, .todo, xit, xtest; security_profile.py:25: default test_files to tests/*, test/*, *.test.*, *.spec.*, *_test.*, test_*.py so src/latest.ts and src/special.ts are not test files.",
+   "kind": "security",
+   "id": "S2-3",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/threat_model.py",
+   "line": 70,
+   "problem": "test_problems globs the raw ref string, but reads the resolved path, so 'tests/../X' or a symlink under tests/ points a threat's test at the threat file itself or at a non-test file (S1-3 not fixed)",
+   "evidence": "T1 test 'tests/../.agent/threats/inv-12-po.json::agent adjusts stock' and T2 test 'tests/../.agent/threats/inv-12-po.json::reads another store\\'s stock' (both strings are the model's own quoted 'what' fields): check -> [] even with no tests/ folder. 'tests/../src/stock.ts::agent cannot adjust stock' -> []. Symlink tests/model.test.json -> ../.agent/threats/inv-12-po.json with refs 'tests/model.test.json::...': check -> []. /tmp/kit06-s2/prove.py cases C and C2.",
+   "failing_test": "tests/test_threat_model.py::test_test_reference_must_be_a_real_test (add the tests/../ refs and a symlinked test file)",
+   "fix": "threat_model.py:62-71: refuse refs with a '..' segment or a backslash, refuse a target that is a symlink, and run the exempt and test_files globs on target.relative_to(root.resolve()).as_posix(), never on the raw string; also refuse the threat file path explicitly.",
+   "kind": "security",
+   "id": "S2-4",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/threat_model.py",
+   "line": 141,
+   "problem": "The 'committed before any code' check still passes a placeholder and still misses code written without the model: it checks only the shape of the model (actors ['x'] pass) and only the first code commit in date order, so a merged side-branch commit with code and no model is never inspected (S1-4 not fixed)",
+   "evidence": "Placeholder: commit {ticket X-1, summary x, assets [x], actors [x], one threat who x accepted x}, then src/stock.routes.ts, then the real model: check -> []. Side branch: model, code with model, then branch 'side' from main commits src/payments.ts (ls-tree shows no .agent/threats there), merged --no-ff: check -> [] because rev-list --reverse visits 'code with model' first and returns. /tmp/kit06-s2/prove.py cases E and F.",
+   "failing_test": "tests/test_threat_model.py::test_placeholder_model_at_first_code_commit_fails (add the shape-valid placeholder) and ::side branch code without the model fails (new)",
+   "fix": "threat_model.py:141-155: check every commit in start..HEAD that changes non-exempt files, not only the first, and at each run the actor and coverage checks that apply to that commit (ticket equals HEAD's ticket, actors include every profile role and other-tenant, surfaces cover the code changed up to that commit), not only shape_problems.",
+   "kind": "security",
+   "id": "S2-5",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/auth_matrix.py",
+   "line": 148,
+   "problem": "Route strings ignore which file and mount declared them, and the round 1 fix now lets public routes allow another tenant, so a tenant router that adds GET /health gets anonymous and cross-tenant allow accepted by the gate; duplicate declarations collapse into one cell",
+   "evidence": "src/stock.routes.ts adds \"router.get('/health', dumpStore)\" and src/catalog.routes.ts \"router.get('/health', ok)\". scope -> ['GET /catalog', 'GET /health', 'GET /stock', 'POST /stock/adjust'] (one /health cell set for two routes). Rows with GET /health allow for every role and both tenants, other routes honest: verify -> ([], [... 'cells: 32']) pass. Before the fix the other-tenant allow on /health was refused. /tmp/kit06-s2/prove.py case G.",
+   "failing_test": "tests/test_auth_matrix.py::route declared in two route files fails (new)",
+   "fix": "auth_matrix.py routes_in/scope: keep (file, route) pairs and fail when the same route string is declared more than once across route files; let a public_routes or cross_tenant_routes entry name its file ('src/health.routes.ts GET /health') and apply the exemption only to a declaration in that file. Regression test: GET /health added to src/stock.routes.ts fails.",
+   "kind": "security",
+   "id": "S2-6",
+   "reviewer": "security",
+   "round": 2,
    "status": "open"
   }
  ]
