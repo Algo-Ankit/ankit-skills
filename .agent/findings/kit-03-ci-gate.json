@@ -1,5 +1,5 @@
 {
- "seq": 38,
+ "seq": 47,
  "reviews": [
   {
    "reviewer": "quality",
@@ -434,11 +434,12 @@
    "id": "S2-2",
    "reviewer": "security",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "check-step",
-   "closed_seq": 23,
+   "closed_seq": 41,
    "attempts": 1,
-   "reopened_seq": 38
+   "reopened_seq": 38,
+   "check": ".agent/checks::e2e-gate"
   },
   {
    "rating": "High",
@@ -486,11 +487,12 @@
    "id": "S2-5",
    "reviewer": "security",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "check-step",
-   "closed_seq": 25,
+   "closed_seq": 42,
    "attempts": 1,
-   "reopened_seq": 38
+   "reopened_seq": 38,
+   "check": ".agent/checks::e2e-gate"
   },
   {
    "rating": "Medium",
@@ -504,7 +506,10 @@
    "id": "Q3-1",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 40
   },
   {
    "rating": "Medium",
@@ -518,7 +523,10 @@
    "id": "Q3-2",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_gate_workflow.py::test_runs_queue_instead_of_cancelling_each_other",
+   "closed_seq": 45
   },
   {
    "rating": "Medium",
@@ -532,7 +540,10 @@
    "id": "Q3-3",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "prose",
+   "reason": "gate-head.sh warns when git is older than 2.38 and then counts every merge as unreviewed, the safe side",
+   "closed_seq": 47
   },
   {
    "rating": "Critical",
@@ -546,7 +557,10 @@
    "id": "S3-1",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 39
   },
   {
    "rating": "High",
@@ -574,7 +588,10 @@
    "id": "S3-3",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 43
   },
   {
    "rating": "Medium",
@@ -588,7 +605,10 @@
    "id": "S3-4",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 44
   },
   {
    "rating": "Medium",
@@ -602,7 +622,10 @@
    "id": "S3-5",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_gate_workflow.py::test_checks_run_lookup_is_filtered_to_this_pr",
+   "closed_seq": 46
   }
  ]
 }
