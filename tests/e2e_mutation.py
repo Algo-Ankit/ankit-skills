@@ -17,7 +17,6 @@ test: tests/*
 invariant: src/money/*
 boundary: src/api/*
 time-budget: 60
-min-mutants: 1
 """
 AGE = "def is_adult(age):\n    return age >= 18\n"
 WEAK = "import unittest\nfrom src.age import is_adult\n\nclass T(unittest.TestCase):\n    def test_old(self):\n        self.assertTrue(is_adult(40))\n"
@@ -31,7 +30,7 @@ def sh(cwd, *args, env=None):
 def repo(tmp, profile=PROFILE):
     root = Path(tempfile.mkdtemp(dir=tmp))
     (root / "scripts/agent").mkdir(parents=True)
-    for name in ("mutants.py", "strength_profile.py", "mutation_runner.py", "test_strength.py"):
+    for name in ("mutants.py", "strength_profile.py", "mutation_runner.py", "report_runner.py", "test_strength.py"):
         shutil.copy(KIT / name, root / "scripts/agent" / name)
     (root / ".agent").mkdir()
     (root / ".agent/test-strength").write_text(profile)
@@ -105,7 +104,7 @@ def main():
         root = repo(tmp, PROFILE.replace("time-budget: 60", "time-budget: 1"))
         commit(root, {"src/money/__init__.py": "", "src/money/fee.py": "def fee(paise):\n    return paise * 2 // 100 + 0\n",
                       "tests/test_fee.py": "import unittest\nfrom src.money.fee import fee\n\nclass T(unittest.TestCase):\n    def test_fee(self):\n        self.assertEqual(fee(10000), 200)\n"})
-        expect(gate(root), 1, "invariant mutants did not run", "budget cut before invariants fails")
+        expect(gate(root), 1, "did not run within time-budget", "a budget cut fails")
         passed += 1
 
         root = repo(tmp)
@@ -125,7 +124,7 @@ def main():
         passed += 2
 
         fake = f"{PY} tools/fake_stryker.py {{mutate}}"
-        root = repo(tmp, f"runner: report\nreport-command: {fake}\nreport-file: out/report.json\nsource: src/*\ninvariant: none\nmin-mutants: 1\n")
+        root = repo(tmp, f"runner: report\nreport-command: {fake}\nreport-file: out/report.json\nsource: src/*\ninvariant: none\n")
         tool = ("import json, sys, pathlib\npathlib.Path('out').mkdir(exist_ok=True)\npathlib.Path('out/argv.txt').write_text(repr(sys.argv[1:]))\n"
                 "m = [{'mutatorName': 'EqualityOperator', 'replacement': '!==', 'status': 'Survived', 'location': {'start': {'line': 1, 'column': 1}}}]\n"
                 "pathlib.Path('out/report.json').write_text(json.dumps({'files': {'src/$(touch pwned).ts': {'mutants': m}}}))\n")

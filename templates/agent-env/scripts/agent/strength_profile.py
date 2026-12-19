@@ -9,11 +9,11 @@ import fnmatch
 import os
 import re
 from dataclasses import dataclass
+from pathlib import Path
 
 LISTS = {"source", "test", "invariant", "boundary", "share", "property-marker", "test-for"}
-NUMBERS = {"threshold", "invariant-threshold", "max-mutants", "min-mutants", "time-budget", "jobs"}
+NUMBERS = {"threshold", "invariant-threshold", "max-mutants", "time-budget", "jobs"}
 TEXTS = {"runner", "test-command", "report-command", "report-file"}
-DEFAULT_JOBS = min(4, os.cpu_count() or 1)
 DEFAULT_TESTS = ("tests/*", "test/*", "**/__tests__/*", "*.test.*", "*.spec.*", "*_test.*", "test_*.py", "*/test_*.py")
 PROPERTY_MARKERS = (r"\bfc\.(?:assert|property|asyncProperty)\(", r"@given\(", r"\bfunc Fuzz\w*\(\w+ \*testing\.F\)",
                     r"\bproptest!", r"\bquickcheck!|#\[quickcheck\]", r"\bfuzz_target!", r"@Property\b", r"@FuzzTest\b",
@@ -33,9 +33,8 @@ class Config:
     threshold: int = 80
     invariant_threshold: int = 100
     max_mutants: int = 60
-    min_mutants: int = 10
     time_budget: int = 300
-    jobs: int = DEFAULT_JOBS
+    jobs: int = 0
     test_for: tuple = ()
     source: tuple = ()
     test: tuple = DEFAULT_TESTS
@@ -87,7 +86,12 @@ def parse_config(text: str) -> Config:
             fields["test_for"] = tuple(split_test_for(v) for v in values)
         else:
             fields[key] = tuple(values)
+    fields.setdefault("jobs", default_jobs(os.cpu_count()))
     return Config(**fields, seen=frozenset(seen))
+
+
+def default_jobs(cpus: int | None) -> int:
+    return min(4, cpus or 1)
 
 
 def parse_number(key: str, value: str, number: int) -> int:
@@ -127,3 +131,11 @@ def parse_accepted(text: str) -> set[tuple[str, str, str]]:
 def clean(value: str, limit: int = 160) -> str:
     flat = re.sub(r"[\x00-\x1f\x7f]+", " ", value)
     return flat if len(flat) <= limit else flat[: limit - 3] + "..."
+
+
+def inside_root(root: Path, rel: str) -> Path:
+    path = root / rel
+    real = path.resolve()
+    if not real.is_relative_to(root.resolve()):
+        raise ProfileError(f"{clean(rel)} must be inside the repository")
+    return path

@@ -10,12 +10,14 @@ from pathlib import Path
 from unittest import mock
 
 AGENT = Path(__file__).resolve().parent.parent / "templates/agent-env/scripts/agent"
-for name in ("mutants", "strength_profile", "mutation_runner", "test_strength"):
+for name in ("mutants", "strength_profile", "mutation_runner", "report_runner", "test_strength"):
     spec = importlib.util.spec_from_file_location(name, AGENT / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
     spec.loader.exec_module(module)
 ts = sys.modules["test_strength"]
+rr = sys.modules["report_runner"]
+sp = sys.modules["strength_profile"]
 mutants = sys.modules["mutants"]
 
 PROFILE = """runner: builtin
@@ -79,6 +81,10 @@ class ProfileEdges(unittest.TestCase):
         with self.assertRaises(dataclasses.FrozenInstanceError):
             result("a.py", 1, "killed").status = "survived"
 
+    def test_default_jobs(self):
+        self.assertEqual([sp.default_jobs(n) for n in (None, 1, 2, 4, 16)], [1, 1, 2, 4, 4])
+        self.assertEqual(ts.parse_config("").jobs, sp.default_jobs(os.cpu_count()))
+
     def test_custom_property_markers_add_to_the_defaults(self):
         cfg = ts.parse_config(r"property-marker: \bmyfuzz\(" + "\n")
         self.assertEqual(cfg.property_markers[-1], r"\bmyfuzz\(")
@@ -107,6 +113,11 @@ class Hunks(unittest.TestCase):
     def test_added_lines_only(self):
         diff = "@@ -1,0 +2,3 @@\n+a\n@@ -9 +12 @@\n@@ -20,4 +30,0 @@\n"
         self.assertEqual(ts.parse_hunks(diff), {2, 3, 4, 12})
+
+    def test_lines_near_each_hunk(self):
+        self.assertEqual(ts.near_lines("@@ -9,3 +8,0 @@\n", 2), {6, 7, 8, 9, 10})
+        self.assertEqual(ts.near_lines("@@ -1 +1 @@\n@@ -40,2 +40,2 @@\n", 1), {1, 2, 39, 40, 41, 42})
+        self.assertEqual(ts.near_lines("@@ -3,2 +3,2 @@\n"), set(range(1, 10)))
 
     def test_ranges_join_runs(self):
         self.assertEqual(ts.line_ranges({5, 1, 2, 3, 9}), [(1, 3), (5, 5), (9, 9)])
@@ -146,61 +157,55 @@ class Picking(unittest.TestCase):
         text = "x = a == b\n"
         m = mutants.sites("src/a.py", text)[0]
         accepted = ts.parse_accepted("src/a.py\tx = a == b\tx = a != b\tsame when a and b are bools\n")
-        self.assertEqual(ts.drop_accepted([m], {"src/a.py": text}, accepted), [])
+        self.assertEqual(ts.drop_accepted([m], {"src/a.py": text}, accepted), ([], []))
+        kept, problems = ts.drop_accepted([m], {"src/a.py": text + text}, accepted)
+        self.assertEqual(kept, [])
+        self.assertEqual(problems, ["FAIL .agent/mutation-accepted: src/a.py has 2 lines `x = a == b`, needs exactly 1: remove or update the entry"])
+        self.assertIn("has 0 lines", ts.drop_accepted([], {}, accepted)[1][0])
         with self.assertRaisesRegex(ts.ProfileError, "4 tab-separated"):
             ts.parse_accepted("src/a.py\tx\n")
 
 
 class Judging(unittest.TestCase):
     def setUp(self):
-        self.cfg = ts.parse_config(PROFILE.replace("max-mutants: 5", "min-mutants: 2"))
+        self.cfg = ts.parse_config(PROFILE)
 
-    def test_passes_at_threshold(self):
+    def test_passes_at_threshold_and_lists_survivors(self):
         results = [result("src/a.py", n, "killed") for n in range(4)] + [result("src/a.py", 9, "survived")]
-        ok, report = ts.judge(results, self.cfg, planned=5)
+        ok, report = ts.judge(results, self.cfg)
         self.assertTrue(ok, report)
-        self.assertIn("src/a.py:9:", "\n".join(report))
+        self.assertEqual(report, ["ok   changed code: 4/5 killed (80%, needs 80%)",
+                                  "survived src/a.py:9: equality `==` -> `!=`"])
 
-    def test_fails_below_threshold_and_lists_survivors(self):
-        results = [result("src/a.py", 1, "killed"), result("src/a.py", 7, "survived")]
-        ok, report = ts.judge(results, self.cfg, planned=2)
+    def test_fails_below_threshold(self):
+        ok, report = ts.judge([result("src/a.py", 1, "killed"), result("src/a.py", 7, "survived")], self.cfg)
         self.assertFalse(ok)
-        self.assertTrue(any("survived" in line and "src/a.py:7" in line for line in report), report)
+        self.assertEqual(report[0], "FAIL changed code: 1/2 killed (50%, needs 80%)")
 
-    def test_invariants_need_every_mutant_killed_and_run(self):
-        ok, _ = ts.judge([result("src/money/m.py", 1, "killed", True), result("src/money/m.py", 2, "survived", True)], self.cfg, planned=2)
-        self.assertFalse(ok)
-        ok, report = ts.judge([result("src/money/m.py", 1, "killed", True), result("src/money/m.py", 2, "not run", True)], self.cfg, planned=2)
-        self.assertFalse(ok)
-        self.assertIn("time-budget", "\n".join(report))
-
-    def test_one_unrun_invariant_fails_on_its_own(self):
-        cfg = ts.parse_config(PROFILE.replace("max-mutants: 5", "min-mutants: 1"))
-        results = [result("src/money/m.py", 1, "killed", True), result("src/money/m.py", 2, "not run", True),
+    def test_invariants_need_every_mutant_killed(self):
+        results = [result("src/money/m.py", 1, "killed", True), result("src/money/m.py", 2, "survived", True),
                    result("src/money/m.py", 5, "killed", True), result("src/a.py", 3, "killed")]
-        ok, report = ts.judge(results, cfg, planned=3)
+        ok, report = ts.judge(results, self.cfg)
         self.assertFalse(ok)
-        self.assertEqual(report[0], "FAIL 1 invariant mutants did not run: raise time-budget or split the PR")
-        self.assertIn("not run: 1 (time-budget)", report)
-        self.assertIn("ok   invariants: 2/2 killed (100%, needs 100%)", report)
-        ok, report = ts.judge([result("src/a.py", 3, "killed"), result("src/a.py", 4, "not run")], cfg, planned=2)
-        self.assertTrue(ok, report)
-        ok, report = ts.judge([result("src/a.py", 3, "killed")], cfg, planned=1)
-        self.assertEqual(report, ["ok   changed code: 1/1 killed (100%, needs 80%)"])
+        self.assertEqual(report[:2], ["FAIL invariants: 2/3 killed (66%, needs 100%)", "ok   changed code: 1/1 killed (100%, needs 80%)"])
 
-    def test_too_few_mutants_ran(self):
-        ok, report = ts.judge([result("src/a.py", 1, "killed"), result("src/a.py", 2, "not run")], self.cfg, planned=2)
+    def test_any_mutant_left_unrun_fails(self):
+        results = [result("src/a.py", n, "killed") for n in range(5)] + [result("src/a.py", 9, "not run")]
+        ok, report = ts.judge(results, self.cfg)
         self.assertFalse(ok)
-        self.assertIn("min-mutants", "\n".join(report))
+        self.assertEqual(report[0], "FAIL 1 of 6 mutants did not run within time-budget (300s): raise time-budget, "
+                                    "lower max-mutants or speed up the tests")
+        self.assertIn("ok   changed code: 5/5 killed (100%, needs 80%)", report)
 
     def test_nothing_to_mutate_passes(self):
-        self.assertTrue(ts.judge([], self.cfg, planned=0)[0])
+        self.assertEqual(ts.judge([], self.cfg), (True, ["nothing to mutate on the changed lines"]))
 
 
 class ReportRunner(unittest.TestCase):
-    def test_command_quotes_every_path(self):
-        cmd = ts.report_command("npx stryker run --mutate {mutate}", {"src/$(touch x).ts": {1, 2, 5}})
-        self.assertEqual(cmd, "npx stryker run --mutate 'src/$(touch x).ts:1-2,src/$(touch x).ts:5-5'")
+    def test_command_is_an_argument_list(self):
+        cmd = ts.report_command("npx stryker run --mutate \"{mutate}\"", {"src/$(touch x).ts": {1, 2, 5}, "src/b.ts": set()})
+        self.assertEqual(cmd, ["npx", "stryker", "run", "--mutate", "src/$(touch x).ts:1-2,src/$(touch x).ts:5-5,src/b.ts"])
+        self.assertEqual(ts.report_command("tool --mutate={mutate}", {"a.ts": {3}}), ["tool", "--mutate=a.ts:3-3"])
 
     def test_command_without_placeholder_is_refused(self):
         with self.assertRaisesRegex(ts.ProfileError, "{mutate}"):
@@ -214,9 +219,10 @@ class ReportRunner(unittest.TestCase):
             {"mutatorName": "X", "replacement": "y", "status": "CompileError", "location": {"start": {"line": 3, "column": 1}}},
             {"mutatorName": "X", "replacement": "y", "status": "Survived", "location": {"start": {"line": 40, "column": 1}}},
             {"mutatorName": "X", "replacement": "y", "status": "Timeout", "location": {"start": {"line": 4, "column": 9}}},
+            {"mutatorName": "X", "replacement": "y", "status": "Ignored", "location": {"start": {"line": 3, "column": 9}}},
             "junk"]}}}
         results = ts.parse_report(report, {"src/money/m.ts": {3, 4}}, cfg)
-        self.assertEqual(sorted((r.mutant.line, r.status) for r in results), [(3, "killed"), (4, "killed"), (4, "survived")])
+        self.assertEqual(sorted((r.mutant.line, r.status) for r in results), [(3, "killed"), (3, "survived"), (4, "killed"), (4, "survived")])
         self.assertTrue(all(r.invariant for r in results))
 
     def test_absolute_report_paths_are_made_relative(self):
@@ -241,9 +247,9 @@ class ReportRunner(unittest.TestCase):
             with self.assertRaisesRegex(ts.ProfileError, "missing"):
                 ts.read_report(Path(tmp), "none.json")
             (Path(tmp) / "big.json").write_text("{}")
-            with mock.patch.object(ts, "MAX_REPORT_BYTES", 2):
+            with mock.patch.object(rr, "MAX_REPORT_BYTES", 2):
                 self.assertEqual(ts.read_report(Path(tmp), "big.json"), {})
-            with mock.patch.object(ts, "MAX_REPORT_BYTES", 1), self.assertRaisesRegex(ts.ProfileError, "over 1 bytes"):
+            with mock.patch.object(rr, "MAX_REPORT_BYTES", 1), self.assertRaisesRegex(ts.ProfileError, "over 1 bytes"):
                 ts.read_report(Path(tmp), "big.json")
             (Path(tmp) / "r.json").write_text("{not json")
             with self.assertRaisesRegex(ts.ProfileError, "not valid JSON"):

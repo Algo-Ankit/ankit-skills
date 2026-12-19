@@ -19,7 +19,7 @@ def changes(path, text):
 
 class PythonSites(unittest.TestCase):
     def test_equality_flips(self):
-        self.assertEqual(changes("a.py", "if a == b:\n    pass\n"), [(1, "==", "!=")])
+        self.assertEqual(changes("a.py", "ok = a == b\n"), [(1, "==", "!=")])
 
     def test_strings_and_comments_are_never_touched(self):
         self.assertEqual(changes("a.py", 'x = "a == b"\ny = 2  # a == b and c\n'), [])
@@ -38,7 +38,7 @@ class PythonSites(unittest.TestCase):
         self.assertIn((1, "True", "False"), found)
 
     def test_boundaries_need_spaces(self):
-        self.assertEqual(changes("a.py", "if age >= 18:\n"), [(1, ">=", ">")])
+        self.assertEqual(changes("a.py", "ok = age >= 18\n"), [(1, ">=", ">")])
         self.assertEqual(changes("a.py", "def f(x) -> int:\n"), [])
         self.assertEqual(changes("a.py", "x += 2\n"), [])
 
@@ -62,7 +62,7 @@ class CLikeSites(unittest.TestCase):
         self.assertEqual(changes("a.js", "a === b\nc !== d\n"), [(1, "===", "!=="), (2, "!==", "===")])
 
     def test_bang_equals_is_not_a_negation(self):
-        self.assertEqual(changes("a.go", "if a != b {\n"), [(1, "!=", "==")])
+        self.assertEqual(changes("a.go", "ok := a != b\n"), [(1, "!=", "==")])
 
     def test_generics_and_arrows_untouched(self):
         self.assertEqual(changes("a.ts", "const f = (x: Array<number>) => x;\n"), [])
@@ -86,7 +86,7 @@ class Edges(unittest.TestCase):
         self.assertEqual(changes("a.ts", "/* c */ a == b\n"), [(1, "==", "!=")])
 
     def test_mutants_are_frozen_and_describe_themselves(self):
-        m = mutants.sites("a.py", "if a == b:\n")[0]
+        m = mutants.sites("a.py", "ok = a == b\n")[0]
         with self.assertRaises(dataclasses.FrozenInstanceError):
             m.line = 2
         self.assertEqual(m.describe(), "a.py:1: equality `==` -> `!=`")
@@ -97,6 +97,14 @@ class Edges(unittest.TestCase):
         m = mutants.sites("a.py", "if a == b:\n")[0]
         with self.assertRaisesRegex(ValueError, "source changed"):
             m.apply("if a != b:\n")
+
+
+class HasCode(unittest.TestCase):
+    def test_only_code_counts(self):
+        self.assertFalse(mutants.has_code("a.py", '"""doc"""\n# note\n\n'))
+        self.assertTrue(mutants.has_code("a.py", "x\n"))
+        self.assertFalse(mutants.has_code("a.ts", "/* a\n b */\n"))
+        self.assertFalse(mutants.has_code("a.rb", "x = 1\n"))
 
 
 class Unsupported(unittest.TestCase):
@@ -135,3 +143,43 @@ class MutantProperties(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoundOneFixes(unittest.TestCase):
+    def test_multiline_returns_get_no_return_mutant(self):
+        for text in ("    return (\n        a\n    )\n", "    return {\n", "  return [a,\n", "    return f(a,\n"):
+            with self.subTest(text=text):
+                self.assertEqual([m for m in mutants.sites("a.py", text) if m.operator == "return"], [])
+        self.assertEqual([m.replacement for m in mutants.sites("a.ts", "return (a);\n") if m.operator == "return"], ["undefined"])
+
+    def test_postfix_bang_is_not_a_negation(self):
+        for text in ("println!(\"x\");\n", "const n = el!.value;\n", "val y = x!!\n", "f()!\n"):
+            with self.subTest(text=text):
+                self.assertEqual([m for m in mutants.sites("a.ts", text) if m.operator == "negation"], [])
+        self.assertEqual([(m.original, m.replacement) for m in mutants.sites("a.ts", "if (!!ok) go();\n") if m.operator == "negation"],
+                         [("!", "")])
+
+    def test_lines_are_counted_by_newline_only(self):
+        text = "# a\x0cb \u2028 c\r\nx = 0\r\n"
+        self.assertEqual([(m.line, m.original) for m in mutants.sites("a.py", text)], [(2, "0")])
+        m = mutants.sites("a.py", text)[0]
+        self.assertEqual(m.apply(text), "# a\x0cb \u2028 c\r\nx = 1\r\n")
+
+    def test_regex_literals_do_not_open_comments(self):
+        text = "const r = /^\\/*/;\nconst s = x.replace(/a\\/[/*]b/g, '');\nif (a == b) go();\n"
+        self.assertEqual([(m.line, m.original) for m in mutants.sites("a.ts", text) if m.operator == "equality"], [(3, "==")])
+        self.assertEqual([(m.line, m.original) for m in mutants.sites("a.ts", "x = a / b / c == d\n") if m.operator == "equality"], [(1, "==")])
+
+    def test_conditions_are_negated(self):
+        found = {(m.operator, m.replacement) for m in mutants.sites("a.py", "    if user.can_edit(doc):\n")}
+        self.assertIn(("condition", "not (user.can_edit(doc))"), found)
+        found = {(m.operator, m.replacement) for m in mutants.sites("a.ts", "  if (user.canEdit(doc)) {\n")}
+        self.assertIn(("condition", "!(user.canEdit(doc))"), found)
+        self.assertEqual([m for m in mutants.sites("a.py", "if x: y = 1\n") if m.operator == "condition"], [])
+
+    def test_bare_calls_are_removed(self):
+        self.assertIn(("call", "pass"), {(m.operator, m.replacement) for m in mutants.sites("a.py", "    audit.log(event)\n")})
+        self.assertIn(("call", "void 0;"), {(m.operator, m.replacement) for m in mutants.sites("a.ts", "  audit.log(event);\n")})
+        for text in ("    x = f(a)\n", "    return f(a)\n", "    f(a,\n"):
+            with self.subTest(text=text):
+                self.assertEqual([m for m in mutants.sites("a.py", text) if m.operator == "call"], [])

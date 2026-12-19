@@ -27,7 +27,10 @@ complexity: python3 -m py_compile src/cart.py
 dead-code: python3 -m py_compile src/cart.py
 deps-audit: python3 -c "import pathlib, sys; sys.exit(pathlib.Path('requirements.txt').exists())"
 tests: python3 -m unittest discover -s tests -q
+mutation: python3 scripts/agent/test_strength.py mutate
+property-tests: python3 scripts/agent/test_strength.py boundaries
 EOF
+printf 'runner: builtin\ntest-command: python3 -m unittest discover -s tests -q\nsource: src/*\ninvariant: none\nboundary: none\njobs: 1\n' > .agent/test-strength
 mkdir -p src tests
 printf '__pycache__/\n' > .gitignore
 printf 'def total(price, qty):\n    return price * qty\n' > src/cart.py
@@ -66,7 +69,7 @@ form security 1
 expect 1 "$(verdict)" "open Critical: Q1-1" "planted Critical blocks"
 
 printf 'def total(price, qty):\n    if price < 0:\n        raise ValueError("price below zero")\n    return price * qty\n' > src/cart.py
-printf '\n    def test_rejects_negative_price(self):\n        with self.assertRaises(ValueError):\n            cart.total(-5, 2)\n' >> tests/test_cart.py
+printf '\n    def test_rejects_negative_price(self):\n        with self.assertRaises(ValueError):\n            cart.total(-5, 2)\n        self.assertEqual(cart.total(0, 2), 0)\n' >> tests/test_cart.py
 git add -A
 git commit -qm "inv-1: refuse negative price"
 checks "fix"
@@ -210,11 +213,11 @@ code=0
 AGENT_GATE_OTHER_PRS=1 bash scripts/agent/ci-gate.sh main "$(git rev-parse HEAD)" "$branch" "$work/pr.md" success > "$work/verdict.txt" 2>&1 || code=$?
 expect 1 "$code" "another open PR" "CI gate refuses a head shared with another open PR"
 
-code_change "DISCOUNT = 0" "inv-1: unreviewed change"
+code_change "DISCOUNT = 5" "inv-1: unreviewed change"
 checks "late change"
 expect 1 "$(verdict)" "not HEAD" "code added after the last review blocks"
 
-printf 'X = 1\n' > src/other.py
+printf 'X = 5\n' > src/other.py
 git add src/other.py
 git commit -qm "fix round grows past its findings"
 checks "widened fix"

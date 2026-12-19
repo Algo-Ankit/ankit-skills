@@ -14,27 +14,28 @@ Evidence goes to .agent/evidence/mutation.md. Exit 0 pass, 1 fail, 2 profile err
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import mutants  # noqa: E402
+import report_runner  # noqa: E402
 from mutation_runner import (KILLED, NOT_RUN, SURVIVED, Result, git, run_builtin, run_shell,  # noqa: E402,F401
                              workspace, write_stamped)
-from strength_profile import (Config, ProfileError, clean, matches, parse_accepted,  # noqa: E402
+from report_runner import line_ranges, parse_report, read_report, report_command  # noqa: E402,F401
+from strength_profile import (Config, ProfileError, clean, inside_root, matches, parse_accepted,  # noqa: E402
                               parse_config)
 
 GENERIC_NAMES = {"index", "main", "mod", "__init__", "route", "routes", "handler", "handlers", "controller",
                  "server", "app", "api", "schema", "schemas", "page", "views"}
-REPORT_STATUS = {"Killed": KILLED, "Timeout": KILLED, "Survived": SURVIVED, "NoCoverage": SURVIVED}
+PLAIN = ("--no-ext-diff", "--no-textconv", "--text", "--no-color", "--no-renames")
+NEAR = 5
+COMMENT_LINE = re.compile(r"^\s*(#|//|/\*|\*)")
 SHOWN = 40
 MAX_FILE_BYTES = 2_000_000
-MAX_REPORT_BYTES = 50_000_000
 
 
 def parse_hunks(diff: str) -> set[int]:
@@ -45,24 +46,28 @@ def parse_hunks(diff: str) -> set[int]:
     return lines
 
 
-def line_ranges(lines: set[int]) -> list[tuple[int, int]]:
-    ranges: list[tuple[int, int]] = []
-    for n in sorted(lines):
-        if ranges and ranges[-1][1] + 1 == n:
-            ranges[-1] = (ranges[-1][0], n)
-        else:
-            ranges.append((n, n))
-    return ranges
+def near_lines(diff: str, radius: int = NEAR) -> set[int]:
+    lines: set[int] = set()
+    for match in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.M):
+        start, count = int(match.group(1)), int(match.group(2) or 1)
+        lines.update(range(max(1, start - radius), start + max(count, 1) + radius))
+    return lines
 
 
-def drop_accepted(pool: list, texts: dict, accepted: set) -> list:
+def drop_accepted(pool: list, texts: dict, accepted: set) -> tuple[list, list[str]]:
+    problems = []
+    for path, before, _after in sorted(accepted):
+        rows = [row.strip() for row in texts[path].split("\n")] if path in texts else []
+        if rows.count(before) != 1:
+            problems.append(f"FAIL .agent/mutation-accepted: {clean(path, 80)} has {rows.count(before)} lines `{clean(before, 60)}`, "
+                            "needs exactly 1: remove or update the entry")
     kept = []
     for m in pool:
-        before = texts[m.path].splitlines()[m.line - 1].strip()
-        after = m.apply(texts[m.path]).splitlines()[m.line - 1].strip()
+        before = texts[m.path].split("\n")[m.line - 1].strip()
+        after = m.apply(texts[m.path]).split("\n")[m.line - 1].strip()
         if (m.path, before, after) not in accepted:
             kept.append(m)
-    return kept
+    return kept, problems
 
 
 def pick(pool: list, cfg: Config) -> tuple[list, int]:
@@ -77,19 +82,16 @@ def pick(pool: list, cfg: Config) -> tuple[list, int]:
     return chosen, len(pool) - len(chosen)
 
 
-def judge(results: list, cfg: Config, planned: int) -> tuple[bool, list[str]]:
-    if planned == 0:
+def judge(results: list, cfg: Config) -> tuple[bool, list[str]]:
+    if not results:
         return True, ["nothing to mutate on the changed lines"]
     ok, report = True, []
+    unrun = sum(1 for r in results if r.status == NOT_RUN)
+    if unrun:
+        ok = False
+        report.append(f"FAIL {unrun} of {len(results)} mutants did not run within time-budget ({cfg.time_budget}s): "
+                      "raise time-budget, lower max-mutants or speed up the tests")
     ran = [r for r in results if r.status != NOT_RUN]
-    unrun_invariants = sum(1 for r in results if r.invariant and r.status == NOT_RUN)
-    if unrun_invariants:
-        ok = False
-        report.append(f"FAIL {unrun_invariants} invariant mutants did not run: raise time-budget or split the PR")
-    needed = min(cfg.min_mutants, planned)
-    if len(ran) < needed:
-        ok = False
-        report.append(f"FAIL only {len(ran)} mutants ran, min-mutants needs {needed}: raise time-budget")
     for label, group, bar in (("invariants", [r for r in ran if r.invariant], cfg.invariant_threshold),
                               ("changed code", [r for r in ran if not r.invariant], cfg.threshold)):
         if not group:
@@ -99,60 +101,8 @@ def judge(results: list, cfg: Config, planned: int) -> tuple[bool, list[str]]:
         passed = score >= bar
         ok = ok and passed
         report.append(f"{'ok  ' if passed else 'FAIL'} {label}: {killed}/{len(group)} killed ({score}%, needs {bar}%)")
-    if len(ran) < len(results):
-        report.append(f"not run: {len(results) - len(ran)} (time-budget)")
-    survivors = [r for r in ran if r.status == SURVIVED]
-    report += [f"survived {clean(r.mutant.describe())}" for r in survivors]
+    report += [f"survived {clean(r.mutant.describe())}" for r in ran if r.status == SURVIVED]
     return ok, report
-
-
-def report_command(template: str, changed: dict) -> str:
-    if "{mutate}" not in template:
-        raise ProfileError("report-command must contain {mutate}, the changed line ranges")
-    spans = [f"{path}:{a}-{b}" for path in sorted(changed) for a, b in line_ranges(changed[path])]
-    return template.replace("{mutate}", shlex.quote(",".join(spans)))
-
-
-def parse_report(data, changed: dict, cfg: Config, root: Path | None = None) -> list:
-    if not isinstance(data, dict) or not isinstance(data.get("files"), dict):
-        raise ProfileError("mutation report has no files object")
-    results = []
-    for path, entry in data["files"].items():
-        rel = os.path.relpath(path, root) if root and os.path.isabs(path) else path
-        if not isinstance(entry, dict) or not isinstance(entry.get("mutants"), list):
-            raise ProfileError(f"mutation report entry for {clean(rel)} has no mutants list")
-        for item in entry["mutants"]:
-            status = REPORT_STATUS.get(item.get("status")) if isinstance(item, dict) else None
-            line = report_line(item) if status else None
-            if line is None or line not in changed.get(rel, ()):
-                continue
-            m = mutants.Mutant(rel, line, 0, "", str(item.get("replacement", "")), str(item.get("mutatorName", "mutant")))
-            results.append(Result(m, matches(rel, cfg.invariant), status))
-    return results
-
-
-def report_line(item: dict) -> int | None:
-    start = (item.get("location") or {}).get("start") if isinstance(item.get("location"), dict) else None
-    line = start.get("line") if isinstance(start, dict) else None
-    return line if isinstance(line, int) else None
-
-
-def inside_root(root: Path, rel: str) -> Path:
-    path = root / rel
-    real = path.resolve()
-    if not real.is_relative_to(root.resolve()):
-        raise ProfileError(f"{clean(rel)} must be inside the repository")
-    return path
-
-
-def read_report(root: Path, rel: str):
-    path = inside_root(root, rel)
-    if not path.is_file() or path.stat().st_size > MAX_REPORT_BYTES:
-        raise ProfileError(f"mutation report {clean(rel)} is missing or over {MAX_REPORT_BYTES} bytes")
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (ValueError, UnicodeDecodeError) as error:
-        raise ProfileError(f"mutation report {clean(rel)} is not valid JSON: {clean(str(error))}") from error
 
 
 def read_source(root: Path, rel: str) -> str:
@@ -165,16 +115,23 @@ def read_source(root: Path, rel: str) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def names_module(text: str, name: str, test_path: str) -> bool:
+    if re.search(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", PurePosixPath(test_path).stem):
+        return True
+    word = re.compile(rf"\b{re.escape(name)}\b")
+    return any(word.search(row) and not COMMENT_LINE.match(row) for row in text.split("\n"))
+
+
 def missing_property_tests(changed: list, cfg: Config, tests: dict) -> list[str]:
     markers = [re.compile(m) for m in cfg.property_markers]
-    proving = [text for text in tests.values() if any(m.search(text) for m in markers)]
+    proving = {path: text for path, text in tests.items() if any(m.search(text) for m in markers)}
     missing = []
     for path in changed:
         if not matches(path, cfg.boundary) or matches(path, cfg.test):
             continue
         p = PurePosixPath(path)
         name = p.parent.name if p.stem.lower() in GENERIC_NAMES and p.parent.name else p.stem
-        if not any(re.search(rf"\b{re.escape(name)}\b", text) for text in proving):
+        if not any(names_module(text, name, test) for test, text in proving.items()):
             missing.append(path)
     return missing
 
@@ -184,19 +141,19 @@ def resolve_base(explicit: str | None, root: Path) -> str:
     if not candidates[0]:
         ref = os.environ.get("GITHUB_BASE_REF", "")
         candidates = ([f"origin/{ref}"] if ref else []) + ["origin/HEAD", "origin/main", "origin/master"]
-    for ref in candidates:
-        if ref and subprocess.run(["git", "rev-parse", "--verify", "-q", f"{ref}^{{commit}}"], cwd=root,
-                                  capture_output=True).returncode == 0:
-            return git("merge-base", "HEAD", ref, root=root).strip()
+    for ref in filter(None, candidates):
+        try:
+            return git("merge-base", "HEAD", git("rev-parse", "--verify", "-q", f"{ref}^{{commit}}", root=root).strip(), root=root).strip()
+        except subprocess.CalledProcessError:
+            continue
     raise ProfileError("no base branch found: set AGENT_BASE (for example origin/main) or pass --base")
 
 
 def changed_lines(base: str, root: Path) -> dict:
+
     changed = {}
-    for path in filter(None, git("diff", "-z", "--name-only", "--no-renames", "--diff-filter=d", base, "--", root=root).split("\0")):
-        lines = parse_hunks(git("diff", "--no-ext-diff", "--no-color", "-U0", base, "--", path, root=root))
-        if lines:
-            changed[path] = lines
+    for path in filter(None, git("diff", *PLAIN, "-z", "--name-only", "--diff-filter=d", base, "--", root=root).split("\0")):
+        changed[path] = parse_hunks(git("diff", *PLAIN, "-U0", base, "--", path, root=root))
     for path in filter(None, git("ls-files", "-z", "--others", "--exclude-standard", root=root).split("\0")):
         file = root / path
         if file.is_file() and not file.is_symlink():
@@ -205,34 +162,49 @@ def changed_lines(base: str, root: Path) -> dict:
     return changed
 
 
+def targets(cfg: Config, changed: dict) -> dict:
+    source = cfg.source or ("*",)
+    return {p: lines for p, lines in changed.items()
+            if matches(p, cfg.invariant) or (lines and matches(p, source) and not matches(p, cfg.test))}
+
+
 def mutate(cfg: Config, root: Path, base: str) -> tuple[bool, list[str]]:
     cfg.require_runner()
     if not cfg.stated("invariant"):
         raise ProfileError("list key invariants in .agent/test-strength (invariant: <glob>), or write invariant: none")
-    source = cfg.source or ("*",)
-    changed = {p: lines for p, lines in changed_lines(base, root).items()
-               if matches(p, source) and not matches(p, cfg.test)}
+    changed = targets(cfg, changed_lines(base, root))
     if cfg.runner == "report":
-        if not changed:
-            return judge([], cfg, 0)
-        code, tail = run_shell(report_command(cfg.report_command, changed), root, cfg.time_budget)
-        if code is None:
-            return False, [f"FAIL report-command ran past time-budget ({cfg.time_budget}s)"]
-        results = parse_report(read_report(root, cfg.report_file), changed, cfg, root)
-        return judge(results, cfg, len(results))
+        return report_runner.run(cfg, root, changed, judge)
+    problems = [f"FAIL invariant file {clean(p, 80)} has no builtin mutator: use runner: report"
+                for p in changed if matches(p, cfg.invariant) and not mutants.supported(p)]
     texts = {p: read_source(root, p) for p in changed if mutants.supported(p)}
-    pool = [m for p, text in texts.items() for m in mutants.sites(p, text) if m.line in changed[p]]
+    pool, notes = [], []
+    for path, text in texts.items():
+        planted = [m for m in mutants.sites(path, text) if m.line in changed[path]]
+        if not planted and matches(path, cfg.invariant) and mutants.has_code(path, text):
+            near = near_lines(git("diff", *PLAIN, "-U0", base, "--", path, root=root)) or set(range(1, text.count("\n") + 2))
+            planted = [m for m in mutants.sites(path, text) if m.line in near]
+            notes.append(f"{clean(path, 80)}: invariant changed with no mutable changed line, so the lines around the change were mutated")
+            if not planted:
+                problems.append(f"FAIL invariant file {clean(path, 80)} changed with nothing the gate can mutate: a human must check it")
+        pool += planted
     accepted_file = root / ".agent/mutation-accepted"
     if accepted_file.is_file():
-        pool = drop_accepted(pool, texts, parse_accepted(accepted_file.read_text(encoding="utf-8")))
+        accepted = parse_accepted(accepted_file.read_text(encoding="utf-8"))
+        all_texts = {**{p: read_source(root, p) for p, _, _ in accepted if (root / p).is_file()}, **texts}
+        before = len(pool)
+        pool, stale = drop_accepted(pool, all_texts, accepted)
+        problems += stale
+        if before > len(pool):
+            notes.append(f"accepted as equivalent: {before - len(pool)} mutants listed in .agent/mutation-accepted")
     chosen, capped = pick(pool, cfg)
-    ok, report = judge(run_builtin(cfg, chosen, texts, root), cfg, len(chosen))
+    ok, report = judge(run_builtin(cfg, chosen, texts, root), cfg)
     skipped = sorted(p for p in changed if not mutants.supported(p))
     if capped:
-        report.append(f"not mutated: {capped} mutants over max-mutants, spread evenly")
+        notes.append(f"not mutated: {capped} mutants over max-mutants, spread evenly")
     if skipped:
-        report.append(f"no builtin mutator (use runner: report): {', '.join(clean(p, 80) for p in skipped[:10])}")
-    return ok, report
+        notes.append(f"no builtin mutator (use runner: report): {', '.join(clean(p, 80) for p in skipped[:10])}")
+    return ok and not problems, problems + report + notes
 
 
 def boundaries(cfg: Config, root: Path, base: str) -> tuple[bool, list[str]]:

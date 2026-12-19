@@ -33,7 +33,6 @@ boundary: <fill in>
 threshold: 80
 invariant-threshold: 100
 max-mutants: 60
-min-mutants: 10
 time-budget: 300
 # Folders the tests need but git ignores, linked into the throwaway copy.
 share: node_modules

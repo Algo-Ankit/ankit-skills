@@ -1,5 +1,6 @@
 import contextlib
 import importlib.util
+import json
 import io
 import os
 import shutil
@@ -12,7 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 AGENT = Path(__file__).resolve().parent.parent / "templates/agent-env/scripts/agent"
-for name in ("mutants", "strength_profile", "mutation_runner", "test_strength"):
+for name in ("mutants", "strength_profile", "mutation_runner", "report_runner", "test_strength"):
     spec = importlib.util.spec_from_file_location(name, AGENT / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
@@ -22,7 +23,7 @@ runner = sys.modules["mutation_runner"]
 
 AGE = "def is_adult(age, ok):\n    if age >= 18 and ok:\n        return True\n"
 GREP = "grep -q 'age >= 18' src/age.py"
-PROFILE = f"runner: builtin\ntest-command: {GREP}\nsource: src/*\ninvariant: none\nboundary: src/api/*\nmin-mutants: 1\n"
+PROFILE = f"runner: builtin\ntest-command: {GREP}\nsource: src/*\ninvariant: none\nboundary: src/api/*\n"
 
 
 def git(root, *args):
@@ -177,13 +178,14 @@ class Builtin(Repo):
     def test_red_baseline_is_refused_with_its_output(self):
         cfg = ts.parse_config(PROFILE.replace(GREP, "echo broken; exit 1"))
         with self.assertRaisesRegex(ts.ProfileError, "no mutant planted(.|\n)*broken"):
-            ts.run_builtin(cfg, [], self.texts, self.root)
+            ts.run_builtin(cfg, ts.mutants.sites("src/age.py", AGE), self.texts, self.root)
+        self.assertEqual(ts.run_builtin(cfg, [], self.texts, self.root), [])
 
     def test_hanging_baseline_stops_at_the_budget(self):
         start = time.monotonic()
         cfg = ts.parse_config(PROFILE.replace(GREP, "sleep 0.6") + "time-budget: 0\n")
         with self.assertRaisesRegex(ts.ProfileError, "no mutant planted"):
-            ts.run_builtin(cfg, [], self.texts, self.root)
+            ts.run_builtin(cfg, ts.mutants.sites("src/age.py", AGE), self.texts, self.root)
         self.assertLess(time.monotonic() - start, 0.5)
 
     def test_focused_commands_per_file(self):
@@ -198,7 +200,7 @@ class Builtin(Repo):
 
     def test_budget_marks_the_rest_not_run(self):
         ticks = iter([0, 0, 0, 0, 0])
-        pool = ts.mutants.sites("src/age.py", AGE)[:2]
+        pool = [m for m in ts.mutants.sites("src/age.py", AGE) if m.operator in ("boundary", "logic")]
         cfg = ts.parse_config(PROFILE + "jobs: 1\n")
         results = ts.run_builtin(cfg, pool, self.texts, self.root, now=lambda: next(ticks, 299))
         self.assertEqual([r.status for r in results], ["killed", "not run"])
@@ -236,10 +238,10 @@ class Mutate(Repo):
     def test_report_runner(self):
         tool = ("import json, pathlib\npathlib.Path('r.json').write_text(json.dumps({'files': {'src/a.ts': {'mutants': ["
                 "{'mutatorName': 'M', 'replacement': 'x', 'status': 'Killed', 'location': {'start': {'line': 1}}}]}}}))\n")
-        profile = f"runner: report\nreport-command: {sys.executable} tool.py {{mutate}}\nreport-file: r.json\ninvariant: none\nsource: src/*\nmin-mutants: 1\n"
+        profile = f"runner: report\nreport-command: {sys.executable} tool.py {{mutate}}\nreport-file: r.json\ninvariant: none\nsource: src/*\n"
         ok, report = self.run_mutate(profile, {"tool.py": tool, "src/a.ts": "a === b\n"})
         self.assertTrue(ok, report)
-        slow = profile.replace(f"{sys.executable} tool.py {{mutate}}", "sleep 5; : {mutate}") + "time-budget: 0\n"
+        slow = profile.replace(f"{sys.executable} tool.py {{mutate}}", f"{sys.executable} -c 'import time; time.sleep(5)' {{mutate}}") + "time-budget: 0\n"
         ok, report = ts.mutate(ts.parse_config(slow), self.root, self.base)
         self.assertEqual((ok, report), (False, ["FAIL report-command ran past time-budget (0s)"]))
 
@@ -317,3 +319,80 @@ class BoundariesAndMain(Repo):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RoundOneFixes(Repo):
+    def test_gitattributes_cannot_hide_changes(self):
+        self.commit({".gitattributes": "*.py -diff\n", "src/a.py": "x = 1\n"})
+        self.assertEqual(ts.changed_lines(self.base, self.root)["src/a.py"], {1})
+
+    def test_report_runner_fails_closed(self):
+        report = json.dumps({"files": {"src/a.ts": {"mutants": [{"status": "Killed", "location": {"start": {"line": 1}}}]}}})
+        base = "report-file: r.json\ninvariant: none\nsource: src/*\nrunner: report\n"
+        self.commit({"src/a.ts": "a === b\n", "r.json": report, "ok.py": "", "bad.py": "import sys\nsys.exit(3)\n",
+                     "other.py": "import json, pathlib\npathlib.Path('r.json').write_text(json.dumps({'files': {'lib/a.ts': {'mutants': []}}}))\n"})
+        with self.assertRaisesRegex(ts.ProfileError, "missing"):
+            ts.mutate(ts.parse_config(base + f"report-command: {sys.executable} ok.py {{mutate}}\n"), self.root, self.base)
+        self.commit({"r.json": report})
+        ok, lines = ts.mutate(ts.parse_config(base + f"report-command: {sys.executable} bad.py {{mutate}}\n"), self.root, self.base)
+        self.assertEqual((ok, lines[0][:32]), (False, "FAIL report-command exited 3: "))
+        ok, lines = ts.mutate(ts.parse_config(base + f"report-command: {sys.executable} other.py {{mutate}}\n"), self.root, self.base)
+        self.assertFalse(ok)
+        self.assertIn("no entry for changed file src/a.ts", lines[0])
+
+    def test_report_runner_judges_untouched_invariant_files_whole(self):
+        tool = ("import json, pathlib, sys\npathlib.Path('args').write_text(sys.argv[1])\n"
+                "pathlib.Path('r.json').write_text(json.dumps({'files': {'src/money/fee.ts': {'mutants': ["
+                "{'status': 'Survived', 'location': {'start': {'line': 1}}}]}}}))\n")
+        self.write({"src/money/fee.ts": "export const fee = (p) => p * 2;\nexport const free = (p) => p === 0;\n", "tool.py": tool})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "fee")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True).stdout.strip()
+        self.write({"src/money/fee.ts": "export const fee = (p) => p * 2;\n"})
+        profile = f"runner: report\nreport-command: {sys.executable} tool.py {{mutate}}\nreport-file: r.json\ninvariant: src/money/*\nsource: src/*\n"
+        ok, lines = ts.mutate(ts.parse_config(profile), self.root, head)
+        self.assertEqual((self.root / "args").read_text(), "src/money/fee.ts")
+        self.assertFalse(ok)
+        self.assertIn("FAIL invariants: 0/1 killed (0%, needs 100%)", lines)
+
+    def test_invariants_are_never_skipped(self):
+        profile = PROFILE.replace("invariant: none", "invariant: src/money/*").replace(GREP, "exit 0")
+        self.write({"src/money/fee_test.py": "def fee(p):\n    return p * 2\n", "src/money/rate.rb": "x == 1\n"})
+        ok, lines = ts.mutate(ts.parse_config(profile), self.root, self.base)
+        self.assertFalse(ok)
+        self.assertIn("FAIL invariant file src/money/rate.rb has no builtin mutator: use runner: report", lines)
+        self.assertTrue(any(line.startswith("survived src/money/fee_test.py:2") for line in lines), lines)
+
+    def test_deleting_invariant_lines_mutates_the_whole_file(self):
+        self.write({"src/money/fee.py": "def fee(p):\n    return p * 2\n\ndef free(p):\n    return p == 0\n"})
+        git(self.root, "add", "-A")
+        git(self.root, "commit", "-qm", "fee")
+        head = subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True).stdout.strip()
+        self.write({"src/money/fee.py": "def fee(p):\n    return p * 2\n"})
+        profile = PROFILE.replace("invariant: none", "invariant: src/money/*").replace(GREP, "exit 0")
+        ok, lines = ts.mutate(ts.parse_config(profile), self.root, head)
+        self.assertFalse(ok)
+        self.assertIn("src/money/fee.py: invariant changed with no mutable changed line, so the lines around the change were mutated", lines)
+        self.write({"src/money/fee.py": "def fee(p):\n    p\n"})
+        ok, lines = ts.mutate(ts.parse_config(profile), self.root, head)
+        self.assertIn("FAIL invariant file src/money/fee.py changed with nothing the gate can mutate: a human must check it", lines)
+        self.write({"src/money/fee.py": "\"\"\"x\"\"\"\n"})
+        self.assertEqual(ts.mutate(ts.parse_config(profile), self.root, head), (True, ["nothing to mutate on the changed lines"]))
+
+    def test_stale_accepted_entries_fail(self):
+        self.write({".agent/mutation-accepted": "src/gone.py\tx = 1\tx = 0\twas equivalent\n", "src/age.py": AGE})
+        ok, lines = ts.mutate(ts.parse_config(PROFILE), self.root, self.base)
+        self.assertFalse(ok)
+        self.assertEqual(lines[0], "FAIL .agent/mutation-accepted: src/gone.py has 0 lines `x = 1`, needs exactly 1: remove or update the entry")
+
+    def test_boundaries_need_a_real_reference(self):
+        cfg = ts.parse_config(PROFILE)
+        changed = ["src/api/orders.py"]
+        self.assertEqual(ts.missing_property_tests(changed, cfg, {"tests/test_x.py": "# orders\n@given(x)\ndef t(x): pass\n"}), changed)
+        self.assertEqual(ts.missing_property_tests(changed, cfg, {"tests/test_orders.py": "@given(x)\ndef t(x): pass\n"}), [])
+        self.assertEqual(ts.missing_property_tests(changed, cfg, {"tests/t.py": "  // orders\n@given(x)\nimport orders\n"}), [])
+
+    def test_runs_as_a_script(self):
+        done = subprocess.run([sys.executable, str(AGENT / "test_strength.py"), "--help"], capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("mutate", done.stdout)

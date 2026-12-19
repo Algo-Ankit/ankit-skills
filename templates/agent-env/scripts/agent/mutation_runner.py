@@ -39,9 +39,9 @@ def git(*args: str, root: Path) -> str:
                           capture_output=True, text=True).stdout
 
 
-def run_shell(command: str, cwd: Path, timeout: float) -> tuple[int | None, str]:
+def run_shell(command: str | list[str], cwd: Path, timeout: float) -> tuple[int | None, str]:
     with tempfile.TemporaryFile() as out:
-        proc = subprocess.Popen(command, shell=True, cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
+        proc = subprocess.Popen(command, shell=isinstance(command, str), cwd=cwd, stdout=out, stderr=subprocess.STDOUT,
                                 stdin=subprocess.DEVNULL, start_new_session=True,
                                 env={**os.environ, "AGENT_MUTATION": "1", "PYTHONDONTWRITEBYTECODE": "1"})
         try:
@@ -84,12 +84,14 @@ def command_for(cfg: Config, path: str) -> str:
 
 
 def run_builtin(cfg: Config, chosen: list, texts: dict, root: Path, now=time.monotonic) -> list:
+    if not chosen:
+        return []
     deadline = now() + cfg.time_budget
     jobs = max(1, min(cfg.jobs, len(chosen)))
     with ExitStack() as stack:
         spaces = [stack.enter_context(workspace(root, cfg.share)) for _ in range(jobs)]
         limits = {}
-        for command in sorted({cfg.test_command} | {command_for(cfg, m.path) for m in chosen}):
+        for command in sorted({command_for(cfg, m.path) for m in chosen}):
             start = now()
             code, tail = run_shell(command, spaces[0], max(deadline - now(), 0))
             if code != 0:
