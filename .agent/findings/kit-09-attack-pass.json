@@ -1,5 +1,5 @@
 {
- "seq": 10,
+ "seq": 12,
  "reviews": [
   {
    "reviewer": "quality",
@@ -12,6 +12,18 @@
    "round": 1,
    "head": "5c172164b4e362c7a0d019f3f0d698a6a11d1974",
    "seq": 2
+  },
+  {
+   "reviewer": "quality",
+   "round": 2,
+   "head": "0fd8c2ae09de4cf1745cf370fdead73f0022f614",
+   "seq": 11
+  },
+  {
+   "reviewer": "security",
+   "round": 2,
+   "head": "0fd8c2ae09de4cf1745cf370fdead73f0022f614",
+   "seq": 12
   }
  ],
  "findings": [
@@ -61,10 +73,11 @@
    "id": "Q1-3",
    "reviewer": "quality",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_attack_app.py::test_a_common_word_in_a_secret_named_env_var_is_not_a_leak",
-   "closed_seq": 6
+   "closed_seq": 6,
+   "attempts": 1,
+   "reopened_seq": 11
   },
   {
    "rating": "Medium",
@@ -129,10 +142,11 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_attack_app.py::test_a_pass_that_never_reaches_the_app_fails",
-   "closed_seq": 7
+   "closed_seq": 7,
+   "attempts": 1,
+   "reopened_seq": 12
   },
   {
    "rating": "Medium",
@@ -146,10 +160,137 @@
    "id": "S1-4",
    "reviewer": "security",
    "round": 1,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "check-step",
-   "check": ".agent/checks::e2e-attack-pass",
-   "closed_seq": 10
+   "closed_seq": 10,
+   "attempts": 1,
+   "reopened_seq": 12
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/attack_app.py",
+   "line": 148,
+   "problem": "The new route-not-found check fails any route with a parameter whose record 1 does not exist, so ordinary apps fail the attack pass",
+   "evidence": "Probe /tmp/k09q2/probe.py 404: an app answering 404 'no such order' for /orders/1 (signed in) and 404 for /products/1 (public) gives FAIL GET /orders/:id signed in, FAIL DELETE /orders/:id signed in, FAIL GET /products/:id no credentials, all 'route not found'. PARAM.sub('1', path) is used for both checks (lines 141, 148, 155), and 404 for a missing record is the normal answer",
+   "failing_test": "tests/test_attack_app.py::a parameterised route whose record 1 is absent (404) is not 'route not found'",
+   "fix": "attack_app.py:148,155: treat a 404 as route-not-found only for a path with no parameters, or only when its status and body match the app's answer for an unlisted path such as /__agent_no_such_route__",
+   "kind": "quality",
+   "id": "Q2-1",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/attack_app.py",
+   "line": 101,
+   "problem": "env_secrets treats any _URL env value of 16+ characters with a digit as a secret, so an app whose answers hold its own base URL fails every probe",
+   "evidence": "Probe /tmp/k09q2/probe.py url: APP_URL=http://127.0.0.1:3000 in the env and GET /orders answering {\"next\": \"http://127.0.0.1:3000/orders?page=2\"} gives 8 FAILs 'the answer holds a secret'. SECRET_NAME matches _URL$ and STRONG fullmatches the URL; pg.redact exempts _URL values without '@', env_secrets does not",
+   "failing_test": "tests/test_attack_app.py::an app url in APP_URL echoed in a pagination link is not a leak",
+   "fix": "attack_app.py:101: apply the same exemption as proof_gate.redact (skip names ending _URL unless the value holds userinfo '@'), ideally by sharing one helper with redact",
+   "kind": "quality",
+   "id": "Q2-2",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 318,
+   "problem": "In CI the base app only makes ci_proof fabricate a passing attack entry, so a PR that drops start: still reads ready although no attack pass ran; the new test asserts exactly that",
+   "evidence": "ci_proof adds {name: attack, exit 0} whenever served(head_app + base_app) and the checks job succeeded; verify-app.sh at a head with no start: runs no attack, still succeeds. tests/test_review_gate.py::test_dropping_start_from_a_served_base_still_needs_the_attack_pass builds proof with ci_proof(ACCEPT, HEAD, True, served) and asserts 'ready', which is the CI path",
+   "failing_test": "tests/test_review_gate.py::a CI verdict with a served base and a head without start is not ready",
+   "fix": "review_gate.py:318 / ci-gate.sh: when the base's .agent/app is served and the head's is not, add a blocking reason (removing the served app needs the human) instead of synthesising an attack entry; or make the checks job run verify-app with the base's start/url/routes",
+   "kind": "quality",
+   "id": "Q2-3",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/verify-app.sh",
+   "line": 53,
+   "problem": "The PR-controlled ready command still runs with AGENT_ATTACK_AUTH, so 'only the attack pass sees it' is false",
+   "evidence": "probe() is 'timeout 5 bash -c \"$1\"' with no env -u and runs ready at lines 71, 79, 115. With AGENT_ATTACK_AUTH='Authorization: Bearer leak-me', probe 'printf %s \"$AGENT_ATTACK_AUTH\" > /tmp/k09q2/seen-ready' wrote 'Authorization: Bearer leak-me'. tests/e2e_attack_pass.sh checks setup, routes and a scenario but not ready",
+   "failing_test": "tests/e2e_attack_pass.sh::only the attack pass sees AGENT_ATTACK_AUTH (add a ready command that records it)",
+   "fix": "verify-app.sh:53: probe() { timeout 5 env -u AGENT_ATTACK_AUTH bash -c \"$1\" ...; }, and add ready to the e2e step loop",
+   "kind": "quality",
+   "id": "Q2-4",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/attack_app.py",
+   "line": 93,
+   "problem": "A read timeout after the status line arrived now counts as a hang, so a streaming route (SSE, long poll) always fails",
+   "evidence": "Probe /tmp/k09q2/probe.py sse: GET /events public answering 200 text/event-stream and keeping the stream open gives FAIL GET /events no credentials: no answer within 5 s; answer.read(MAX_READ) raises socket.timeout inside the with block and send returns HUNG",
+   "failing_test": "tests/test_attack_app.py::a route that answers and then streams is judged on its status and the bytes read",
+   "fix": "attack_app.py:88-93: read the body in a loop that stops at the timeout; once headers arrived, return answer.status and the bytes read so far instead of HUNG",
+   "kind": "quality",
+   "id": "Q2-5",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/attack_app.py",
+   "line": 145,
+   "problem": "The builder picks which routes are attacked and which count as public, with no check against the base or the changed code and no sensitive-path escalation, so an open route reaches ready by being marked public or left out of the list",
+   "evidence": "probes.py C: a server answering 200 {\"rows\": []} to everyone, routes 'GET /admin/export public' -> attack() returns no FAIL line; the template's routes command is 'cat .agent/routes-in-scope', a PR-written file that matches no DEFAULT_SENSITIVE glob (fnmatch -> False), so adding the word public (or listing only 'GET /health public') changes the gate's verdict with no security review; T9 covers empty or wrong lists but no threat covers a builder-chosen scope or public flag",
+   "failing_test": "tests/test_review_gate.py::a route newly marked public, or a served PR whose routes file changed, needs the security review",
+   "fix": "attack_app.py: print the public routes it accepted into the attack log; review_gate.py/ci-gate.sh: treat a route marked public that the base's routes output or a base-owned .agent/public-routes does not mark public as a sensitive change (and add the routes file the template names, .agent/routes-in-scope, to DEFAULT_SENSITIVE and templates sensitive-paths); add the threat to kit-09-attack-pass.json",
+   "kind": "security",
+   "id": "S2-1",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/verify-app.sh",
+   "line": 58,
+   "problem": "S1-4 not closed: env -u only strips the child's environment; PR code in setup, start or a scenario runs as the same user and reads AGENT_ATTACK_AUTH from /proc/<pid>/environ of verify-app.sh (or of the attack process), and the app itself receives it as a header on every signed-in probe, so T10's mitigation and the e2e assertion are false",
+   "evidence": "As uid 65534: setpriv --reuid=65534 env AGENT_ATTACK_AUTH=secretvalue123 bash -c '(exec env -u AGENT_ATTACK_AUTH bash -c \"grep -ao AGENT_ATTACK_AUTH=[a-z0-9]* /proc/$PPID/environ; echo own:${AGENT_ATTACK_AUTH:-unset}\")' prints AGENT_ATTACK_AUTH=secretvalue123 and own:unset. Fixture repo (/tmp/k09s2/p2.sh): setup 'grep -ahoz AGENT_ATTACK_AUTH=... /proc/[0-9]*/environ' captured 'Authorization: Bearer t0ken-for-tests', the app logged 'Bearer t0ken-for-tests', and verify-app.sh exited 0 with ok attack",
+   "failing_test": "tests/e2e_attack_pass.sh::a setup step that reads /proc/*/environ does not find AGENT_ATTACK_AUTH (fails today)",
+   "fix": "Same-uid PR code cannot be kept from the credential, so stop claiming it: rewrite T10's mitigation and the verify-app.sh/.agent/app comments to say setup, the app and scenarios can read it, it must be a throwaway credential valid only for a local test user, and it must never be wired from a CI secret; drop or invert the e2e 'only the attack pass sees AGENT_ATTACK_AUTH' claim. Keeping env -u is fine as hygiene",
+   "kind": "security",
+   "id": "S2-2",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/attack_app.py",
+   "line": 145,
+   "problem": "S1-3 not closed for routes that need sign-in when AGENT_ATTACK_AUTH is unset (always, in CI: the checks job sets only AGENT_BASE): a 404 counts as a refusal and the skipped hostile probes count as ok, so routes the app does not have, or a url under the wrong prefix, give a fully green attack entry with zero hostile probes",
+   "evidence": "probes.py A: server answering 404 to everything, routes 'POST /orders\\nDELETE /orders/:id', no AGENT_ATTACK_AUTH -> attack() lines all start with ok, no FAIL; main() would exit 0 and the gate records attack exit 0",
+   "failing_test": "tests/test_attack_app.py::test_a_pass_that_never_reaches_the_app_fails with all-404 and routes 'POST /orders' and no auth expects a FAIL",
+   "fix": "attack_app.py:145: without a credential, a 404 on a non-public route is not proof of refusal (fail it as route not found, or accept only 401/403 then); and when no hostile probe ran on any route, exit 1 saying the pass needs AGENT_ATTACK_AUTH or a public route, so a skipped pass is never a passing attack entry",
+   "kind": "security",
+   "id": "S2-3",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/attack_app.py",
+   "line": 166,
+   "problem": "alive() counts any status above 0 as answering, so an app left broken by the attack (500 to every call) passes the after-attack check when .agent/app has no ready command",
+   "evidence": "probes.py B: a server answering 500 'Traceback (most recent call last):' to every request -> aa.alive(url) is True; the oversized body is the last probe of each route, so a state broken by the final probe is never seen by any judged call",
+   "failing_test": "tests/test_attack_app.py::test_alive_asks_the_app_itself adds: alive on a server that answers 500 is False",
+   "fix": "attack_app.py:166: return 0 < status < 500",
+   "kind": "security",
+   "id": "S2-4",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
   }
  ]
 }
