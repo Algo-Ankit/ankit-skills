@@ -1,4 +1,5 @@
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -217,7 +218,9 @@ class HardeningTests(unittest.TestCase):
                  ("tests/cart.test.ts::rejects", "test", False),
                  ("tests/test_cart.py::test_rejects_client_price", "test", True),
                  ("tests/test_cart.py::test_ghost", "test", False),
-                 (".agent/banned-patterns.tsv::console", "banned-pattern", True), ("README.md::it", "banned-pattern", False),
+                 (".agent/banned-patterns.tsv::console\\.log\\(", "banned-pattern", True),
+                 (".agent/banned-patterns.tsv::console", "banned-pattern", False), ("README.md::it", "banned-pattern", False),
+                 ("tests/test_cart.py::pass", "type", False), ("tests/test_cart.py::test_rejects_client_price", "type", True),
                  (".agent/banned-patterns.tsv::logger", "banned-pattern", False),
                  (".agent/checks::lint", "check-step", True), (".agent/checks::nope", "check-step", False),
                  (".agent/checks::lint-extra", "check-step", False),
@@ -237,10 +240,17 @@ class HardeningTests(unittest.TestCase):
                 self.assertTrue(any("tests" in r and "does nothing" in r for r in reasons))
 
     def test_real_command_that_echoes_is_not_a_no_op(self):
-        for command in ("echo start && npm test", "npm test | tee out.log", "pytest -q"):
+        for command in ("echo start && npm test", "npm test | tee out.log", "pytest -q", "npm test || exit", "npm test; exit",
+                        ": && npm test"):
             with self.subTest(command=command):
                 self.write_tests_step(command)
                 self.assertEqual(self.decide(ledger_with(review("quality"), review("security")))[0], "ready")
+
+    def test_no_op_check_is_linear_on_long_lines(self):
+        line = "echo" + " " * 200000 + ";x"
+        start = time.monotonic()
+        gate.NO_OP.search(line)
+        self.assertLess(time.monotonic() - start, 0.5)
 
     def write_tests_step(self, command):
         steps = "".join(f"{n}: run-{n}\n" for n in led.DEFAULT_REQUIRED if n != "tests")

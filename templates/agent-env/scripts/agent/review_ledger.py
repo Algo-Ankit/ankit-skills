@@ -16,11 +16,12 @@ REVIEWER_MODEL = "opus"
 BUILDER_MODEL = "sonnet"
 ESCALATED_MODEL = "opus"
 ESCALATE_AFTER = 1
-DEFAULT_SENSITIVE = ("*auth*", "*login*", "*session*", "*token*", "*secret*", "*crypto*", "*password*", "*credential*", "*oauth*",
-                     "*jwt*", "*rbac*", "*role*", "*permission*", "*security*", "*tenant*", "*payment*", "*billing*", "*invoice*",
-                     "*money*", "*pric*", "*wallet*", "*ledger*", "*checkout*", "*cart*", "*order*", "*refund*", "*payout*",
-                     "*charge*", "*tax*", "*currency*", "*stock*", "*inventory*", "*vendor*", "*purchase*", "*migration*", "*.sql",
-                     "*schema*")
+DEFAULT_SENSITIVE = ("*auth*", "*login*", "*session*", "*token*", "*secret*", "*crypto*", "*password*", "*credential*",
+                     "*oauth*", "*jwt*", "*rbac*", "*permission*", "*security*", "*tenant*", "*payment*", "*billing*",
+                     "*invoice*", "*money*", "*wallet*", "*ledger*", "*checkout*", "*refund*", "*payout*", "*charge*",
+                     "*currency*", "*stock*", "*inventory*", "*vendor*", "*purchase*", "*migration*", "*.sql", "*schema*",
+                     "*[/_.-]order*", "order*", "*[/_.-]tax[/_.s-]*", "tax[/_.s-]*", "*[/_.-]cart[/_.s-]*", "cart[/_.s-]*", "*[/_.-]role[/_.s-]*", "role[/_.s-]*",
+                     "*[/_.-]pric*", "pric*")
 SHA = re.compile(r"^[0-9a-f]{7,64}$")
 DEFAULT_REQUIRED = ("lint", "types", "boundaries", "tests", "secrets", "deps-audit", "dead-code", "complexity", "size", "no-new-comments")
 MAX_ROUNDS = 3

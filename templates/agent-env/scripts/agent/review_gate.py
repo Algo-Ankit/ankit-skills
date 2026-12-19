@@ -28,8 +28,8 @@ END = "<!-- review-gate:end -->"
 VERDICT_TEXT = {"ready": "ready for you", "changes": "needs changes", "blocked": "blocked"}
 EXIT = {"ready": 0, "changes": 1, "blocked": 2}
 HEADING = re.compile(r"^\s*#{1,6}\s+(.*)$")
-NO_OP = re.compile(r"^\s*(((/usr)?/bin/)?true|:(\s.*)?|exit(\s+0)?|echo\b[^;&|]*|printf\b[^;&|]*)\s*(#.*)?$"
-                   r"|(\|\||;)\s*(((/usr)?/bin/)?true|:|exit(\s+0)?|echo\b.*|printf\b.*)\s*(#.*)?$")
+NO_OP = re.compile(r"^\s*(?:(?::|(?:echo|printf)\b)[^;&|]*|(?:((/usr)?/bin/)?true|exit(\s+0)?)\s*(#.*)?)$"
+                   r"|(\|\||;)\s*(?:(?:echo|printf)\b.*|(?:((/usr)?/bin/)?true|:|exit\s+0)\s*(#.*)?)$")
 TEST_PATH = re.compile(r"(^|[/._-])(tests?|spec)([/._-]|$)")
 LINT_CONFIG = re.compile(r"(^|/)(eslint\.config\.[cm]?[jt]s|\.eslintrc(\.\w+)?|pyproject\.toml|\.?ruff\.toml|setup\.cfg|\.golangci\.\w+|biome\.jsonc?|\.dependency-cruiser\.c?js)$")
 TYPE_CONFIG = re.compile(r"(^|/)(tsconfig[\w.-]*\.json|mypy\.ini|pyproject\.toml|pyrightconfig\.json|setup\.cfg)$")
@@ -113,15 +113,16 @@ def check_exists(check: str, mechanism: str, root: Path) -> bool:
         return path == ".agent/checks" and name in steps and not NO_OP.search(steps[name])
     if mechanism == "banned-pattern":
         rules = [line.split("\t", 1)[0] for line in body.splitlines() if line.strip() and not line.startswith("#")]
-        return path == ".agent/banned-patterns.tsv" and any(name in rule for rule in rules)
-    if mechanism == "test":
-        quoted = re.escape(name)
-        declared = rf"(def|func|fn)\s+{quoted}\s*\(|\b(it|test|describe)\s*\(\s*['\"`]{quoted}['\"`]"
-        return bool(TEST_PATH.search(path.lower()) and re.search(declared, body))
+        return path == ".agent/banned-patterns.tsv" and name in rules
+    quoted = re.escape(name)
+    declared = re.compile(rf"(def|func|fn)\s+{quoted}\s*\(|\b(it|test|describe)\s*\(\s*['\"`]{quoted}['\"`]")
+    in_tests = bool(TEST_PATH.search(path.lower()))
+    if mechanism == "test" or (mechanism == "type" and in_tests and not TYPE_CONFIG.search(path)):
+        return in_tests and bool(declared.search(body))
     if mechanism == "lint":
         return bool(LINT_CONFIG.search(path) and word.search(body))
     if mechanism == "type":
-        return bool((TYPE_CONFIG.search(path) or TEST_PATH.search(path.lower())) and word.search(body))
+        return bool(TYPE_CONFIG.search(path) and word.search(body))
     return False
 
 

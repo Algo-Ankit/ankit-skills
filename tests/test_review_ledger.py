@@ -110,6 +110,10 @@ class FixAndRouteTests(unittest.TestCase):
     def test_sensitive_paths_route_the_build_to_the_large_model(self):
         self.assertEqual(led.route_paths(["src/pricing.ts"], led.DEFAULT_SENSITIVE), "opus")
         self.assertEqual(led.route_paths(["src/orders/list.ts"], led.DEFAULT_SENSITIVE), "opus")
+        self.assertEqual(led.route_paths(["orders/list.ts", "tax_rules.py"], led.DEFAULT_SENSITIVE), "opus")
+        for plain in ("src/ui/Border.tsx", "src/reorder.ts", "src/syntax.ts", "src/cartesian.ts", "src/controller.ts"):
+            with self.subTest(plain=plain):
+                self.assertEqual(led.route_paths([plain], led.DEFAULT_SENSITIVE), "sonnet")
         globs = ["*auth*", "*payment*", "db/*"]
         self.assertEqual(led.route_paths(["src/ui/button.tsx", "README.md"], globs), "sonnet")
         self.assertEqual(led.route_paths(["src/ui/button.tsx", "src/payments/refund.ts"], globs), "opus")
