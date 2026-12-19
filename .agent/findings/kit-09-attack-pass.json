@@ -1,5 +1,5 @@
 {
- "seq": 12,
+ "seq": 24,
  "reviews": [
   {
    "reviewer": "quality",
@@ -73,11 +73,12 @@
    "id": "Q1-3",
    "reviewer": "quality",
    "round": 1,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 6,
+   "closed_seq": 13,
    "attempts": 1,
-   "reopened_seq": 11
+   "reopened_seq": 11,
+   "check": "tests/test_attack_app.py::test_ordinary_apps_do_not_fail"
   },
   {
    "rating": "Medium",
@@ -142,11 +143,12 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 7,
+   "closed_seq": 17,
    "attempts": 1,
-   "reopened_seq": 12
+   "reopened_seq": 12,
+   "check": "tests/test_attack_app.py::test_without_a_credential_a_missing_route_or_an_empty_pass_fails"
   },
   {
    "rating": "Medium",
@@ -160,11 +162,12 @@
    "id": "S1-4",
    "reviewer": "security",
    "round": 1,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "check-step",
-   "closed_seq": 10,
+   "closed_seq": 19,
    "attempts": 1,
-   "reopened_seq": 12
+   "reopened_seq": 12,
+   "check": ".agent/checks::e2e-attack-pass"
   },
   {
    "rating": "High",
@@ -178,7 +181,10 @@
    "id": "Q2-1",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_ordinary_apps_do_not_fail",
+   "closed_seq": 14
   },
   {
    "rating": "Medium",
@@ -192,7 +198,10 @@
    "id": "Q2-2",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_ordinary_apps_do_not_fail",
+   "closed_seq": 15
   },
   {
    "rating": "Medium",
@@ -206,7 +215,10 @@
    "id": "Q2-3",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_review_gate.py::test_dropping_start_from_a_served_base_still_needs_the_attack_pass",
+   "closed_seq": 22
   },
   {
    "rating": "Medium",
@@ -220,7 +232,10 @@
    "id": "Q2-4",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-attack-pass",
+   "closed_seq": 20
   },
   {
    "rating": "Medium",
@@ -234,7 +249,10 @@
    "id": "Q2-5",
    "reviewer": "quality",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_ordinary_apps_do_not_fail",
+   "closed_seq": 16
   },
   {
    "rating": "High",
@@ -248,7 +266,10 @@
    "id": "S2-1",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_public_routes_are_named_in_the_log",
+   "closed_seq": 23
   },
   {
    "rating": "Medium",
@@ -262,7 +283,10 @@
    "id": "S2-2",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-attack-pass",
+   "closed_seq": 21
   },
   {
    "rating": "Medium",
@@ -276,7 +300,10 @@
    "id": "S2-3",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_without_a_credential_a_missing_route_or_an_empty_pass_fails",
+   "closed_seq": 18
   },
   {
    "rating": "Medium",
@@ -290,7 +317,10 @@
    "id": "S2-4",
    "reviewer": "security",
    "round": 2,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_attack_app.py::test_alive_asks_the_app_itself",
+   "closed_seq": 24
   }
  ]
 }
