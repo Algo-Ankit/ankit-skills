@@ -1,5 +1,5 @@
-# Limits for scripts/agent/design-check.sh. Lower is stricter. A PR may tighten these, never loosen them:
-# loosening fails the gate, so a human changes them on the default branch.
+# Limits for scripts/agent/design-check.sh. Lower is stricter. A PR may tighten these, never loosen them
+# (compared with the base branch, or with these defaults when the base has no file): a human loosens them on the default branch.
 max-function-lines: 60
 max-complexity: 10
 max-params: 5
@@ -9,4 +9,6 @@ min-duplicate-lines: 8
 exclude: scripts/agent/*, .claude/*
 # Files whose definitions are entry points, and names a framework calls by name.
 dead-code-entry: tests/*, test/*, */tests/*, test_*, */test_*, *_test.*, *.test.*, *.spec.*, *__init__.py, *__main__.py, *conftest.py
-dead-code-keep:
+dead-code-keep: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS, generateMetadata, generateStaticParams, getServerSideProps, getStaticProps, getStaticPaths, middleware, loader, action
+# Import path aliases the gate resolves, prefix=path, like a tsconfig paths entry: @/=src/
+import-alias:

@@ -10,7 +10,9 @@ from design_limits import Problem
 
 JS_SUFFIXES = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs")
 JS_IMPORT = re.compile(
-    r"""(?:\bimport\s[^'";]*?\bfrom\s*|\bexport\s[^'";]*?\bfrom\s*|\bimport\s*|\b(?:require|import)\s*\(\s*)['"]([^'"\n]+)['"]""")
+    r"""(?:\bimport\s[^'";]{0,500}?\bfrom\s*|\bexport\s[^'";]{0,500}?\bfrom\s*|\bimport\s*|\b(?:require|import)\s*\(\s*)['"]([^'"\n]{1,300})['"]""")
+JS_SOURCE_FOR = {".js": (".ts", ".tsx", ".js", ".jsx"), ".jsx": (".tsx", ".jsx"), ".mjs": (".mts", ".mjs"), ".cjs": (".cts", ".cjs")}
+SOURCE_ROOTS = ("", "src", "lib")
 GO_SINGLE = re.compile(r'^\s*import\s+(?:[\w.]+\s+)?"([^"\n]+)"', re.M)
 GO_BLOCK = re.compile(r"^\s*import\s*\(([^)]*)\)", re.M)
 GO_SPEC = re.compile(r'"([^"\n]+)"')
@@ -28,6 +30,7 @@ class Edge:
     line: int
     spec: str
     target: str
+    type_only: bool = False
 
 
 def parse_rules(text: str) -> list[Boundary]:
@@ -64,45 +67,74 @@ def _from_spec(node: ast.ImportFrom, package: str) -> tuple[int, str, list[str]]
     return (node.lineno, "." * node.level + (node.module or ""), stems)
 
 
-def _python_specs(rel: str, text: str) -> list[tuple[int, str, list[str]]]:
+def _type_checking_nodes(tree: ast.AST) -> set[int]:
+    hidden: set[int] = set()
+    for node in ast.walk(tree):
+        test = getattr(node, "test", None)
+        if isinstance(node, ast.If) and getattr(test, "id", getattr(test, "attr", "")) == "TYPE_CHECKING":
+            hidden |= {id(inner) for stmt in node.body for inner in ast.walk(stmt)}
+    return hidden
+
+
+def _python_specs(rel: str, text: str) -> list[tuple[int, str, list[str], bool]]:
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
     package = posixpath.dirname(rel)
+    hidden = _type_checking_nodes(tree)
     specs = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            specs += _import_specs(node, package)
+            specs += [(*spec, id(node) in hidden) for spec in _import_specs(node, package)]
         elif isinstance(node, ast.ImportFrom):
-            specs.append(_from_spec(node, package))
+            specs.append((*_from_spec(node, package), id(node) in hidden))
     return specs
 
 
 def _resolve_python(candidates: list[str], known: set[str]) -> str:
     for stem in candidates:
-        stem = posixpath.normpath(stem) if stem else ""
-        for path in (stem + ".py", posixpath.join(stem, "__init__.py")):
-            if stem and path in known:
-                return path
+        for root in SOURCE_ROOTS:
+            full = posixpath.normpath(posixpath.join(root, stem)) if stem else ""
+            for path in (full + ".py", posixpath.join(full, "__init__.py")):
+                if full and path in known:
+                    return path
     return ""
 
 
-def _resolve_js(rel: str, spec: str, known: set[str]) -> str:
-    if not spec.startswith("."):
+def _js_stem(rel: str, spec: str, aliases: tuple[str, ...]) -> str:
+    for alias in aliases:
+        prefix, target = alias.split("=", 1)
+        if spec.startswith(prefix):
+            return posixpath.normpath(target + spec[len(prefix):])
+    return posixpath.normpath(posixpath.join(posixpath.dirname(rel), spec)) if spec.startswith(".") else ""
+
+
+def _resolve_js(rel: str, spec: str, known: set[str], aliases: tuple[str, ...]) -> str:
+    stem = _js_stem(rel, spec, aliases)
+    if not stem:
         return ""
-    stem = posixpath.normpath(posixpath.join(posixpath.dirname(rel), spec))
-    for path in [stem] + [stem + s for s in JS_SUFFIXES] + [posixpath.join(stem, "index" + s) for s in JS_SUFFIXES]:
+    base, dot, ext = stem.rpartition(".")
+    swaps = [base + s for s in JS_SOURCE_FOR.get(dot + ext, ())] if dot else []
+    for path in [stem] + swaps + [stem + s for s in JS_SUFFIXES] + [posixpath.join(stem, "index" + s) for s in JS_SUFFIXES]:
         if path in known:
             return path
     return ""
 
 
-def edges(rel: str, text: str, known: set[str]) -> list[Edge]:
+def _js_edges(rel: str, text: str, known: set[str], aliases: tuple[str, ...]) -> list[Edge]:
+    found = []
+    for m in JS_IMPORT.finditer(text):
+        typed = m.group(0).startswith(("import type", "export type"))
+        found.append(Edge(_line_of(text, m.start(1)), m.group(1), _resolve_js(rel, m.group(1), known, aliases), typed))
+    return found
+
+
+def edges(rel: str, text: str, known: set[str], aliases: tuple[str, ...] = ()) -> list[Edge]:
     if rel.endswith(".py"):
-        return [Edge(line, spec, _resolve_python(stems, known)) for line, spec, stems in _python_specs(rel, text)]
+        return [Edge(line, spec, _resolve_python(stems, known), typed) for line, spec, stems, typed in _python_specs(rel, text)]
     if rel.endswith(JS_SUFFIXES):
-        return [Edge(_line_of(text, m.start(1)), m.group(1), _resolve_js(rel, m.group(1), known)) for m in JS_IMPORT.finditer(text)]
+        return _js_edges(rel, text, known, aliases)
     if rel.endswith(".go"):
         specs = [(m.start(1), m.group(1)) for m in GO_SINGLE.finditer(text)]
         for block in GO_BLOCK.finditer(text):
@@ -175,18 +207,18 @@ class _Components:
             self.cycles.append(sorted(members))
 
 
-def boundary_problems(files: dict[str, str], rules: list[Boundary]) -> list[Problem]:
+def boundary_problems(files: dict[str, str], rules: list[Boundary], aliases: tuple[str, ...] = ()) -> list[Problem]:
     known = set(files)
     problems: list[Problem] = []
     graph: dict[str, list[str]] = {}
     lines: dict[tuple[str, str], int] = {}
     for rel in sorted(files):
-        found = edges(rel, files[rel], known)
+        found = edges(rel, files[rel], known, aliases)
         problems += _rule_problems(rel, found, rules)
-        graph[rel] = sorted({e.target for e in found if e.target})
-        for edge in found:
-            if edge.target:
-                lines.setdefault((rel, edge.target), edge.line)
+        runtime = [e for e in found if e.target and not e.type_only]
+        graph[rel] = sorted({e.target for e in runtime})
+        for edge in runtime:
+            lines.setdefault((rel, edge.target), edge.line)
     for members in _Components(graph).run():
         head = members[0]
         line = min((lines[(head, m)] for m in members if (head, m) in lines), default=1)

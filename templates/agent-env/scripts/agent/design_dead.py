@@ -9,9 +9,9 @@ from design_limits import Limits, Problem
 
 IDENT = re.compile(r"[A-Za-z_$][\w$]*")
 JS_DEFS = re.compile(
-    r"^(?:export\s+(?:default\s+)?(?:declare\s+)?(?:async\s+)?(?:function\*?|const|let|var|class|abstract\s+class|interface|type|enum)"
+    r"^(?:export\s+(?:declare\s+)?(?:async\s+)?(?:function\*?|const|let|var|class|abstract\s+class|interface|type|enum)"
     r"|(?:async\s+)?function\*?|(?:const|let)(?=\s+[\w$]+\s*=\s*(?:async\s*)?(?:\([^()\n]*\)|[\w$]+)\s*=>))\s+([\w$]+)", re.M)
-GO_DEFS = re.compile(r"^func\s+(?:\([^()\n]*\)\s*)?([\w]+)\s*[\[(]", re.M)
+GO_DEFS = re.compile(r"^func\s+([\w]+)\s*[\[(]", re.M)
 ALWAYS_USED = re.compile(r"^(?:main|init|default|setUp|tearDown|setUpClass|tearDownClass|__\w+__|[Tt]est\w*|Benchmark\w*|Example\w*|Fuzz\w*)$")
 
 
@@ -27,11 +27,12 @@ def _exported(tree: ast.Module) -> set[str]:
 def _python_defs(text: str) -> list[tuple[int, str]]:
     try:
         tree = ast.parse(text)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
     exported = _exported(tree)
     scopes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-    return [(n.lineno, n.name) for n in tree.body if isinstance(n, scopes) and n.name not in exported]
+    return [(n.lineno, n.name) for n in tree.body
+            if isinstance(n, scopes) and not n.decorator_list and n.name not in exported]
 
 
 def definitions(rel: str, text: str) -> list[tuple[int, str]]:
@@ -55,5 +56,6 @@ def dead_problems(files: dict[str, str], limits: Limits, texts: dict[str, str] |
         for line, name in definitions(rel, files[rel]):
             if counts[name] <= 1 and name not in keep and not ALWAYS_USED.match(name):
                 problems.append(Problem("dead-code", rel, line, name, 1, 0,
-                                        f"{name} is defined but never used anywhere in the repo. Delete it."))
+                                        f"{name} is defined but never used anywhere in the repo. Delete it, or a human adds it to "
+                                        "dead-code-keep if a framework calls it by name."))
     return problems

@@ -11,12 +11,17 @@ NUMBERS = {
     "min-duplicate-lines": ("duplicate_lines", 8),
 }
 LISTS = {
-    "exclude": ("exclude", ()),
+    "exclude": ("exclude", ("scripts/agent/*", ".claude/*")),
     "dead-code-entry": ("entry", ("tests/*", "test/*", "*/tests/*", "test_*", "*/test_*", "*_test.*", "*.test.*",
                                    "*.spec.*", "*__init__.py", "*__main__.py", "*conftest.py")),
-    "dead-code-keep": ("keep", ()),
+    "dead-code-keep": ("keep", ("GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS", "generateMetadata",
+                                 "generateStaticParams", "getServerSideProps", "getStaticProps", "getStaticPaths",
+                                 "middleware", "loader", "action")),
+    "import-alias": ("aliases", ()),
 }
+NOT_RATCHETED = {"aliases"}
 KEY_LINE = re.compile(r"^([a-z-]+):(.*)$")
+ALIAS = re.compile(r"^[^=\s]+=[^=\s]*$")
 
 
 @dataclass(frozen=True)
@@ -29,6 +34,7 @@ class Limits:
     exclude: tuple[str, ...]
     entry: tuple[str, ...]
     keep: tuple[str, ...]
+    aliases: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -50,6 +56,13 @@ def render(problem: Problem) -> str:
     return f"{problem.file}:{problem.line}: {problem.message}"
 
 
+def _list_value(number: int, key: str, value: str) -> tuple[str, ...]:
+    items = tuple(v.strip() for v in value.split(",") if v.strip())
+    if key == "import-alias" and not all(ALIAS.match(i) for i in items):
+        raise ValueError(f".agent/design-limits:{number}: import-alias takes prefix=path pairs, like @/=src/")
+    return items
+
+
 def _limit_value(number: int, line: str) -> tuple[str, object]:
     match = KEY_LINE.match(line)
     if not match or (match.group(1) not in NUMBERS and match.group(1) not in LISTS):
@@ -57,7 +70,7 @@ def _limit_value(number: int, line: str) -> tuple[str, object]:
         raise ValueError(f".agent/design-limits:{number}: expected 'key: value' with a key from: {known}")
     key, value = match.group(1), match.group(2).strip()
     if key in LISTS:
-        return LISTS[key][0], tuple(v.strip() for v in value.split(",") if v.strip())
+        return LISTS[key][0], _list_value(number, key, value)
     if not value.isdigit() or int(value) < 1:
         raise ValueError(f".agent/design-limits:{number}: {key} needs a whole number from 1")
     return NUMBERS[key][0], int(value)
@@ -76,7 +89,7 @@ def parse_limits(text: str) -> Limits:
 def loosened(current: Limits, base: Limits) -> list[str]:
     keys = {field: key for key, (field, _default) in {**NUMBERS, **LISTS}.items()}
     problems = []
-    for field in fields(Limits):
+    for field in (f for f in fields(Limits) if f.name not in NOT_RATCHETED):
         now, then = getattr(current, field.name), getattr(base, field.name)
         if isinstance(now, int) and now > then:
             problems.append(f"{keys[field.name]} {then} -> {now}")
@@ -105,9 +118,16 @@ def baseline_text(problems: list[Problem]) -> str:
 
 def apply_baseline(problems: list[Problem], baseline: dict, checks: set[str]) -> tuple[list[Problem], list[str]]:
     left = [p for p in problems if baseline.get(p.key, -1) < p.value]
-    seen = {p.key for p in problems}
-    stale = [f".agent/design-baseline: {check} {file} {symbol} is no longer over the limit. Delete that line."
-             for (check, file, symbol) in sorted(baseline) if check in checks and (check, file, symbol) not in seen]
+    current = {p.key: p.value for p in problems}
+    stale = []
+    for (check, file, symbol), value in sorted(baseline.items()):
+        now = current.get((check, file, symbol))
+        if check not in checks or (now is not None and now >= value):
+            continue
+        if now is None:
+            stale.append(f".agent/design-baseline: {check} {file} {symbol} is no longer over the limit. Delete that line.")
+        else:
+            stale.append(f".agent/design-baseline: {check} {file} {symbol} is now {now}, below its line's {value}: lower it to {now}.")
     return left, stale
 
 

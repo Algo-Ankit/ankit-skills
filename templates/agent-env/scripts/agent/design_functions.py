@@ -10,9 +10,22 @@ from design_limits import Limits, Problem
 BRACE_LANGS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".swift", ".c", ".h",
                ".cc", ".cpp", ".cs", ".scala", ".dart", ".php"}
 CHAR_QUOTE_LANGS = {".go", ".rs", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".cs", ".scala", ".swift"}
-LITERAL_COMMON = r"//[^\n]*|/\*.*?(?:\*/|\Z)|`(?:\\.|[^\\`])*(?:`|\Z)|\"(?:\\.|[^\\\"\n])*(?:\"|$)"
-LITERALS = re.compile(LITERAL_COMMON + r"|'(?:\\.|[^\\'\n])*(?:'|$)", re.S | re.M)
-LITERALS_CHAR = re.compile(LITERAL_COMMON + r"|'(?:\\.|[^\\'\n])'", re.S | re.M)
+COMMENTS = r"//[^\n]*|/\*.*?(?:\*/|\Z)"
+DOUBLE = r'"(?:\\.|[^\\"\n])*"'
+SINGLE = r"'(?:\\.|[^\\'\n])*'"
+CHAR = r"'(?:\\.|[^\\'\n])'"
+BACKTICK = r"`(?:\\.|[^\\`])*(?:`|\Z)"
+RAW_BACKTICK = r"`[^`]*(?:`|\Z)"
+REGEX_LITERAL = (r"(?:(?<=[(,=:\[!&|?{};])|(?<=\breturn)|(?<=\btypeof)|(?<=\bcase)|^)[ \t]*"
+                 r"/(?![/*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n\[])+/[A-Za-z]*")
+JS_LANGS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"}
+LEXERS = {
+    "js": re.compile("|".join((COMMENTS, DOUBLE, SINGLE, BACKTICK, REGEX_LITERAL)), re.S | re.M),
+    "go": re.compile("|".join((COMMENTS, DOUBLE, CHAR, RAW_BACKTICK)), re.S | re.M),
+    "char": re.compile("|".join((COMMENTS, DOUBLE, CHAR, BACKTICK)), re.S | re.M),
+    "other": re.compile("|".join((COMMENTS, DOUBLE, SINGLE, BACKTICK)), re.S | re.M),
+}
+TYPE_NAME = re.compile(r"\b(?:class|interface|struct|enum|impl|trait|object|record)\s+([\w$]+)")
 OPENERS, CLOSERS = "([{<", ")]}>"
 PY_BRANCHES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.IfExp, ast.ExceptHandler, ast.match_case)
 PY_BLOCKS = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.Match)
@@ -24,7 +37,7 @@ CONTROL = re.compile(r"^\s*(?:else|if|for|while|switch|catch|with|when|match|loo
 TYPE_DECL = re.compile(r"^\s*(?:(?:export|public|private|protected|internal|abstract|data|sealed|final|static|default|declare|unsafe|pub(?:\([^()]*\))?)\s+)*(?:class|interface|struct|enum|impl|trait|namespace|object|record|module)\b")
 KEYWORD_FN = re.compile(r"\b(?:function\b\s*\*?\s*([\w$]*)|func\b\s*(?:\([^()]*\)\s*)?([\w$]*)|(?:fn|fun)\s+(?:<[^()]*?>\s*)?([\w$]+))\s*(?:<[^()]*?>|\[[^()]*?\])?\s*\(")
 METHOD = re.compile(r"(?:^|[^\w$.])([\w$]+)\s*(?:<[^()]*>)?\s*\($")
-ARROW_NAME = re.compile(r"([\w$]+)\s*(?::\s*[^=()]+)?\s*(?:=(?![=>])|:)\s*(?:async\b\s*)?(?:\(|[\w$]+\s*=>|function\b)")
+ARROW_NAME = re.compile(r"(?<![\w$])([\w$]+)\s*(?::\s*[^=()]+)?\s*(?:=(?![=>])|:)\s*(?:async\b\s*)?(?:\(|[\w$]+\s*=>|function\b)")
 SUFFIX = re.compile(r"^[\w$<>\[\],.?&*|:\-\s]*$")
 SEG_LIMIT = 400
 
@@ -90,20 +103,19 @@ def _py_params(args: ast.arguments) -> int:
 
 def python_functions(source: str) -> list[Function]:
     found: list[Function] = []
-
-    def visit(node: ast.AST, prefix: str) -> None:
+    stack: list[tuple[ast.AST, str]] = [(ast.parse(source), "")]
+    while stack:
+        node, prefix = stack.pop()
         for child in ast.iter_child_nodes(node):
             if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 name = prefix + child.name
                 found.append(Function(name, child.lineno, child.end_lineno - child.lineno + 1, _py_complexity(child),
                                       _py_params(child.args), _py_nesting(child.body)))
-                visit(child, name + ".")
+                stack.append((child, name + "."))
             elif isinstance(child, ast.ClassDef):
-                visit(child, prefix + child.name + ".")
-            else:
-                visit(child, prefix)
-
-    visit(ast.parse(source), "")
+                stack.append((child, prefix + child.name + "."))
+            elif isinstance(child, (ast.stmt, ast.ExceptHandler, ast.match_case)):
+                stack.append((child, prefix))
     return sorted(found, key=lambda f: (f.line, f.name))
 
 
@@ -111,9 +123,16 @@ def _blank(match: re.Match[str]) -> str:
     return re.sub(r"[^\n]", " ", match.group(0))
 
 
+def lexer(suffix: str) -> re.Pattern[str]:
+    if suffix in JS_LANGS:
+        return LEXERS["js"]
+    if suffix == ".go":
+        return LEXERS["go"]
+    return LEXERS["char"] if suffix in CHAR_QUOTE_LANGS else LEXERS["other"]
+
+
 def strip_code(source: str, suffix: str) -> str:
-    pattern = LITERALS_CHAR if suffix in CHAR_QUOTE_LANGS else LITERALS
-    return pattern.sub(_blank, source)
+    return lexer(suffix).sub(_blank, source)
 
 
 def _group(text: str, open_at: int) -> str:
@@ -192,7 +211,7 @@ def _method_header(text: str) -> tuple[str, int] | None:
 
 
 def header(seg: str) -> tuple[str, int] | None:
-    text = " ".join(seg.split())
+    text = " ".join(seg[-SEG_LIMIT:].split())
     for read in (_arrow_header, _keyword_header, _method_header):
         found = read(text)
         if found is not None:
@@ -221,7 +240,8 @@ class _Scanner:
         self.stack: list[_Frame] = []
         self.buf: list[str] = []
         self.parens: list[int] = []
-        self.anonymous = 0
+        self.anonymous: dict[str, int] = {}
+        self.unbalanced = False
 
     def line(self, offset: int) -> int:
         return bisect.bisect_right(self.starts, offset)
@@ -237,7 +257,7 @@ class _Scanner:
             self.open(offset)
         elif word == "}":
             self.close(offset)
-        elif word == ";" and not self.parens:
+        elif word == ";" and not self.parens and not CONTROL.match("".join(self.buf)):
             self.buf = []
         else:
             self.track(word)
@@ -261,15 +281,22 @@ class _Scanner:
         if found is not None:
             return _Frame("fn", *saved, name=self.name(found[0]), line=self.line(offset), params=found[1])
         if not CONTROL.match(seg):
-            return _Frame("block", *saved)
+            type_name = TYPE_NAME.search(seg) if TYPE_DECL.match(" ".join(seg.split())) else None
+            return _Frame("block", *saved, name=self.qualify(type_name.group(1)) if type_name else "")
         self.deepen(1)
         return _Frame("control", *saved)
 
+    def qualify(self, name: str) -> str:
+        owner = next((f.name for f in reversed(self.stack) if f.name), "")
+        return f"{owner}.{name}" if owner else name
+
     def name(self, raw: str) -> str:
         if raw:
-            return raw
-        self.anonymous += 1
-        return f"<anonymous#{self.anonymous}>"
+            return self.qualify(raw)
+        owner = next((f.name for f in reversed(self.stack) if f.name), "")
+        self.anonymous[owner] = self.anonymous.get(owner, 0) + 1
+        label = f"<anonymous#{self.anonymous[owner]}>"
+        return f"{owner}.{label}" if owner else label
 
     def deepen(self, step: int) -> None:
         fn = self.innermost()
@@ -279,6 +306,7 @@ class _Scanner:
 
     def close(self, offset: int) -> None:
         if not self.stack:
+            self.unbalanced = True
             self.buf = []
             return
         frame = self.stack.pop()
@@ -295,6 +323,8 @@ def brace_functions(source: str, suffix: str) -> list[Function]:
     scanner = _Scanner(text)
     for token in TOKEN.finditer(text):
         scanner.feed(token.group(0), token.start())
+    if scanner.unbalanced or scanner.stack:
+        raise ValueError("braces do not balance once strings, comments and regexes are set aside")
     return sorted(scanner.found, key=lambda f: (f.line, f.name))
 
 
@@ -311,15 +341,27 @@ def _problems(rel: str, functions: list[Function], limits: Limits) -> list[Probl
     return problems
 
 
+def numbered(functions: list[Function]) -> list[Function]:
+    seen: dict[str, int] = {}
+    out = []
+    for f in functions:
+        seen[f.name] = seen.get(f.name, 0) + 1
+        out.append(f if seen[f.name] == 1 else Function(f"{f.name}#{seen[f.name]}", f.line, f.lines, f.complexity, f.params, f.nesting))
+    return out
+
+
+def _measure(source: str, suffix: str) -> list[Function]:
+    if suffix == ".py":
+        return python_functions(source)
+    return brace_functions(source, suffix) if suffix in BRACE_LANGS else []
+
+
 def function_problems(rel: str, source: str, limits: Limits) -> list[Problem]:
     suffix = rel[rel.rfind("."):] if "." in rel else ""
-    if suffix == ".py":
-        try:
-            functions = python_functions(source)
-        except (SyntaxError, ValueError) as err:
-            line = getattr(err, "lineno", 1) or 1
-            return [Problem("parse", rel, line, "parse", 1, 0, f"cannot parse this file ({err.__class__.__name__}), so it cannot be measured.")]
-        return _problems(rel, functions, limits)
-    if suffix in BRACE_LANGS:
-        return _problems(rel, brace_functions(source, suffix), limits)
-    return []
+    try:
+        functions = _measure(source, suffix)
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as err:
+        line = getattr(err, "lineno", 1) or 1
+        reason = str(err) if isinstance(err, ValueError) and not isinstance(err, SyntaxError) else err.__class__.__name__
+        return [Problem("parse", rel, line, "parse", 1, 0, f"cannot be measured ({reason}). Simplify it, or a human adds it to exclude.")]
+    return _problems(rel, numbered(functions), limits)

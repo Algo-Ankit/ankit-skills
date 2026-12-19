@@ -52,7 +52,7 @@ class LimitsTests(unittest.TestCase):
         base = design_limits.parse_limits("max-complexity: 8\nexclude: gen/*\n")
         same = design_limits.parse_limits("max-complexity: 8\nexclude: gen/*\n")
         looser = design_limits.parse_limits("max-complexity: 12\nexclude: gen/*, src/*\n")
-        stricter = design_limits.parse_limits("max-complexity: 6\n")
+        stricter = design_limits.parse_limits("max-complexity: 6\nexclude: gen/*\n")
         self.assertEqual(design_limits.loosened(same, base), [])
         self.assertEqual(design_limits.loosened(stricter, base), [])
         self.assertEqual(len(design_limits.loosened(looser, base)), 2)
@@ -161,7 +161,7 @@ class BraceFunctionTests(unittest.TestCase):
             }
         """)
         names = [f.name for f in design_functions.brace_functions(src, ".ts")]
-        self.assertEqual(names, ["load", "<anonymous#1>", "total"])
+        self.assertEqual(names, ["load", "load.<anonymous#1>", "Shop.total"])
 
     def test_go_receiver_and_rust_lifetime(self):
         go = "func (s *Store) Save(ctx context.Context, item Item) error {\n\tif err != nil {\n\t\treturn err\n\t}\n\treturn nil\n}\n"
@@ -350,10 +350,10 @@ class CliTests(unittest.TestCase):
         self.assertIn("max-params", out)
         self.assertIn("baseline grew", out)
 
-    def test_files_the_base_lacks_are_being_adopted(self):
+    def test_a_baseline_the_base_lacks_is_being_adopted(self):
         Path(".agent").mkdir()
         Path("base").mkdir()
-        Path(".agent/design-limits").write_text("max-complexity: 12\nexclude: scripts/agent/*\n")
+        Path(".agent/design-limits").write_text("max-complexity: 8\nexclude: scripts/agent/*\n")
         Path(".agent/design-baseline").write_text("params\ta.py\tf\t6\n")
         Path("a.py").write_text("def f(a, b, c, d, e, g):\n    return a\n\nf(1, 2, 3, 4, 5, 6)\n")
         self.assertEqual(self.run_gate(["complexity", "--stdin", "--base-dir", "base"], ["a.py"]), (0, ""))
@@ -399,6 +399,122 @@ class RubricLedgerTests(unittest.TestCase):
 
     def test_rule_is_frozen(self):
         self.assertIn("rule", review_ledger.FROZEN)
+
+
+
+def ladder_js(name="slop", extra=""):
+    body = "".join(f"  if (a === {i}) {{ return {i}; }}\n" for i in range(12))
+    return f"export function {name}(a) {{\n{extra}{body}  return 0;\n}}\n"
+
+
+class RoundOneTests(unittest.TestCase):
+    def complexity_of(self, src, suffix=".js"):
+        return [(f.name, f.complexity) for f in design_functions.brace_functions(src, suffix)]
+
+    def test_q1_1_s1_3_regex_literals_do_not_hide_a_function(self):
+        for extra in ("  const open = /\\{/;\n", "  const parts = String(a).split(/}/);\n", "  const s = a.replace(/`/g, '');\n"):
+            self.assertEqual(self.complexity_of(ladder_js(extra=extra)), [("slop", 13)], extra)
+
+    def test_q1_1_jsx_apostrophe_does_not_hide_a_function(self):
+        src = "export function Cart(props) {\n  return (\n    <p>We'll email {props.items.map((i) => (\n      <b>{i}</b>\n    ))}</p>\n  );\n}\n"
+        self.assertEqual([(f.name, f.lines) for f in design_functions.brace_functions(src, ".jsx")], [("Cart", 7)])
+
+    def test_s1_3_go_raw_string_backslash_is_not_an_escape(self):
+        src = "package a\n\nvar dir = `C:\\`\n\nfunc big(a int) int {\n" + "".join(f"\tif a == {i} {{\n\t\treturn {i}\n\t}}\n" for i in range(12)) + "\treturn 0\n}\n"
+        self.assertEqual(self.complexity_of(src, ".go"), [("big", 13)])
+
+    def test_s1_3_unbalanced_braces_fail_closed(self):
+        problems = design_functions.function_problems("a.js", "function f() {\n  if (a) {\n", LIMITS)
+        self.assertEqual([p.check for p in problems], ["parse"])
+
+    def test_q1_3_go_header_with_init_counts_nesting(self):
+        src = "package a\n\nfunc deep(xs []int) {\n\tfor i := 0; i < len(xs); i++ {\n\t\tif v, ok := m[i]; ok {\n\t\t\tuse(v)\n\t\t}\n\t}\n}\n"
+        self.assertEqual(design_functions.brace_functions(src, ".go")[0].nesting, 2)
+
+    def test_q1_4_s1_4_same_named_methods_get_their_own_keys(self):
+        src = "class A {\n  render() { return 1; }\n}\nclass B {\n  render() { return 2; }\n}\n"
+        self.assertEqual([f.name for f in design_functions.brace_functions(src, ".ts")], ["A.render", "B.render"])
+
+    def test_q1_4_repeated_names_in_a_file_are_numbered(self):
+        src = ladder_js("f") + ladder_js("f")
+        symbols = [p.symbol for p in design_functions.function_problems("a.js", src, LIMITS)]
+        self.assertEqual(symbols, ["f", "f#2"])
+
+    def test_q1_10_deep_python_expression_is_a_parse_problem_not_a_crash(self):
+        src = "X = " + " + ".join(['"a"'] * 3000) + "\n"
+        problems = design_functions.function_problems("big.py", src, LIMITS)
+        self.assertTrue(all(p.check == "parse" for p in problems))
+
+    def test_s1_6_adversarial_files_finish_fast(self):
+        import time
+        start = time.monotonic()
+        design_functions.function_problems("a.js", "[].map(" + "a" * 200000 + " => { return 1; });\n", LIMITS)
+        design_deps.boundary_problems({"a.js": "import " * 100000}, [])
+        self.assertLess(time.monotonic() - start, 5)
+
+    def test_q1_2_framework_entry_points_are_not_dead(self):
+        limits = design_limits.parse_limits("")
+        files = {
+            "api.py": "@router.get('/items')\nasync def list_items():\n    return []\n",
+            "app/page.tsx": "export default function HomePage() {\n  return null;\n}\n",
+            "app/api/items/route.ts": "export async function GET(request) {\n  return null;\n}\n",
+            "srv.go": "package srv\n\nfunc (h *Handler) ServeHTTP(w W, r R) {}\n",
+        }
+        self.assertEqual(design_dead.dead_problems(files, limits), [])
+
+    def test_q1_5_s1_5_paid_down_debt_must_lower_its_line(self):
+        baseline = design_limits.parse_baseline("complexity\tsrc/a.py\tparse\t30\n")
+        problem = design_limits.Problem("complexity", "src/a.py", 3, "parse", 12, 10, "m")
+        left, stale = design_limits.apply_baseline([problem], baseline, {"complexity"})
+        self.assertEqual(left, [])
+        self.assertEqual(len(stale), 1)
+        self.assertIn("lower it to 12", stale[0])
+
+    def test_q1_6_new_limits_file_compared_with_the_defaults(self):
+        defaults = design_limits.parse_limits("")
+        self.assertEqual(design_limits.loosened(design_limits.parse_limits((SCRIPTS.parent.parent / ".agent/design-limits").read_text()), defaults), [])
+        self.assertTrue(design_limits.loosened(design_limits.parse_limits("max-complexity: 999\n"), defaults))
+
+    def test_q1_8_ts_js_suffix_and_alias_and_python_src_layout_resolve(self):
+        rules = design_deps.parse_rules("src/domain/*\tsrc/infra/*\tno\n")
+        limits = design_limits.parse_limits("import-alias: @/=src/\n")
+        files = {
+            "src/domain/order.ts": "import { a } from '@/infra/store';\nimport { b } from './db.js';\n",
+            "src/domain/db.ts": "import { o } from './order.js';\n",
+            "src/infra/store.ts": "export const a = 1;\n",
+            "src/shop/domain/order.py": "from shop.infra.db import conn\n",
+            "src/shop/infra/db.py": "conn = 1\n",
+        }
+        rules.append(design_deps.parse_rules("src/shop/domain/*\tsrc/shop/infra/*\tno\n")[0])
+        problems = design_deps.boundary_problems(files, rules, limits.aliases)
+        found = sorted((p.check, p.file) for p in problems)
+        self.assertEqual(found, [("boundary", "src/domain/order.ts"), ("boundary", "src/shop/domain/order.py"), ("cycle", "src/domain/db.ts")])
+
+    def test_q1_9_type_only_imports_are_not_cycles(self):
+        files = {
+            "app/models.py": "from app.services import audit\n",
+            "app/services.py": "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from app.models import User\n",
+            "a.ts": "import type { B } from './b';\n",
+            "b.ts": "import { a } from './a';\n",
+        }
+        self.assertEqual(by_check(design_deps.boundary_problems(files, []), "cycle"), [])
+
+
+class RoundOneCliTests(CliTests):
+    def test_q1_7_s1_1_nested_build_and_vendor_folders_are_measured(self):
+        os.makedirs("src/lib/build")
+        Path("src/lib/build/handler.py").write_text("def f(a, b, c, d, e, g):\n    return a\n")
+        code, out = self.run_gate(["complexity", "--stdin"], ["src/lib/build/handler.py"])
+        self.assertEqual(code, 1)
+        self.assertIn("src/lib/build/handler.py:1", out)
+
+    def test_s1_2_non_utf8_source_is_measured_and_oversize_fails(self):
+        Path("latin.py").write_bytes(b"TAG = '\xff'\n\ndef f(a, b, c, d, e, g):\n    return a\n")
+        Path("huge.py").write_text("X = '" + "a" * (1024 * 1024 + 10) + "'\n")
+        code, out = self.run_gate(["complexity", "--stdin"], ["latin.py", "huge.py"])
+        self.assertEqual(code, 1)
+        self.assertIn("latin.py:3: f has 6 parameters", out)
+        self.assertIn("huge.py:1:", out)
 
 
 if __name__ == "__main__":
