@@ -1,5 +1,5 @@
 {
- "seq": 42,
+ "seq": 60,
  "reviews": [
   {
    "reviewer": "quality",
@@ -51,11 +51,12 @@
    "id": "Q1-1",
    "reviewer": "quality",
    "round": 1,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 21,
+   "closed_seq": 43,
    "attempts": 2,
-   "reopened_seq": 42
+   "reopened_seq": 42,
+   "check": "tests/test_design_gate.py::test_q3_3_s3_3_tsx_generics_are_not_tags"
   },
   {
    "rating": "High",
@@ -260,11 +261,12 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 24,
+   "closed_seq": 44,
    "attempts": 2,
-   "reopened_seq": 42
+   "reopened_seq": 42,
+   "check": "tests/test_design_gate.py::test_s3_1_strings_spanning_lines_keep_comment_markers_inside"
   },
   {
    "rating": "Medium",
@@ -348,11 +350,12 @@
    "id": "Q2-2",
    "reviewer": "quality",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 27,
+   "closed_seq": 45,
    "attempts": 1,
-   "reopened_seq": 42
+   "reopened_seq": 42,
+   "check": "tests/test_design_gate.py::test_s3_4_new_alias_that_overlaps_or_is_relative_is_looser"
   },
   {
    "rating": "Medium",
@@ -366,11 +369,12 @@
    "id": "Q2-3",
    "reviewer": "quality",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 28,
+   "closed_seq": 46,
    "attempts": 1,
-   "reopened_seq": 41
+   "reopened_seq": 41,
+   "check": "tests/test_design_gate.py::test_q3_4_repeated_callbacks_match_the_baseline_by_count"
   },
   {
    "rating": "Medium",
@@ -537,11 +541,12 @@
    "id": "S2-6",
    "reviewer": "security",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 38,
+   "closed_seq": 47,
    "attempts": 1,
-   "reopened_seq": 42
+   "reopened_seq": 42,
+   "check": "tests/test_design_gate.py::test_s3_4_new_alias_that_overlaps_or_is_relative_is_looser"
   },
   {
    "rating": "Medium",
@@ -572,11 +577,12 @@
    "id": "S2-8",
    "reviewer": "security",
    "round": 2,
-   "status": "open",
+   "status": "fixed",
    "mechanism": "test",
-   "closed_seq": 40,
+   "closed_seq": 48,
    "attempts": 1,
-   "reopened_seq": 42
+   "reopened_seq": 42,
+   "check": "tests/test_design_gate.py::test_s3_5_deep_nesting_stays_linear"
   },
   {
    "rating": "High",
@@ -590,7 +596,10 @@
    "id": "Q3-1",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q3_1_go_if_with_call_after_a_statement_is_control",
+   "closed_seq": 49
   },
   {
    "rating": "High",
@@ -604,7 +613,10 @@
    "id": "Q3-2",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q3_2_scala_def_with_equals_body",
+   "closed_seq": 50
   },
   {
    "rating": "Medium",
@@ -618,7 +630,10 @@
    "id": "Q3-3",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q3_3_s3_3_tsx_generics_are_not_tags",
+   "closed_seq": 51
   },
   {
    "rating": "Medium",
@@ -632,7 +647,10 @@
    "id": "Q3-4",
    "reviewer": "quality",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q3_4_repeated_callbacks_match_the_baseline_by_count",
+   "closed_seq": 52
   },
   {
    "rating": "High",
@@ -646,7 +664,10 @@
    "id": "S3-1",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_s3_1_strings_spanning_lines_keep_comment_markers_inside",
+   "closed_seq": 53
   },
   {
    "rating": "High",
@@ -660,7 +681,10 @@
    "id": "S3-2",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_s3_2_regex_after_an_if_header",
+   "closed_seq": 54
   },
   {
    "rating": "High",
@@ -674,7 +698,10 @@
    "id": "S3-3",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_q3_3_s3_3_tsx_generics_are_not_tags",
+   "closed_seq": 55
   },
   {
    "rating": "High",
@@ -688,7 +715,10 @@
    "id": "S3-4",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_s3_4_new_alias_that_overlaps_or_is_relative_is_looser",
+   "closed_seq": 56
   },
   {
    "rating": "Medium",
@@ -702,7 +732,10 @@
    "id": "S3-5",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_s3_5_deep_nesting_stays_linear",
+   "closed_seq": 57
   },
   {
    "rating": "Medium",
@@ -716,7 +749,10 @@
    "id": "S3-6",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_s3_5_deep_nesting_stays_linear",
+   "closed_seq": 58
   },
   {
    "rating": "Medium",
@@ -730,7 +766,10 @@
    "id": "S3-7",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_s3_7_vue_script_blocks_are_measured",
+   "closed_seq": 59
   },
   {
    "rating": "Low",
@@ -744,7 +783,10 @@
    "id": "S3-8",
    "reviewer": "security",
    "round": 3,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_design_gate.py::test_s3_8_control_characters_never_reach_a_symbol",
+   "closed_seq": 60
   }
  ]
 }
