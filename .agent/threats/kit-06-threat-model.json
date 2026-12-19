@@ -1,0 +1,30 @@
+{
+  "ticket": "KIT-06",
+  "summary": "Two new gate checks: a threat model per ticket committed before code, and an authorization matrix that tests every changed route and shared guard against every role and tenant.",
+  "assets": [
+    "the gate's ready verdict, which a human trusts before merging",
+    "tenant isolation and role rules in projects that install the kit",
+    "the per-project security profile that defines public, cross-tenant and denied cells"
+  ],
+  "actors": ["builder agent", "reviewer agent", "attacker with push access", "other-tenant"],
+  "surfaces": [
+    "templates/agent-env/scripts/agent/threat_model.py",
+    "templates/agent-env/scripts/agent/auth_matrix.py",
+    "templates/agent-env/scripts/agent/security_profile.py",
+    "templates/agent-env/scripts/agent/agent_flow.py",
+    "templates/agent-env/scripts/agent/review_ledger.py",
+    "templates/agent-env/.agent/security-profile.json"
+  ],
+  "threats": [
+    {"id": "T1", "kind": "tampering", "who": "builder agent", "what": "Edits the security profile to mark a route public or cross-tenant so its denied cells pass.", "mitigation": "The profile is a protected path; agent branches cannot change it.", "test": "tests/test_agent_flow.py::test_security_profile_is_protected"},
+    {"id": "T2", "kind": "spoofing", "who": "builder agent", "what": "Commits or leaves an old matrix results file so the check passes without running the tests on this commit.", "mitigation": "run deletes the old file first and every row must carry the current HEAD.", "test": "tests/test_auth_matrix.py::test_rows_from_another_commit_fail"},
+    {"id": "T3", "kind": "elevation", "who": "builder agent", "what": "Writes expect allow for another tenant's request so a leak reads as the intended result.", "mitigation": "Another tenant must be denied unless the profile lists the route as cross-tenant.", "test": "tests/test_auth_matrix.py::test_other_tenant_allow_fails"},
+    {"id": "T4", "kind": "elevation", "who": "builder agent", "what": "Lets an AI agent role make a sensitive write and records it as expected.", "mitigation": "Profile deny rules force expect deny for those role, method and path cells.", "test": "tests/test_auth_matrix.py::test_deny_rule_forces_deny"},
+    {"id": "T5", "kind": "repudiation", "who": "builder agent", "what": "Writes the threat model after the code to fit what was built.", "mitigation": "The threat file must exist at the first commit that changes code.", "test": "tests/test_threat_model.py::test_threat_file_added_after_code_fails"},
+    {"id": "T6", "kind": "denial-of-service", "who": "attacker with push access", "what": "Feeds a huge threat file or results file to stall the check.", "mitigation": "Byte, row and string caps before parsing.", "test": "tests/test_auth_matrix.py::test_oversized_results_fail"},
+    {"id": "T7", "kind": "info-disclosure", "who": "attacker with push access", "what": "Points a threat's test reference outside the repo to read files on the runner.", "mitigation": "Test paths must be relative and resolve inside the repo.", "test": "tests/test_threat_model.py::test_test_path_outside_repo_fails"},
+    {"id": "T8", "kind": "abuse", "who": "builder agent", "what": "Adds a route without auth tests and the check passes because no row mentions it.", "mitigation": "Every route, role and tenant cell must have a row.", "test": "tests/test_auth_matrix.py::test_missing_cell_fails"},
+    {"id": "T9", "kind": "elevation", "who": "builder agent", "what": "Changes a shared guard and tests only one route.", "mitigation": "A changed guard file puts every route in scope.", "test": "tests/test_auth_matrix.py::test_guard_change_scopes_every_route"},
+    {"id": "T10", "kind": "tampering", "who": "other-tenant", "what": "A request for another tenant's record is not in the matrix because the tenant axis was skipped.", "mitigation": "With a tenant key set, every cell exists for own and other tenant.", "test": "tests/test_auth_matrix.py::test_single_tenant_has_no_other_cells"}
+  ]
+}
