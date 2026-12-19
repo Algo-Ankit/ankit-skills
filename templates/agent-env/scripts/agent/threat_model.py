@@ -1,0 +1,199 @@
+#!/usr/bin/env python3
+"""Checks the ticket's threat model: .agent/threats/<branch>.json, committed before any code.
+
+usage: threat_model.py check [--base REF] [--branch NAME] [--root DIR]
+Passes when the branch changes only exempt paths (docs, the kit's own files).
+Otherwise the file must exist at the first commit that changes code, name every
+role in .agent/security-profile.json and the other tenant as actors, cover every
+changed sensitive, route or guard file in its surfaces, and back each threat with
+a test that exists in the repo or an accepted risk with a reason. See
+.agent/checklists/threat-model.md for the format. Standard library only.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import security_profile as sp
+
+MAX_BYTES = 64_000
+MAX_THREATS = 100
+MAX_TEST_BYTES = 2_000_000
+KINDS = ("spoofing", "tampering", "repudiation", "info-disclosure", "denial-of-service", "elevation", "abuse")
+TICKET = re.compile(r"^[A-Za-z][A-Za-z0-9]*-\d+[A-Za-z]?$")
+THREAT_ID = re.compile(r"^T\d{1,3}$")
+OTHER_TENANT = "other-tenant"
+SENSITIVE_FILE = ".agent/sensitive-paths"
+TEXT_FIELDS = ("what", "mitigation")
+
+
+def threat_path(branch: str) -> str:
+    return f".agent/threats/{sp.safe_branch(branch)}.json"
+
+
+def text(value: object, field: str, problems: list[str]) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > sp.MAX_TEXT:
+        problems.append(f"{field} must be a non-empty string up to {sp.MAX_TEXT} characters")
+        return ""
+    return value
+
+
+def strings(value: object, field: str, problems: list[str]) -> list[str]:
+    if not isinstance(value, list) or not value or len(value) > sp.MAX_LIST:
+        problems.append(f"{field} must be a list of 1 to {sp.MAX_LIST} strings")
+        return []
+    return [text(v, f"each {field} entry", problems) for v in value]
+
+
+def test_problems(root: Path, tid: str, ref: str) -> list[str]:
+    rel, sep, name = ref.partition("::")
+    target = sp.inside(root, rel)
+    if not sep or not name.strip():
+        return [f"{tid}: test must be 'path::test name'"]
+    if target is None:
+        return [f"{tid}: test path {rel} must stay inside the repo"]
+    if not target.is_file():
+        return [f"{tid}: test file {rel} does not exist"]
+    if name not in sp.read_capped(target, MAX_TEST_BYTES):
+        return [f"{tid}: test '{name}' is not in {rel}"]
+    return []
+
+
+def threat_problems(root: Path, items: object, actors: list[str]) -> list[str]:
+    if not isinstance(items, list) or not items or len(items) > MAX_THREATS:
+        return [f"threats must be a list of 1 to {MAX_THREATS} items"]
+    problems: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if not isinstance(item, dict):
+            problems.append("each threat must be an object")
+            continue
+        tid = item.get("id") if isinstance(item.get("id"), str) and THREAT_ID.match(item.get("id")) else "?"
+        if tid == "?":
+            problems.append("each threat needs an id like T1")
+        elif tid in seen:
+            problems.append(f"{tid}: duplicate threat id")
+        seen.add(tid)
+        if item.get("kind") not in KINDS:
+            problems.append(f"{tid}: kind {item.get('kind')!r} is not one of {', '.join(KINDS)}")
+        if item.get("who") not in actors:
+            problems.append(f"{tid}: who {item.get('who')!r} is not in actors")
+        for field in TEXT_FIELDS:
+            text(item.get(field), f"{tid} {field}", problems)
+        has_test, has_accepted = "test" in item, "accepted" in item
+        if has_test == has_accepted:
+            problems.append(f"{tid}: give exactly one of test or accepted")
+        elif has_test:
+            problems += test_problems(root, tid, text(item["test"], f"{tid} test", problems))
+        else:
+            text(item["accepted"], f"{tid} accepted reason", problems)
+    return problems
+
+
+def coverage_problems(root: Path, doc: dict, changed: list[str], profile: dict, tenant: str | None) -> list[str]:
+    surfaces = [s for s in doc.get("surfaces", []) if isinstance(s, str)]
+    problems = [f"surface {s!r} names nothing: list the files or folders it covers" for s in surfaces if not s.strip("*/")]
+    globs = profile["route_files"] + profile["guard_files"] + read_sensitive(root)
+    named = [s for s in surfaces if s.strip("*/")]
+    problems += [f"{p} is a sensitive, route or guard file outside the threat model's surfaces"
+                 for p in changed if sp.matches(p, globs) and not sp.matches(p, named)]
+    actors = doc.get("actors", []) if isinstance(doc.get("actors"), list) else []
+    needed = profile["roles"] + ([OTHER_TENANT] if tenant else [])
+    problems += [f"actors must include {role!r}" for role in needed if role not in actors]
+    threats = doc.get("threats") if isinstance(doc.get("threats"), list) else []
+    if tenant and not any(isinstance(t, dict) and t.get("who") == OTHER_TENANT for t in threats):
+        problems.append(f"tenant key {tenant} is set: add at least one threat where who is {OTHER_TENANT}")
+    return problems
+
+
+def read_sensitive(root: Path) -> list[str]:
+    path = root / SENSITIVE_FILE
+    if not path.is_file():
+        return []
+    return [s.strip() for s in sp.read_capped(path, MAX_BYTES).splitlines() if s.strip() and not s.startswith("#")]
+
+
+def order_problems(root: Path, base: str, rel: str, exempt: list[str]) -> list[str]:
+    start = sp.merge_base(root, base)
+    for commit in sp.git(root, "rev-list", "--reverse", "--no-merges", f"{start}..HEAD").split():
+        files = sp.git(root, "diff-tree", "-z", "--no-commit-id", "--name-only", "-r", "--no-renames", commit).split("\0")
+        if any(f and not sp.matches(f, exempt) for f in files):
+            if rel not in sp.git(root, "ls-tree", "-z", "--name-only", commit, "--", rel).split("\0"):
+                return [f"{rel} must be committed before any code: commit {commit[:12]} changes code without it"]
+            return []
+    return []
+
+
+def load_doc(path: Path) -> tuple[dict | None, list[str]]:
+    try:
+        doc = json.loads(sp.read_capped(path, MAX_BYTES))
+    except json.JSONDecodeError as error:
+        return None, [f"{path.name} is not valid JSON: {error.msg} at line {error.lineno}"]
+    except ValueError as error:
+        return None, [str(error)]
+    return (doc, []) if isinstance(doc, dict) else (None, [f"{path.name} must be a JSON object"])
+
+
+def check(root: Path, base: str | None, branch: str | None) -> list[str]:
+    root = root.resolve()
+    try:
+        profile = sp.load_profile(root)
+        base = sp.resolve_base(root, base)
+        code = [p for p in sp.changed_paths(root, base) if not sp.matches(p, profile["exempt"])]
+        if not code:
+            return []
+        tenant, name = sp.tenant_key(root), sp.branch_name(root, branch)
+    except ValueError as error:
+        return [str(error)]
+    rel = threat_path(name)
+    if not (root / rel).is_file():
+        return [f"no threat model: write {rel} (format in .agent/checklists/threat-model.md) and commit it before any code"]
+    doc, problems = load_doc(root / rel)
+    if doc is None:
+        return problems
+    ticket = text(doc.get("ticket"), "ticket", problems)
+    if ticket and not TICKET.match(ticket):
+        problems.append(f"ticket {ticket!r} must look like INV-12")
+    elif ticket and not name.rsplit("/", 1)[-1].lower().startswith(ticket.lower() + "-") and name.rsplit("/", 1)[-1].lower() != ticket.lower():
+        problems.append(f"branch {name} does not start with ticket {ticket}")
+    text(doc.get("summary"), "summary", problems)
+    strings(doc.get("assets"), "assets", problems)
+    actors = strings(doc.get("actors"), "actors", problems)
+    if "surfaces" in doc:
+        strings(doc.get("surfaces"), "surfaces", problems)
+    problems += threat_problems(root, doc.get("threats"), actors)
+    problems += coverage_problems(root, doc, code, profile, tenant)
+    try:
+        problems += order_problems(root, base, rel, profile["exempt"])
+    except ValueError as error:
+        problems.append(str(error))
+    return problems
+
+
+def accepted(doc: dict) -> list[str]:
+    return [f"{t['id']}: {t['accepted']}" for t in doc.get("threats", []) if isinstance(t, dict) and "accepted" in t]
+
+
+def main(argv: list[str]) -> int:
+    if not argv or argv[0] != "check":
+        print(__doc__.strip().splitlines()[2], file=sys.stderr)
+        return 2
+    try:
+        root = Path(sp.option(argv, "--root") or ".")
+        problems = check(root, sp.option(argv, "--base"), sp.option(argv, "--branch"))
+    except ValueError as error:
+        problems = [str(error)]
+    for problem in problems:
+        print(f"threat-model: {problem}")
+    if not problems:
+        print("threat-model: ok")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

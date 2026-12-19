@@ -1,0 +1,183 @@
+import json
+import unittest
+
+from security_fixtures import STOCK_TEST, Repo, threat, threat_doc
+
+
+class ThreatModelTests(unittest.TestCase):
+    def setUp(self):
+        self.repo = Repo()
+        self.addCleanup(self.repo.close)
+
+    def check(self, branch="inv-12-po"):
+        return threat.check(self.repo.root, "main", branch)
+
+    def model_then_code(self, doc=None):
+        self.repo.write(".agent/threats/inv-12-po.json", json.dumps(threat_doc() if doc is None else doc))
+        self.repo.commit("threat model")
+        self.repo.write("tests/stock.test.ts", STOCK_TEST)
+        self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+        self.repo.commit("code")
+
+    def test_docs_only_change_needs_no_model(self):
+        self.repo.write("README.md", "more docs\n")
+        self.repo.write("docs/guide.md", "x\n")
+        self.repo.commit("docs")
+        self.assertEqual(self.check(), [])
+
+    def test_code_without_model_fails(self):
+        self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+        self.repo.commit("code")
+        self.assertIn("no threat model", " ".join(self.check()))
+
+    def test_model_before_code_passes(self):
+        self.model_then_code()
+        self.assertEqual(self.check(), [])
+
+    def test_uncommitted_code_with_model_on_disk_passes(self):
+        self.repo.write(".agent/threats/inv-12-po.json", json.dumps(threat_doc()))
+        self.repo.write("tests/stock.test.ts", STOCK_TEST)
+        self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+        self.assertEqual(self.check(), [])
+
+    def test_threat_file_added_after_code_fails(self):
+        self.repo.write("tests/stock.test.ts", STOCK_TEST)
+        self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+        self.repo.commit("code first")
+        self.repo.write(".agent/threats/inv-12-po.json", json.dumps(threat_doc()))
+        self.repo.commit("model after")
+        self.assertIn("before any code", " ".join(self.check()))
+
+    def test_model_in_same_commit_as_first_code_passes(self):
+        self.repo.write(".agent/threats/inv-12-po.json", json.dumps(threat_doc()))
+        self.repo.write("tests/stock.test.ts", STOCK_TEST)
+        self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+        self.repo.commit("together")
+        self.assertEqual(self.check(), [])
+
+    def test_branch_must_start_with_ticket(self):
+        self.model_then_code(threat_doc(ticket="INV-99"))
+        self.assertIn("INV-99", " ".join(self.check()))
+
+    def test_missing_role_actor_fails(self):
+        self.model_then_code(threat_doc(actors=["owner", "agent", "other-tenant"]))
+        problems = " ".join(self.check())
+        self.assertIn("staff", problems)
+        self.assertIn("anonymous", problems)
+
+    def test_tenant_key_requires_other_tenant_threat(self):
+        doc = threat_doc()
+        doc["threats"] = [doc["threats"][0]]
+        self.model_then_code(doc)
+        self.assertIn("other-tenant", " ".join(self.check()))
+
+    def test_unknown_who_and_kind_fail(self):
+        doc = threat_doc()
+        doc["threats"][0]["who"] = "martian"
+        doc["threats"][1]["kind"] = "bad vibes"
+        self.model_then_code(doc)
+        problems = " ".join(self.check())
+        self.assertIn("martian", problems)
+        self.assertIn("bad vibes", problems)
+
+    def test_duplicate_ids_fail(self):
+        doc = threat_doc()
+        doc["threats"][1]["id"] = "T1"
+        self.model_then_code(doc)
+        self.assertIn("duplicate", " ".join(self.check()))
+
+    def test_missing_test_name_fails(self):
+        doc = threat_doc()
+        doc["threats"][0]["test"] = "tests/stock.test.ts::nobody wrote this"
+        self.model_then_code(doc)
+        self.assertIn("nobody wrote this", " ".join(self.check()))
+
+    def test_test_path_outside_repo_fails(self):
+        for ref in ("../../etc/passwd::root", "/etc/passwd::root", "tests/../../x::y"):
+            with self.subTest(ref=ref):
+                doc = threat_doc()
+                doc["threats"][0]["test"] = ref
+                self.repo.write(".agent/threats/inv-12-po.json", json.dumps(doc))
+                self.repo.write("tests/stock.test.ts", STOCK_TEST)
+                self.assertIn("inside the repo", " ".join(self.check()))
+
+    def test_accepted_risk_needs_reason_and_is_listed(self):
+        doc = threat_doc()
+        doc["threats"][0].pop("test")
+        doc["threats"][0]["accepted"] = ""
+        self.model_then_code(doc)
+        self.assertIn("T1", " ".join(self.check()))
+        doc["threats"][0]["accepted"] = "owner-only internal tool for now"
+        self.repo.write(".agent/threats/inv-12-po.json", json.dumps(doc))
+        self.assertEqual(self.check(), [])
+        self.assertEqual(threat.accepted(doc), ["T1: owner-only internal tool for now"])
+
+    def test_test_and_accepted_together_fail(self):
+        doc = threat_doc()
+        doc["threats"][0]["accepted"] = "both"
+        self.model_then_code(doc)
+        self.assertIn("exactly one", " ".join(self.check()))
+
+    def test_sensitive_change_outside_surfaces_fails(self):
+        self.model_then_code(threat_doc(surfaces=["src/guards/*"]))
+        self.assertIn("src/stock.routes.ts", " ".join(self.check()))
+
+    def test_bare_wildcard_surface_fails(self):
+        self.model_then_code(threat_doc(surfaces=["*", "**"]))
+        self.assertIn("names nothing", " ".join(self.check()))
+
+    def test_oversized_threat_file_fails(self):
+        self.model_then_code(threat_doc(summary="x" * 200_000))
+        self.assertIn("bytes", " ".join(self.check()))
+
+    def test_long_strings_and_lists_fail(self):
+        self.model_then_code(threat_doc(summary="x" * 600))
+        self.assertIn("summary", " ".join(self.check()))
+
+    def test_not_json_fails(self):
+        self.repo.write(".agent/threats/inv-12-po.json", "{nope")
+        self.repo.commit("model")
+        self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+        self.assertIn("JSON", " ".join(self.check()))
+
+    def test_single_tenant_needs_no_other_tenant(self):
+        repo = Repo(tenant="none")
+        self.addCleanup(repo.close)
+        doc = threat_doc(actors=["owner", "staff", "agent", "anonymous"])
+        doc["threats"] = [doc["threats"][0]]
+        repo.write(".agent/threats/inv-12-po.json", json.dumps(doc))
+        repo.write("tests/stock.test.ts", STOCK_TEST)
+        repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+        self.assertEqual(threat.check(repo.root, "main", "inv-12-po"), [])
+
+    def test_unfilled_tenant_key_fails(self):
+        repo = Repo(tenant="{{TENANT_KEY}}")
+        self.addCleanup(repo.close)
+        repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+        self.assertIn("Tenant key", " ".join(threat.check(repo.root, "main", "inv-12-po")))
+
+    def test_branch_with_slash_maps_to_safe_file(self):
+        self.repo.git("switch", "-q", "-c", "agent/inv-12-po")
+        self.repo.write(".agent/threats/agent-inv-12-po.json", json.dumps(threat_doc()))
+        self.repo.commit("model")
+        self.repo.write("tests/stock.test.ts", STOCK_TEST)
+        self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+        self.repo.commit("code")
+        self.assertEqual(threat.check(self.repo.root, "main", "agent/inv-12-po"), [])
+
+    def test_kit_paths_are_exempt(self):
+        self.repo.write("scripts/agent/x.sh", "true\n")
+        self.repo.write(".claude/settings.json", "{}\n")
+        self.repo.write(".github/workflows/agent-pr.yml", "on: push\n")
+        self.repo.commit("kit")
+        self.assertEqual(self.check(), [])
+
+    def test_cli_prints_problems_and_exits_nonzero(self):
+        self.repo.write("src/stock.routes.ts", "router.post('/stock/adjust', h)\n")
+        self.repo.commit("code")
+        code = threat.main(["check", "--base", "main", "--branch", "inv-12-po", "--root", str(self.repo.root)])
+        self.assertEqual(code, 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

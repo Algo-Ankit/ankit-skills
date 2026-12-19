@@ -42,8 +42,9 @@ Below, `G=python3 scripts/agent/review_gate.py` and `export AGENT_FINDINGS="$(ba
 0. Pick the builder model: `rg -l <ticket terms> | $G route` (the files the ticket will touch). Use what it prints; again at fix time with `git diff --name-only origin/<default>...HEAD | $G route`.
 1. Branch off the default branch: `<ticket-id-lowercase>-<short-slug>`.
 2. Write the acceptance criteria and edge cases first: empty and maximum input, duplicate or retried request, two writers at once, another tenant's id, an unauthorised user, an AI agent attempting a sensitive write.
-3. If behaviour, money or a sensitive write is unclear, ask before building. With no one there, pick the safest choice and ask in the PR.
-4. Failing tests first, then the code. No new comments.
+3. Threat model before code: write `.agent/threats/<branch>.json` as `.agent/checklists/threat-model.md` shows (who could abuse this, what they want, the test that stops it), commit it, and turn each threat into a failing test. Route or guard changes also need the auth matrix there: every route, role and tenant.
+4. If behaviour, money or a sensitive write is unclear, ask before building. With no one there, pick the safest choice and ask in the PR.
+5. Failing tests first, then the code. No new comments.
 
 ## Self-review loop, before the PR
 Scripts decide, not you.
