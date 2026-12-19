@@ -165,6 +165,10 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(gate.missing_required(["lint-staged"], ["lint"]), [])
         self.assertEqual(gate.missing_required(["unlinted"], ["lint"]), ["lint"])
 
+    def test_one_step_cannot_stand_in_for_many(self):
+        name = "lint-types-boundaries-tests-secrets-deps-audit-dead-code-complexity"
+        self.assertEqual(gate.missing_required([name], ["lint", "tests", "deps-audit"]), ["lint", "tests", "deps-audit"])
+
     def test_open_medium_needs_changes_open_low_does_not(self):
         ledger = ledger_with(review("quality", findings=[finding(rating="Medium")]), review("security"))
         self.assertEqual(self.decide(ledger)[0], "changes")

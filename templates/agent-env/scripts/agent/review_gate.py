@@ -45,8 +45,10 @@ def checks_steps(checks: str) -> tuple[list[str], list[str], dict[str, str]]:
 
 
 def missing_required(names: list[str], required: list[str] | tuple[str, ...]) -> list[str]:
-    padded = [f"-{n}-" for n in names]
-    return [r for r in required if not any(f"-{r}-" in p for p in padded)]
+    def covers(name: str, req: str) -> bool:
+        tokens, want = name.split("-"), req.split("-")
+        return any(tokens[i:i + len(want)] == want for i in range(len(tokens))) and len(tokens) - len(want) <= 1
+    return [r for r in required if not any(covers(n, r) for n in names)]
 
 
 def no_op_required(root: Path, required) -> list[str]:
