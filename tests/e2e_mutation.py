@@ -104,7 +104,7 @@ def main():
         root = repo(tmp, PROFILE.replace("time-budget: 60", "time-budget: 1"))
         commit(root, {"src/money/__init__.py": "", "src/money/fee.py": "def fee(paise):\n    return paise * 2 // 100 + 0\n",
                       "tests/test_fee.py": "import unittest\nfrom src.money.fee import fee\n\nclass T(unittest.TestCase):\n    def test_fee(self):\n        self.assertEqual(fee(10000), 200)\n"})
-        expect(gate(root), 1, "did not run within time-budget", "a budget cut fails")
+        expect(gate(root), 2, "time-budget ran out", "a budget cut fails")
         passed += 1
 
         root = repo(tmp)
