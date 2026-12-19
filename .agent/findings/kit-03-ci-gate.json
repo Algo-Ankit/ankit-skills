@@ -1,5 +1,5 @@
 {
- "seq": 2,
+ "seq": 20,
  "reviews": [
   {
    "reviewer": "quality",
@@ -12,6 +12,18 @@
    "round": 1,
    "head": "56f562e11c549d3c4f066829d9a522ea4df5518a",
    "seq": 2
+  },
+  {
+   "reviewer": "quality",
+   "round": 2,
+   "head": "0038db70662d386012f88d55ff5943bef6cd9163",
+   "seq": 19
+  },
+  {
+   "reviewer": "security",
+   "round": 2,
+   "head": "0038db70662d386012f88d55ff5943bef6cd9163",
+   "seq": 20
   }
  ],
  "findings": [
@@ -27,7 +39,10 @@
    "id": "Q1-1",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 3
   },
   {
    "rating": "High",
@@ -41,7 +56,10 @@
    "id": "Q1-2",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 4
   },
   {
    "rating": "Medium",
@@ -55,7 +73,11 @@
    "id": "Q1-3",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "open",
+   "mechanism": "test",
+   "closed_seq": 14,
+   "attempts": 1,
+   "reopened_seq": 19
   },
   {
    "rating": "Medium",
@@ -69,7 +91,10 @@
    "id": "Q1-4",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 5
   },
   {
    "rating": "Medium",
@@ -83,7 +108,10 @@
    "id": "Q1-5",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "prose",
+   "reason": "agent-gate.yml listens to pull_request_target edited; a workflow trigger only runs on GitHub, actionlint checks the file",
+   "closed_seq": 17
   },
   {
    "rating": "Medium",
@@ -97,7 +125,10 @@
    "id": "Q1-6",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 6
   },
   {
    "rating": "Medium",
@@ -111,7 +142,10 @@
    "id": "Q1-7",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "test",
+   "check": "tests/test_review_ledger.py::test_older_security_findings_without_kind_still_go_to_the_large_builder",
+   "closed_seq": 16
   },
   {
    "rating": "Medium",
@@ -125,7 +159,10 @@
    "id": "Q1-8",
    "reviewer": "quality",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 7
   },
   {
    "rating": "Critical",
@@ -139,7 +176,10 @@
    "id": "S1-1",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 8
   },
   {
    "rating": "Critical",
@@ -153,7 +193,10 @@
    "id": "S1-2",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 9
   },
   {
    "rating": "High",
@@ -167,7 +210,11 @@
    "id": "S1-3",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "open",
+   "mechanism": "test",
+   "closed_seq": 15,
+   "attempts": 1,
+   "reopened_seq": 20
   },
   {
    "rating": "High",
@@ -181,7 +228,11 @@
    "id": "S1-4",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "open",
+   "mechanism": "check-step",
+   "closed_seq": 10,
+   "attempts": 1,
+   "reopened_seq": 20
   },
   {
    "rating": "High",
@@ -195,7 +246,10 @@
    "id": "S1-5",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 11
   },
   {
    "rating": "Medium",
@@ -209,7 +263,10 @@
    "id": "S1-6",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 12
   },
   {
    "rating": "Medium",
@@ -223,7 +280,10 @@
    "id": "S1-7",
    "reviewer": "security",
    "round": 1,
-   "status": "open"
+   "status": "fixed",
+   "mechanism": "check-step",
+   "check": ".agent/checks::e2e-gate",
+   "closed_seq": 13
   },
   {
    "rating": "Medium",
@@ -237,6 +297,149 @@
    "id": "S1-8",
    "reviewer": "security",
    "round": 1,
+   "status": "fixed",
+   "mechanism": "prose",
+   "reason": "agent-gate.yml posts the real verdict as the status for drafts too; only runs on GitHub, actionlint checks the file",
+   "closed_seq": 18
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 46,
+   "problem": "On a private repo the gate can never fetch the PR, so it posts no agent-gate status and the required check stays pending forever",
+   "evidence": "The checkout step sets persist-credentials: false, so no token is in .git/config; the next step runs 'git fetch -q origin \"$base_ref\" \"pull/$pr/head\"' with no credentials. Anonymous fetch works only on public repos; on a private repo it fails, set -euo pipefail ends the step before 'gh api -X POST .../statuses', and nothing is posted. Any other failure before ci-gate.sh (gh api pulls, jq) also leaves the previous status on that SHA, which can be an earlier success.",
+   "failing_test": "",
+   "fix": "templates/agent-env/.github/workflows/agent-gate.yml: keep persist-credentials: false and pass the token only to the fetch: git -c \"http.https://github.com/.extraheader=AUTHORIZATION: basic $(printf 'x-access-token:%s' \"$GH_TOKEN\" | base64 -w0)\" fetch -q origin \"$base_ref\" \"pull/$pr/head\". Right after head is known, add: post() { gh api -X POST \"repos/$REPO/statuses/$head\" -f state=\"$1\" -f context=agent-gate -f description=\"$2\" > /dev/null; }; post pending 'recomputing the review verdict'; trap 'post failure \"gate crashed; see the run log\"' ERR. Use post for the final status. Note the private-repo case in docs/agent-env/SETUP.md.",
+   "kind": "quality",
+   "id": "Q2-1",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 64,
+   "problem": "The checks conclusion is read from the newest check run named checks on the SHA, which can be a skipped run from a review event or another workflow's job",
+   "evidence": "agent-pr also runs on pull_request_review; its checks job is skipped there but still creates a 'checks' check run on the PR head SHA with conclusion skipped and the newest started_at. A later body edit (pull_request_target edited) then reads 'skipped', ci_checks writes '- FAIL: the checks job ended skipped', and a ready PR turns red until a new push. A repo whose existing CI has a job named checks gives the same mix-up, and a green job from that workflow can stand in for a red agent-pr checks job.",
+   "failing_test": "",
+   "fix": "templates/agent-env/.github/workflows/agent-gate.yml:64-65: look up the agent-pr run for the head instead: run_id=\"$(gh api \"repos/$REPO/actions/runs?head_sha=$head&event=pull_request&per_page=100\" --jq '[.workflow_runs[] | select(.path == \".github/workflows/agent-pr.yml\")] | sort_by(.created_at) | last | .id // empty')\"; conclusion=\"$( [ -n \"$run_id\" ] && gh api \"repos/$REPO/actions/runs/$run_id/jobs\" --jq '.jobs[] | select(.name == \"checks\") | (.conclusion // .status)' )\". Missing stays 'missing', so it still fails closed.",
+   "kind": "quality",
+   "id": "Q2-2",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/ci-gate.sh",
+   "line": 20,
+   "problem": "With AGENT_GATE_SKIP_NO_LEDGER=true, a PR that committed a ledger and later deleted it is waved through, so the deletion check never runs",
+   "evidence": "The no-ledger branch exits 0 ('not enforced') before the history loop that reports 'ledger was deleted'. A ship-ticket branch with an open Critical that deletes .agent/findings/<branch>.json in its last commit gets a green agent-gate on any repo that set the variable for human PRs, which agent-env-setup step 8 recommends when humans also open PRs.",
+   "failing_test": "",
+   "fix": "templates/agent-env/scripts/agent/ci-gate.sh:21: skip only when the ledger never existed on the branch: if [ \"${AGENT_GATE_SKIP_NO_LEDGER:-}\" = \"true\" ] && [ -z \"$(git rev-list -1 \"$merge_base..$head\" -- \"$ledger\")\" ]; then ... exit 0; fi (move the merge_base line above it, as it is). Add an e2e scenario: commit the ledger, delete it, run ci-gate.sh with AGENT_GATE_SKIP_NO_LEDGER=true, expect 1 and 'ledger was deleted'.",
+   "kind": "quality",
+   "id": "Q2-3",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/gate-head.sh",
+   "line": 14,
+   "problem": "A merge whose conflict resolution throws away the reviewed fix counts as clean, so reviews of code that is gone stay valid",
+   "evidence": "Reproduced: branch commit X changes f line 2 to FIX, main changes it to MAIN, merge main into the branch, resolve with 'git checkout --theirs f'. 'git show --cc --format= HEAD -- .' prints nothing (the result equals one parent), gate-head.sh prints X, so the reviews of X pass while f now holds MAIN and the fix is gone. 'git merge-tree --write-tree HEAD^1 HEAD^2' exits 1 on the same merge.",
+   "failing_test": "",
+   "fix": "templates/agent-env/scripts/agent/gate-head.sh:14: count a merge as clean only when its tree is exactly git's automatic result: replace the git show test with: auto=\"$(git merge-tree --write-tree \"$merge^1\" \"$merge^2\" 2>/dev/null)\" || auto=''; if [ \"$auto\" != \"$(git rev-parse \"$merge^{tree}\")\" ]; then code=\"$merge\"; break; fi. Add an e2e scenario for a conflicted merge resolved to main's side that expects 'not HEAD'.",
+   "kind": "quality",
+   "id": "Q2-4",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 25,
+   "problem": "The two triggers use different concurrency groups, so an older gate run can post its failure after the newer run posted success",
+   "evidence": "pull_request_target runs group on the PR number and workflow_run runs on the head SHA, so they never cancel each other. A pull_request_target 'edited' run that reads checks as in_progress, then posts after the workflow_run for the finished checks job has posted success, leaves a red agent-gate on a ready PR until the next event; the status API keeps the last write.",
+   "failing_test": "",
+   "fix": "templates/agent-env/.github/workflows/agent-gate.yml:25: key both triggers on the head SHA: group: agent-gate-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}, keep cancel-in-progress: true, so the newest run for a SHA is the one that posts.",
+   "kind": "quality",
+   "id": "Q2-5",
+   "reviewer": "quality",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Critical",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 69,
+   "problem": "agent-gate is a plain commit status, so anything with repo write can post it green; the gate's own red is overwritten by the last writer",
+   "evidence": "ship-ticket runs interactively with the user's gh login, so the owner agent can run `gh api -X POST repos/$REPO/statuses/$SHA -f state=success -f context=agent-gate` and branch protection sees success with no review. A PR that adds .github/workflows/x.yml (on: pull_request, permissions: statuses: write, `sleep 120` then the same POST) gets a red gate from the protected-path check, then a later green from its own workflow on the same SHA; the newest status per context wins. SETUP.md never got the S1-1 caveat that a check cannot be pinned to one workflow.",
+   "failing_test": "",
+   "fix": "agent-gate.yml: replace the statuses POST with a check run created by the job's GITHUB_TOKEN (personal tokens and OAuth logins cannot create check runs): permissions `checks: write` instead of `statuses: write`, and `gh api -X POST repos/$REPO/check-runs -f name=agent-gate -f head_sha=\"$head\" -f status=completed -f conclusion=\"$state\" -f 'output[title]'=\"$(head -1 \"$RUNNER_TEMP/verdict.txt\" | cut -c1-120)\" -f 'output[summary]'=\"$(head -c 60000 \"$RUNNER_TEMP/verdict.txt\")\"` (state is success or failure). skills/agent-env-setup/SKILL.md step 8 and docs/agent-env/SETUP.md: require the check `agent-gate` with expected source 'GitHub Actions', and add: 'a PR that changes .github/ can still fake any Actions check, so the gate marks it red but you must read the file list yourself; on an org, add a ruleset Require workflows to pass pointing at .github/workflows/agent-gate.yml on the default branch'. Update the header comment and README line 151 from status to check.",
+   "kind": "security",
+   "id": "S2-1",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 57,
+   "problem": "The PR author picks the base the protected-path diff and ledger history are measured from, and the green result lands on the SHA, which a second PR into the default branch shares",
+   "evidence": "base_ref comes from the PR (.base.ref) and ci-gate.sh diffs merge-base(origin/$base_ref, head)..head. The agent pushes branch `evil` with a .github/ or scripts/agent/ edit, then pushes its work on top and opens PR 1 into `evil`: the guard edit sits below the merge base, so the lane check and the other-ledgers check see nothing and agent-gate goes green on SHA X. PR 2 from the same head into main gets red, then an edit to PR 1's body (pull_request_target edited) reruns PR 1's gate and posts green on X again, which is what PR 2's required check reads.",
+   "failing_test": "",
+   "fix": "agent-gate.yml after reading pr.json: `default=\"${{ github.event.repository.default_branch }}\"`; if `[ \"$base_ref\" != \"$default\" ]`, post agent-gate failure with title 'agent-gate only passes PRs into $default' and exit 1. Always fetch and pass `origin/$default` (never the PR's base) as ci-gate.sh's BASE_REF. Add an e2e scenario in tests/e2e_gate.sh: a guard edit committed on a side branch, the PR branch built on it, ci-gate.sh run with that side branch as base must still be refused when run with main.",
+   "kind": "security",
+   "id": "S2-2",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/ci-gate.sh",
+   "line": 38,
+   "problem": "Append-only is checked over history the PR author writes, so force-pushing a fresh history drops findings and the human's corrections, and a hand-written ledger still passes (why S1-3 is reopened)",
+   "evidence": "`previous` starts as an empty ledger at the merge base and the loop walks merge_base..head. A force-push that recreates the branch in one commit whose ledger has two clean reviews and findings [] has a single ledger version compared against empty, so `history` prints nothing; an H-1 correction or open Critical committed earlier is gone from the walked history. S1-3's asked fix (fail when reviews are only self-reported unless vars.AGENT_TRUST_LEDGER is true, and check human findings against the base copy) was not applied; only the README wording changed.",
+   "failing_test": "",
+   "fix": "agent-gate.yml: before ci-gate.sh, `gh api \"repos/$REPO/issues/$pr/timeline\" --paginate --jq '[.[] | select(.event == \"head_ref_force_pushed\")] | length'` and pass it as env FORCE_PUSHES; ci-gate.sh: if it is not 0, problem 'the branch was force-pushed, so the ledger history cannot be trusted: a human must review' (ship-ticket never force-pushes). ci-gate.sh line 38: seed $previous with `git show \"$merge_base:$ledger\"` when that exists instead of the empty ledger. And unless env AGENT_TRUST_LEDGER (from vars.AGENT_TRUST_LEDGER) is 'true', add the line 'reviews are self-reported by the owner agent, not run by CI' to the verdict output and the check title so a green gate never reads as proof that reviews ran.",
+   "kind": "security",
+   "id": "S2-3",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/ci-gate.sh",
+   "line": 52,
+   "problem": "The extracted PR tree keeps its symlinks and the verdict follows them while GH_TOKEN, a write token, is in the same process environment",
+   "evidence": "git archive emits symlinks and tar -x recreates them; review_gate.py reads $tree/.agent/checks with read_capped (is_file and read_text follow links) in ci_checks and no_op_required, and their output is printed to the log and job summary even when the gate fails. A PR making .agent/checks a link to /proc/self/environ or a file under $RUNNER_TEMP makes the base code read runner data; GH_TOKEN with statuses: write is exported to that python process by the step env on line 33. Only the ledger itself is checked for mode 120000.",
+   "failing_test": "",
+   "fix": "ci-gate.sh after line 52: `find \"$tree\" -type l -print -delete | sed 's|^|- removed symlink from PR tree: |' >> \"$problems\"`. agent-gate.yml line 63: run it as `env -u GH_TOKEN bash scripts/agent/ci-gate.sh ...` so no token is visible to code parsing PR data. Add an e2e scenario where .agent/checks is a symlink and assert exit 1 and that the target's content is not in the output.",
+   "kind": "security",
+   "id": "S2-4",
+   "reviewer": "security",
+   "round": 2,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/ci-gate.sh",
+   "line": 21,
+   "problem": "With AGENT_GATE_SKIP_NO_LEDGER=true any PR without a ledger passes, agent branches and ticket PRs included, so deleting the ledger is a bypass again (why S1-4 is reopened)",
+   "evidence": "The skip at line 21 checks only the variable. SKILL.md step 8 tells repos where humans also open PRs to set it; then an agent PR on agent/inv-1, or a ship-ticket PR titled 'INV-1: ...', that never commits or deletes .agent/findings/<branch>.json exits 0 with 'not enforced'. S1-4's asked author check and Q1-2's ticket-title rule were not applied; ci-gate.sh is not given the title.",
+   "failing_test": "",
+   "fix": "agent-gate.yml: pass `PR_TITLE=\"$(jq -r .title \"$RUNNER_TEMP/pr.json\")\"` in the env of the ci-gate.sh call. ci-gate.sh line 21: skip only when `[ \"${AGENT_GATE_SKIP_NO_LEDGER:-}\" = \"true\" ] && [[ \"$branch\" != agent/* ]] && ! [[ \"${PR_TITLE:-}\" =~ ^[A-Za-z]+-[0-9]+ ]]`, and also fail with 'the ledger existed and was deleted' when `git cat-file -e \"$merge_base:$ledger\"` or any commit in merge_base..head had it. Add both cases to tests/e2e_gate.sh.",
+   "kind": "security",
+   "id": "S2-5",
+   "reviewer": "security",
+   "round": 2,
    "status": "open"
   }
  ]
