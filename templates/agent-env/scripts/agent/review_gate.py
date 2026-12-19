@@ -163,7 +163,7 @@ def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path
     if not has_proof(body):
         reasons.append("no proof in the PR body's Evidence section")
     if stuck:
-        return "blocked", reasons + [f"still open after {led.MAX_ROUNDS} rounds: keep the PR draft and ask the human"]
+        return "blocked", reasons + [f"all {led.MAX_ROUNDS} rounds used: keep the PR draft and ask the human"]
     return ("changes" if reasons else "ready"), reasons
 
 
