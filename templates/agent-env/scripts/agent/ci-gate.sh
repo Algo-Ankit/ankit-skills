@@ -87,7 +87,7 @@ AGENT_FINDINGS="$tree/$ledger" python3 -I "$kit/review_gate.py" verdict --head "
   --code-head "$(bash "$kit/gate-head.sh" "$head" "$ledger" "$base")" --checks-conclusion "$conclusion" \
   --body "$body" --root "$tree" --required "$root/.agent/required-checks" \
   --sensitive "$root/.agent/sensitive-paths" --changed "$work/paths/changed" --fix-changed "$work/paths/fix-changed" \
-  --acceptance "$tree/$acceptance" > "$work/verdict.txt" 2>&1 || status=$?
+  --acceptance "$tree/$acceptance" --base-app "$root/.agent/app" > "$work/verdict.txt" 2>&1 || status=$?
 
 {
   echo "This verdict is for PR head ${head:0:12} on base $(git rev-parse --short=12 "$base"); it expires when either moves."

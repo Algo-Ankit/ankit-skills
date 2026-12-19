@@ -79,10 +79,31 @@ class ProofTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertTrue(self.problems(bad))
 
+    def test_a_served_app_needs_a_clean_attack_pass(self):
+        app = "start: npm run start\nurl: http://127.0.0.1:3000\n"
+        self.assertTrue(any("attack has no proof" in p for p in pg.proof_problems(self.proof(), ACCEPTANCE, HEAD, self.logs, app)))
+        proof = self.proof()
+        log = self.logs / "attack.log"
+        log.write_text("FAIL GET /orders no credentials\n")
+        proof["scenarios"].append({"name": "attack", "command_sha256": sha(pg.ATTACK_COMMAND), "exit": 1,
+                                   "log": "attack.log", "log_sha256": sha(log.read_text())})
+        self.assertTrue(any("attack failed" in p for p in pg.proof_problems(proof, ACCEPTANCE, HEAD, self.logs, app)))
+        proof["scenarios"][-1]["exit"] = 0
+        self.assertEqual(pg.proof_problems(proof, ACCEPTANCE, HEAD, self.logs, app), [])
+        self.assertIn("attack", pg.passed_scenarios(proof, ACCEPTANCE, HEAD, self.logs, app))
+        self.assertEqual(pg.proof_problems(self.proof(), ACCEPTANCE, HEAD, self.logs, "# start: npm start\nsetup: npm ci\n"), [])
+
+    def test_attack_is_a_reserved_scenario_name(self):
+        with self.assertRaisesRegex(ValueError, "attack pass"):
+            pg.scenarios("attack: curl -fsS localhost:3000\n")
+
     def test_ci_proof_stands_for_the_checks_job_run(self):
         proof = pg.ci_proof(ACCEPTANCE, HEAD, passed=True)
         self.assertEqual(pg.proof_problems(proof, ACCEPTANCE, HEAD, None), [])
         self.assertIsNone(pg.ci_proof(ACCEPTANCE, HEAD, passed=False))
+        served = pg.ci_proof(ACCEPTANCE, HEAD, True, "start: npm start\n")
+        self.assertEqual(pg.proof_problems(served, ACCEPTANCE, HEAD, None, "start: npm start\n"), [])
+        self.assertTrue(pg.proof_problems(proof, ACCEPTANCE, HEAD, None, "start: npm start\n"))
 
 
 class HardeningTests(unittest.TestCase):
@@ -92,6 +113,13 @@ class HardeningTests(unittest.TestCase):
             with self.subTest(command=command):
                 with self.assertRaisesRegex(ValueError, "does nothing"):
                     pg.scenarios(f"smoke: {command}\n")
+
+    def test_the_attack_credential_value_alone_is_redacted(self):
+        for auth, value in (("X-Api-Key: k3yForLocalTest99", "k3yForLocalTest99"), ("Cookie: theme=dark; sid=s1d4LocalTest", "s1d4LocalTest")):
+            with self.subTest(auth=auth):
+                out = pg.redact(f"got key={value} from client", {"AGENT_ATTACK_AUTH": auth})
+                self.assertNotIn(value, out)
+                self.assertIn("from client", out)
 
     def test_redact_hides_common_secret_names_and_shapes(self):
         env = {"DATABASE_URL": "postgres://app:hunter2pass@db/prod", "STRIPE_KEY": "rk_live_51abcdefghijkl",

@@ -11,4 +11,5 @@ e2e-setup: bash tests/e2e_setup.sh
 e2e-gate: bash tests/e2e_gate.sh
 e2e-gate-attacks: bash tests/e2e_gate_attacks.sh
 e2e-verify-app: bash tests/e2e_verify_app.sh
+e2e-attack-pass: bash tests/e2e_attack_pass.sh
 acceptance: bash templates/agent-env/scripts/agent/verify-app.sh

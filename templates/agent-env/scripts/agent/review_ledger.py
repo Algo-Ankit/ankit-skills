@@ -21,7 +21,7 @@ DEFAULT_SENSITIVE = ("*auth*", "*login*", "*session*", "*token*", "*secret*", "*
                      "*invoice*", "*money*", "*wallet*", "*ledger*", "*checkout*", "*refund*", "*payout*", "*charge*",
                      "*currency*", "*stock*", "*inventory*", "*vendor*", "*purchase*", "*migration*", "*.sql", "*schema*",
                      "*[/_.-]order*", "order*", "*[/_.-]tax[/_.s-]*", "tax[/_.s-]*", "*[/_.-]cart[/_.s-]*", "cart[/_.s-]*", "*[/_.-]role[/_.s-]*", "role[/_.s-]*",
-                     "*[/_.-]pric*", "pric*")
+                     "*[/_.-]pric*", "pric*", ".agent/app", ".agent/routes*")
 SHA = re.compile(r"^[0-9a-f]{7,64}$")
 DEFAULT_REQUIRED = ("lint", "types", "boundaries", "tests", "secrets", "deps-audit", "dead-code", "complexity", "size", "no-new-comments", "acceptance")
 MAX_ROUNDS = 3

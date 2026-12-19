@@ -41,7 +41,7 @@ Below, `G=python3 scripts/agent/review_gate.py` and `export AGENT_FINDINGS="$(ba
 ## Build
 0. Pick the builder model: `rg -l <ticket terms> | $G route` (the files the ticket will touch). Use what it prints; again at fix time with `git diff --name-only origin/<default>...HEAD | $G route`.
 1. Branch off the default branch: `<ticket-id-lowercase>-<short-slug>`.
-2. Write the acceptance criteria and edge cases first: empty and maximum input, duplicate or retried request, two writers at once, another tenant's id, an unauthorised user, an AI agent attempting a sensitive write. Write each user-visible criterion as a runnable scenario, `name: command`, in `$(bash scripts/agent/acceptance-path.sh)`, run against the real app that `.agent/app` starts, and commit it before the code. Edge cases become tests.
+2. Write the acceptance criteria and edge cases first: empty and maximum input, duplicate or retried request, two writers at once, another tenant's id, an unauthorised user, an AI agent attempting a sensitive write. Write each user-visible criterion as a runnable scenario, `name: command`, in `$(bash scripts/agent/acceptance-path.sh)`, run against the real app that `.agent/app` starts, and commit it before the code. Edge cases become tests. For a served app, the routes the ticket touches must be in the list `routes` prints: the attack pass (`[proof: attack]`) runs on them.
 3. If behaviour, money or a sensitive write is unclear, ask before building. With no one there, pick the safest choice and ask in the PR.
 4. Failing tests first, then the code. No new comments.
 

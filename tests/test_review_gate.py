@@ -127,6 +127,21 @@ class VerdictTests(unittest.TestCase):
         self.assertEqual(body.count(gate.START), 1)
         self.assertEqual(gate.pg.evidence_problems(body, ["lint", "tests"], ["cart-total"]), [])
 
+    def test_dropping_start_from_a_served_base_still_needs_the_attack_pass(self):
+        served = "start: npm run start\nurl: http://127.0.0.1:3000\n"
+        kw = proof_kw(HEAD)
+        verdict, reasons = gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root, base_app=served, **kw)
+        self.assertEqual(verdict, "blocked")
+        self.assertFalse(any("rounds used" in r for r in reasons))
+        self.assertTrue(any("attack has no proof" in r for r in reasons))
+        self.assertTrue(any("stops serving the app" in r for r in reasons))
+        kw["proof"] = gate.pg.ci_proof(ACCEPT, HEAD, True, "")
+        verdict, reasons = gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root, base_app=served, **kw)
+        self.assertNotEqual(verdict, "ready")
+        (self.root / ".agent/app").write_text(served)
+        kw["proof"] = gate.pg.ci_proof(ACCEPT, HEAD, True, served)
+        self.assertEqual(gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root, base_app=served, **kw)[0], "ready")
+
     def test_proof_must_come_from_the_code_head(self):
         verdict, reasons = gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root, **proof_kw("b" * 40))
         self.assertEqual(verdict, "hold")
