@@ -1,5 +1,5 @@
 {
- "seq": 25,
+ "seq": 27,
  "reviews": [
   {
    "reviewer": "quality",
@@ -24,6 +24,18 @@
    "round": 2,
    "head": "7433af0e9520c514ab7b10bf321de75fa3d1c6f5",
    "seq": 13
+  },
+  {
+   "reviewer": "quality",
+   "round": 3,
+   "head": "746d7044e7fa64cfde5ca672b44698e59c10e4b3",
+   "seq": 26
+  },
+  {
+   "reviewer": "security",
+   "round": 3,
+   "head": "746d7044e7fa64cfde5ca672b44698e59c10e4b3",
+   "seq": 27
   }
  ],
  "findings": [
@@ -263,10 +275,11 @@
    "id": "S2-1",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_auth_matrix.py::test_route_declared_outside_route_files_fails",
-   "closed_seq": 20
+   "closed_seq": 20,
+   "attempts": 1,
+   "reopened_seq": 27
   },
   {
    "rating": "Medium",
@@ -331,10 +344,11 @@
    "id": "S2-5",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_threat_model.py::test_merged_side_branch_code_without_model_fails",
-   "closed_seq": 24
+   "closed_seq": 24,
+   "attempts": 1,
+   "reopened_seq": 27
   },
   {
    "rating": "Medium",
@@ -348,10 +362,179 @@
    "id": "S2-6",
    "reviewer": "security",
    "round": 2,
-   "status": "fixed",
+   "status": "open",
    "mechanism": "test",
-   "check": "tests/test_auth_matrix.py::test_duplicate_route_declaration_fails",
-   "closed_seq": 25
+   "closed_seq": 25,
+   "attempts": 1,
+   "reopened_seq": 27
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/auth_matrix.py",
+   "line": 92,
+   "problem": "Duplicate-route check compares route strings across every route file without mount prefixes, so any project with two Express-style routers (router.get('/') in each) fails the auth matrix on every branch, even a docs-only one, and no profile setting fixes it",
+   "evidence": "Template profile with api true; base adds src/users.routes.js and src/products.routes.js, each 'router.get('/', list)\\nrouter.get('/:id', one)'. Branch changes only README.md: scope raises 'GET /:id is declared twice, in src/products.routes.js and src/users.routes.js: one route, one handler'. Branch changing only src/util.js: same error for GET /. Mounted routers (app.use('/users', users), app.use('/products', products)) are the normal Express, Fastify-plugin and FastAPI APIRouter layout, so the shipped check blocks honest projects permanently.",
+   "failing_test": "",
+   "fix": "auth_matrix.py:86-93: do not fail on the same string in different route files; key cells by (file, route) or let the profile map each route file to its mount prefix (e.g. route_files entries 'src/users.routes.js -> /users') and only fail on a duplicate within one file or after prefixes are applied. Keep S2-6's exemption scoping by applying public_routes/cross_tenant_routes only to the file that declares them. Regression test: two route files both declaring GET / and GET /:id pass on a README-only branch.",
+   "kind": "quality",
+   "id": "Q3-1",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/auth_matrix.py",
+   "line": 80,
+   "problem": "The stray-route scan reads every changed non-route file with the 1 MB route-file cap and lets the size error abort scope, so a branch that updates package-lock.json or adds an image over 1 MB fails the auth matrix",
+   "evidence": "Template profile, api true; branch adds package-lock.json of 1,200,009 bytes and nothing else: scope raises 'package-lock.json is 1200009 bytes, over the 1000000 bytes limit'. Lockfiles of mid-size Node projects routinely pass 1 MB, and any dependency bump changes them.",
+   "failing_test": "",
+   "fix": "auth_matrix.py:75-83: skip files over the cap (and non-text files) in stray_routes instead of raising, or scan only source extensions the hint can apply to; keep the hard cap for route_files. Regression test: a changed 1.2 MB package-lock.json and a 1.2 MB PNG leave the auth matrix result unchanged.",
+   "kind": "quality",
+   "id": "Q3-2",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/security_profile.py",
+   "line": 28,
+   "problem": "The default route_hint fires on ordinary non-route calls in any changed file, so honest server and helper code fails the auth matrix until a human edits the profile",
+   "evidence": "Template profile, api true, each branch changes one file: src/app.js with express-generator's 'res.locals.error = req.app.get('env') === 'development' ? err : {}' -> 'src/app.js declares routes outside route_files'; src/server.js 'const port = app.get('port')' -> same; src/sync.py 'name = r.get('name')' -> same; src/nav.ts 'const page = routes.get(key)' -> same. None of these declares a route.",
+   "failing_test": "",
+   "fix": "security_profile.py:28 and auth_matrix.py:75: for the stray scan in non-route files, require a path literal ('/...' first argument) or a decorator form (@x.get( / @x.route() instead of a fixed name list; keep the name-keyed hint only inside route_files where S2-2 needs non-literal paths caught. Regression test: the four lines above in changed non-route files pass; app.post('/stock/wipe', h) in src/app.ts still fails.",
+   "kind": "quality",
+   "id": "Q3-3",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/security_profile.py",
+   "line": 28,
+   "problem": "The fixed router-name list misses common route declarations outside route_files, so they still leave the matrix silently (S2-1 holds only for the listed names)",
+   "evidence": "Template profile, api true, branch adds one file each: src/views.py '@bp.post('/stock/wipe')' (Flask blueprint) -> scope [] ; src/views.py '@stock_bp.route('/stock/wipe', methods=['POST'])' -> []; src/index.ts 'const stock = new Hono()\\nstock.post('/wipe', h)' -> []; src/app/api/stock/route.ts 'export async function POST(req)' (Next.js) -> []. verify then reports no routes in scope and passes. Control: '@router.post('/stock/wipe')' in src/main.py fails as intended.",
+   "failing_test": "",
+   "fix": "Same change as the previous finding: match any identifier calling an HTTP verb or route with a '/' path literal, any decorator @<name>.<verb|route>(, and exported GET|POST|PUT|PATCH|DELETE functions in route.ts/js files. Regression test: the four declarations above fail with 'declares routes outside route_files'.",
+   "kind": "quality",
+   "id": "Q3-4",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/threat_model.py",
+   "line": 158,
+   "problem": "The every-commit order check tests old commits against today's profile roles, so when a human adds a role on main, every open branch that merges main fails permanently and only a history rewrite (force-push) clears it",
+   "evidence": "Fixture repo: branch commits a complete model, then code, then tests. On main a human adds role 'manager' to .agent/security-profile.json. Branch merges main and commits the model with 'manager' in actors. threat_model.check prints '.agent/threats/inv-12-po.json must be committed before any code: commit ae9c21a824d3 changes code while the threat model there is still incomplete'. The same happens when a tenant key is first set on main.",
+   "failing_test": "",
+   "fix": "threat_model.py:147-159: compute needed roles per commit from that commit's own .agent/security-profile.json and .agent/project.md (git show commit:path), not from HEAD's; current coverage_problems already enforces today's roles on the current model. Regression test: role added on main after the branch's first code commit, branch merges main and updates its model, check passes.",
+   "kind": "quality",
+   "id": "Q3-5",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/threat_model.py",
+   "line": 33,
+   "problem": "Comment stripping in declares() ignores strings, so real test declarations are deleted and the threat is refused with 'no test named'",
+   "evidence": "declares(source, name) returns False for: \"const ROUTES = ['/stock/*']\\nit('agent cannot adjust stock', async () => {})\\n/** helper */\" (BLOCK_COMMENT runs from the '/*' inside the glob string to the JSDoc '*/'); \"it('PO #12 other store is denied', ...)\" and \"it('agent -- cannot adjust', ...)\" (LINE_COMMENT cuts at ' #' and ' --' inside the string); \"#[test] fn agent_cannot_adjust() {}\" (the line starts with '#'). Route globs like '/stock/*' are normal in auth test files.",
+   "failing_test": "",
+   "fix": "threat_model.py:33-34 and 61: match the test call or declaration first, then reject only when the match start lies inside a comment span found by a scanner that skips quoted strings; or drop block-comment stripping and test only that the line's text before the match has no comment opener outside quotes. Regression test: the four sources above declare their names; it('x') inside /* */ and after // still do not.",
+   "kind": "quality",
+   "id": "Q3-6",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Low",
+   "file": "templates/agent-env/scripts/agent/threat_model.py",
+   "line": 67,
+   "problem": "Common real test ids the checklist says work are refused: pytest parametrized node ids, Kotlin backtick test names, and e2e or Cypress files under the default test_files",
+   "evidence": "declares('@pytest.mark.parametrize(...)\\ndef test_agent_denied(role):', 'test_agent_denied[agent]') -> False (id copied from pytest -v); declares('@Test fun `agent cannot adjust stock`() {}', 'agent cannot adjust stock') -> False (only passes with the backticks in the ref); sp.matches on DEFAULT_TEST_FILES is False for e2e/stock.e2e.ts, cypress/e2e/stock.cy.ts, playwright/stock.e2e-spec.ts and src/Store.UnitTests/StockTests.cs.",
+   "failing_test": "",
+   "fix": "threat_model.py:67: strip a trailing [params] from the last node-id segment; TEST_DECL: allow an optional backtick around the name for fun; security_profile.py:25: add '*.e2e.*', '*.e2e-spec.*', '*.cy.*', 'e2e/*', '*/e2e/*', '*Tests/*'. Regression test for each.",
+   "kind": "quality",
+   "id": "Q3-7",
+   "reviewer": "quality",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/auth_matrix.py",
+   "line": 76,
+   "problem": "The stray-route scan skips every file matching test_files, and the default test_files globs (*/test_*, */spec/*, */test/*, */tests/*) cover ordinary server source, so a real route in src/test_mode.js or src/api/spec/stock.js skips both gates (S2-1 reopened)",
+   "evidence": "Shipped template profile with api true, base has src/routes.js. Branch commits a model (surfaces ['src/app.js']), then src/test_mode.js = \"router.post('/stores/:id/stock', saveStock)\" and src/app.js = \"app.use(require('./test_mode'))\". threat_model.py check -> 'threat-model: ok'; auth_matrix.py verify -> 'auth-matrix: ok (no routes in scope)'. Same for src/api/spec/stock.js. Control: the same line in src/inventory.js fails with 'declares routes outside route_files'. /tmp/kit06-s3/e2e.py case C, attack.py C and C2.",
+   "failing_test": "tests/test_auth_matrix.py::route in a test-named server file fails (new: src/test_mode.js with router.post('/stock/wipe', h), scope must raise)",
+   "fix": "auth_matrix.py:76: drop test_files from the stray-scan skip list (a test file that really builds a router goes in not_route_files, which the human owns), or narrow DEFAULT_TEST_FILES in security_profile.py:25 to test-only shapes (*.test.*, *.spec.*, *_test.*, test_*.py, tests/*, test/*, __tests__/*) so src/test_*.js and */spec/* are not skipped.",
+   "kind": "security",
+   "id": "S3-1",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/auth_matrix.py",
+   "line": 68,
+   "problem": "A hint hit is excused whenever it starts inside any route_pattern match, and the template pattern's path group [^'\"`]* runs across newlines, so a comment with an unclosed quote swallows the next lines and hides a real route from both the matrix and the hint",
+   "evidence": "Template profile; changed src/routes.js = \"router.get('/health', health)\\nrouter.get('/stores/:id/stock', listStock)\\n// router.get('/v1 is gone\\nrouter.post(STOCK_PATH, saveStock)\\n// don't bring it back\\n\". scope -> ['GET /health', 'GET /stores/:id/stock', \"GET /v1 is gone\\nrouter.post(STOCK_PATH, saveStock)\\n// don\"]: no error and no POST cell, so the agent-deny rule on the stock write is never applied. Control without the comment lines: 'src/routes.js:3 looks like a route that route_pattern ... misses'. /tmp/kit06-s3/attack.py case D.",
+   "failing_test": "tests/test_auth_matrix.py::test_route_like_line_the_pattern_misses_fails (add the comment-with-apostrophe case)",
+   "fix": "auth_matrix.py:59-73: match route_pattern and route_hint line by line (or reject a pattern hit whose matched text contains a newline), and only excuse a hint hit that starts at the same offset as the pattern hit's method call; also change the template route_pattern path group to [^'\"`\\n]*.",
+   "kind": "security",
+   "id": "S3-2",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/auth_matrix.py",
+   "line": 91,
+   "problem": "The duplicate check only compares across files: a second GET /health under a tenant mount in the same file collapses into the public route's cell, so anonymous and other-tenant allow is accepted for tenant data (S2-6 reopened)",
+   "evidence": "Template profile (public_routes ['GET /health']). Changed src/routes.js adds \"app.use('/stores/:id', storeRouter)\\nstoreRouter.get('/health', listStock)\". Rows: GET /health allow for every role and both tenants, GET /stores/:id/stock honest. threat_model.py check -> ok; auth_matrix.py verify -> 'auth-matrix: ok (routes: 2, roles: 4, tenants: 2, cells: 16)'. Control with the shadow in src/store.routes.js: 'GET /health is declared twice'. /tmp/kit06-s3/e2e.py case E.",
+   "failing_test": "tests/test_auth_matrix.py::test_duplicate_route_declaration_fails (add the same-file case)",
+   "fix": "auth_matrix.py:59-66 and 86-94: count declarations instead of collecting a set, and fail when one route string is declared more than once anywhere, same file included; or let public_routes and cross_tenant_routes entries name their file and receiver so only that declaration gets the exemption.",
+   "kind": "security",
+   "id": "S3-3",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Low",
+   "file": "templates/agent-env/scripts/agent/security_profile.py",
+   "line": 28,
+   "problem": "The default route_hint only knows a fixed list of receiver names, so a route on any other router variable (v1, inventory, stockRoutes, routerV1, express.Router().post) in a non-route file, or with a non-literal path in a route file, leaves both gates silently; documented as 'a router-like name' and closable by the human setting route_hint",
+   "evidence": "Template profile. Non-route src/inventory.js = \"const v1 = express.Router()\\nv1.post('/stores/:id/stock', saveStock)\" plus src/app.js require: threat_model.py check -> ok, auth_matrix.py verify -> 'ok (no routes in scope)' (router.post in the same file is caught). Route file src/routes.js with \"v1.post(STOCK_PATH, saveStock)\": scope ['GET /health', 'GET /stores/:id/stock'], no error (router.post(STOCK_PATH, ...) is caught). /tmp/kit06-s3/attack.py cases A and B.",
+   "failing_test": "tests/test_auth_matrix.py::test_route_with_non_literal_path_fails (add a v1 receiver)",
+   "fix": "security_profile.py:28: inside route files, key the hint on the verb call alone (\\.\\s*(?:verbs)\\s*\\() since a route file has few false positives; outside route files keep the receiver list but add a 'route_receivers' note to the threat-model checklist telling the human to list the project's router variables.",
+   "kind": "security",
+   "id": "S3-4",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
+  },
+  {
+   "rating": "Low",
+   "file": "templates/agent-env/scripts/agent/threat_model.py",
+   "line": 158,
+   "problem": "Each code commit's model gets only shape checks, not coverage or test checks, so a model whose surfaces miss the changed route file and whose test does not exist passes 'complete at every code commit' when fixed after the code (S2-5 partly not done)",
+   "evidence": "Fixture repo: commit 1 model with surfaces ['README.md'] and T1 test 'nope.txt::zz'; commit 2 adds router.delete('/stock/:id', h) to src/stock.routes.ts; commit 3 replaces the model with the real one and adds tests. threat_model.py check -> 'threat-model: ok'. /tmp/kit06-s3/order.py.",
+   "failing_test": "tests/test_threat_model.py::model whose surfaces miss the code at that commit fails (new)",
+   "fix": "threat_model.py:147-159: at each code commit also run coverage_problems on the files changed from start to that commit (read the sensitive list and the files at that commit with git show), and refuse a test ref whose file does not exist in that commit's tree.",
+   "kind": "security",
+   "id": "S3-5",
+   "reviewer": "security",
+   "round": 3,
+   "status": "open"
   }
  ]
 }
