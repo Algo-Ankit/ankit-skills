@@ -1,0 +1,405 @@
+import io
+import os
+import sys
+import tempfile
+import textwrap
+import unittest
+from pathlib import Path
+from unittest import mock
+
+SCRIPTS = Path(__file__).resolve().parent.parent / "templates/agent-env/scripts/agent"
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(SCRIPTS))
+
+import design_dead
+import design_deps
+import design_dupes
+import design_functions
+import design_gate
+import design_limits
+import review_ledger
+
+LIMITS = design_limits.parse_limits("")
+
+
+def by_check(problems, check):
+    return [p for p in problems if p.check == check]
+
+
+class LimitsTests(unittest.TestCase):
+    def test_defaults(self):
+        self.assertEqual(LIMITS.function_lines, 60)
+        self.assertEqual(LIMITS.complexity, 10)
+        self.assertEqual(LIMITS.params, 5)
+        self.assertEqual(LIMITS.nesting, 4)
+        self.assertEqual(LIMITS.duplicate_lines, 8)
+
+    def test_override_and_lists(self):
+        limits = design_limits.parse_limits("# note\nmax-complexity: 7\nexclude: gen/*, *.min.js\n")
+        self.assertEqual(limits.complexity, 7)
+        self.assertEqual(limits.exclude, ("gen/*", "*.min.js"))
+
+    def test_unknown_key_refused(self):
+        with self.assertRaises(ValueError):
+            design_limits.parse_limits("max-complexty: 7\n")
+
+    def test_bad_number_refused(self):
+        for bad in ("max-complexity: ten\n", "max-complexity: 0\n", "max-complexity: -3\n"):
+            with self.assertRaises(ValueError):
+                design_limits.parse_limits(bad)
+
+    def test_looser_than_base(self):
+        base = design_limits.parse_limits("max-complexity: 8\nexclude: gen/*\n")
+        same = design_limits.parse_limits("max-complexity: 8\nexclude: gen/*\n")
+        looser = design_limits.parse_limits("max-complexity: 12\nexclude: gen/*, src/*\n")
+        stricter = design_limits.parse_limits("max-complexity: 6\n")
+        self.assertEqual(design_limits.loosened(same, base), [])
+        self.assertEqual(design_limits.loosened(stricter, base), [])
+        self.assertEqual(len(design_limits.loosened(looser, base)), 2)
+
+
+class PythonFunctionTests(unittest.TestCase):
+    def test_complexity_counts_branches_and_bool_ops(self):
+        src = textwrap.dedent("""
+            def f(a, b):
+                if a and b:
+                    return 1
+                elif a or b:
+                    return 2
+                for x in range(3):
+                    while x:
+                        x -= 1
+                try:
+                    pass
+                except ValueError:
+                    pass
+                return [y for y in a if y] if a else None
+        """)
+        fn = design_functions.python_functions(src)[0]
+        self.assertEqual(fn.complexity, 11)
+        self.assertEqual(fn.params, 2)
+
+    def test_nested_function_measured_alone(self):
+        src = "def outer():\n    def inner(x):\n        if x:\n            return 1\n    return inner\n"
+        found = {f.name: f for f in design_functions.python_functions(src)}
+        self.assertEqual(found["outer"].complexity, 1)
+        self.assertEqual(found["outer.inner"].complexity, 2)
+
+    def test_self_not_a_param_and_method_named(self):
+        src = "class A:\n    def m(self, a, b, *rest, key=1, **kw):\n        return a\n"
+        fn = design_functions.python_functions(src)[0]
+        self.assertEqual(fn.name, "A.m")
+        self.assertEqual(fn.params, 5)
+
+    def test_nesting_treats_elif_as_same_level(self):
+        src = textwrap.dedent("""
+            def f(a):
+                if a == 1:
+                    pass
+                elif a == 2:
+                    pass
+                elif a == 3:
+                    for x in a:
+                        with x:
+                            pass
+        """)
+        self.assertEqual(design_functions.python_functions(src)[0].nesting, 3)
+
+    def test_problems_carry_file_line_and_fix(self):
+        body = "".join(f"    x{i} = {i}\n" for i in range(70))
+        problems = design_functions.function_problems("src/big.py", "def big():\n" + body, LIMITS)
+        self.assertEqual(len(problems), 1)
+        self.assertEqual(problems[0].check, "function-lines")
+        self.assertTrue(design_limits.render(problems[0]).startswith("src/big.py:1: big has 71 lines, limit 60."))
+
+    def test_syntax_error_is_a_problem(self):
+        problems = design_functions.function_problems("bad.py", "def (:\n", LIMITS)
+        self.assertEqual([p.check for p in problems], ["parse"])
+
+
+class BraceFunctionTests(unittest.TestCase):
+    def test_js_function_complexity_and_params(self):
+        src = textwrap.dedent("""
+            function pay(order, user, card) {
+              if (order.total > 0 && user.ok) {
+                return card ?? fallback;
+              }
+              for (const line of order.lines) {
+                switch (line.kind) {
+                  case 'a': break;
+                  case 'b': break;
+                }
+              }
+              return order.ok ? 1 : 0;
+            }
+        """)
+        fn = design_functions.brace_functions(src, ".js")[0]
+        self.assertEqual((fn.name, fn.params, fn.line, fn.lines), ("pay", 3, 2, 12))
+        self.assertEqual(fn.complexity, 8)
+        self.assertEqual(fn.nesting, 2)
+
+    def test_control_blocks_and_literals_are_not_functions(self):
+        src = "if (a) {\n  x();\n} else if (b) {\n  y();\n}\nconst o = { a: 1 };\nwhile (c) { z(); }\n"
+        self.assertEqual(design_functions.brace_functions(src, ".ts"), [])
+
+    def test_strings_and_comments_hide_braces_and_keywords(self):
+        src = "function f() {\n  const s = 'if { ( && ||';\n  // if (x) { y }\n  /* while { */\n  return `${a} {`;\n}\n"
+        fn = design_functions.brace_functions(src, ".ts")[0]
+        self.assertEqual((fn.complexity, fn.lines), (1, 6))
+
+    def test_arrow_method_and_callback(self):
+        src = textwrap.dedent("""
+            const load = async (id: string): Promise<void> => {
+              items.forEach((x) => {
+                if (x) { use(x); }
+              });
+            };
+            class Shop {
+              async total(a: number, b: number): Promise<number> {
+                return a + b;
+              }
+            }
+        """)
+        names = [f.name for f in design_functions.brace_functions(src, ".ts")]
+        self.assertEqual(names, ["load", "<anonymous#1>", "total"])
+
+    def test_go_receiver_and_rust_lifetime(self):
+        go = "func (s *Store) Save(ctx context.Context, item Item) error {\n\tif err != nil {\n\t\treturn err\n\t}\n\treturn nil\n}\n"
+        fn = design_functions.brace_functions(go, ".go")[0]
+        self.assertEqual((fn.name, fn.params, fn.complexity), ("Save", 2, 2))
+        rust = "fn pick<'a>(x: &'a str, y: &'a str) -> &'a str {\n    if x.len() > y.len() { x } else { y }\n}\n"
+        fn = design_functions.brace_functions(rust, ".rs")[0]
+        self.assertEqual((fn.name, fn.params, fn.complexity), ("pick", 2, 2))
+
+    def test_jsx_braces_do_not_add_nesting(self):
+        src = "function List({ items }) {\n  return <ul>{items.map((i) => <li>{i}</li>)}</ul>;\n}\n"
+        self.assertEqual(design_functions.brace_functions(src, ".jsx")[0].nesting, 0)
+
+
+class DuplicationTests(unittest.TestCase):
+    BLOCK = "".join(f"total_{i} = price * qty + {i}\n" for i in range(8))
+
+    def test_eight_shared_lines_flagged_with_both_places(self):
+        files = {"a.py": "def a():\n" + self.BLOCK, "b.py": "x = 1\n\n" + self.BLOCK.replace(" = ", "  =  ")}
+        problems = design_dupes.duplicate_problems(files, LIMITS)
+        self.assertEqual(len(problems), 1)
+        self.assertEqual((problems[0].file, problems[0].line), ("b.py", 3))
+        self.assertIn("a.py:2", problems[0].message)
+
+    def test_seven_lines_not_flagged(self):
+        seven = "".join(self.BLOCK.splitlines(True)[:7])
+        self.assertEqual(design_dupes.duplicate_problems({"a.py": seven, "b.py": seven}, LIMITS), [])
+
+    def test_longer_run_reported_once(self):
+        block = "".join(f"step_{i}(value, {i})\n" for i in range(14))
+        problems = design_dupes.duplicate_problems({"a.ts": block, "b.ts": block}, LIMITS)
+        self.assertEqual(len(problems), 1)
+        self.assertEqual(problems[0].value, 14)
+
+    def test_blank_punctuation_import_and_comment_lines_ignored(self):
+        noise = "import os\n}\n)\n\n# note\n// note\n" * 3
+        self.assertEqual(design_dupes.duplicate_problems({"a.js": noise, "b.js": noise}, LIMITS), [])
+
+    def test_repeating_lines_in_one_file_do_not_match_themselves(self):
+        self.assertEqual(design_dupes.duplicate_problems({"a.py": "x += 1\n" * 12}, LIMITS), [])
+
+
+class BoundaryTests(unittest.TestCase):
+    RULES = design_deps.parse_rules("src/domain/*\tsrc/infra/*\tDomain code takes infra through an interface.\n")
+
+    def test_python_and_ts_imports_crossing_a_rule(self):
+        files = {
+            "src/domain/order.py": "from src.infra.db import conn\n",
+            "src/infra/db.py": "conn = 1\n",
+            "src/domain/cart.ts": "import { q } from '../infra/sql';\n",
+            "src/infra/sql.ts": "export const q = 1;\n",
+            "src/app/main.ts": "import { q } from '../infra/sql';\n",
+        }
+        problems = design_deps.boundary_problems(files, self.RULES)
+        self.assertEqual(sorted((p.file, p.line) for p in problems), [("src/domain/cart.ts", 1), ("src/domain/order.py", 1)])
+        self.assertIn("src/infra/sql.ts", next(p.message for p in problems if p.file.endswith("cart.ts")))
+
+    def test_package_specifier_rule(self):
+        rules = design_deps.parse_rules("src/domain/*\taxios\tNo HTTP in the domain.\n")
+        problems = design_deps.boundary_problems({"src/domain/a.ts": "const x = require('axios');\n"}, rules)
+        self.assertEqual(len(problems), 1)
+
+    def test_cycle_found_and_acyclic_clean(self):
+        cyclic = {"a.py": "import b\n", "b.py": "from . import a\n"}
+        problems = by_check(design_deps.boundary_problems(cyclic, []), "cycle")
+        self.assertEqual(len(problems), 1)
+        self.assertEqual(problems[0].symbol, "a.py -> b.py")
+        self.assertEqual(design_deps.boundary_problems({"a.py": "import b\n", "b.py": "x = 1\n"}, []), [])
+
+    def test_go_import_block_parsed(self):
+        rules = design_deps.parse_rules("internal/domain/*\t*/infra/*\tNo infra in domain.\n")
+        src = 'package d\n\nimport (\n\t"fmt"\n\t"example.com/app/infra/db"\n)\n'
+        self.assertEqual(len(design_deps.boundary_problems({"internal/domain/a.go": src}, rules)), 1)
+
+    def test_bad_rule_line_refused(self):
+        with self.assertRaises(ValueError):
+            design_deps.parse_rules("only-two\tfields\n")
+
+
+class DeadCodeTests(unittest.TestCase):
+    def test_unused_python_function_flagged_used_one_not(self):
+        files = {"lib.py": "def used():\n    return 1\n\ndef unused():\n    return 2\n", "app.py": "from lib import used\nused()\n"}
+        problems = design_dead.dead_problems(files, LIMITS)
+        self.assertEqual([(p.file, p.line, p.symbol) for p in problems], [("lib.py", 4, "unused")])
+
+    def test_entry_files_tests_dunder_and_keep_list_skipped(self):
+        limits = design_limits.parse_limits("dead-code-keep: handler\n")
+        files = {
+            "tests/test_x.py": "def test_one():\n    pass\n",
+            "lib.py": "def handler():\n    pass\n\ndef __getattr__(name):\n    pass\n\ndef main():\n    pass\n",
+        }
+        self.assertEqual(design_dead.dead_problems(files, limits), [])
+
+    def test_unused_ts_export_and_go_func(self):
+        files = {
+            "src/a.ts": "export function used() {}\nexport const unusedConst = 1;\n",
+            "src/b.ts": "import { used } from './a';\nused();\n",
+            "pkg/x.go": "package x\n\nfunc helper() int { return 1 }\n\nfunc init() {}\n",
+        }
+        found = sorted(p.symbol for p in design_dead.dead_problems(files, LIMITS))
+        self.assertEqual(found, ["helper", "unusedConst"])
+
+
+class BaselineTests(unittest.TestCase):
+    def problem(self, value=14):
+        return design_limits.Problem("complexity", "src/a.py", 3, "parse", value, 10, "parse has complexity 14, limit 10.")
+
+    def test_baselined_debt_passes_worse_fails(self):
+        baseline = design_limits.parse_baseline("complexity\tsrc/a.py\tparse\t14\n")
+        self.assertEqual(design_limits.apply_baseline([self.problem()], baseline, {"complexity"}), ([], []))
+        left, _stale = design_limits.apply_baseline([self.problem(15)], baseline, {"complexity"})
+        self.assertEqual(len(left), 1)
+
+    def test_paid_debt_must_leave_baseline(self):
+        baseline = design_limits.parse_baseline("complexity\tsrc/a.py\tparse\t14\ndead-code\tsrc/b.py\tx\t1\n")
+        _left, stale = design_limits.apply_baseline([], baseline, {"complexity"})
+        self.assertEqual(len(stale), 1)
+        self.assertIn("src/a.py", stale[0])
+
+    def test_baseline_may_only_shrink(self):
+        base = design_limits.parse_baseline("complexity\tsrc/a.py\tparse\t14\n")
+        grown = design_limits.parse_baseline("complexity\tsrc/a.py\tparse\t16\ncomplexity\tsrc/c.py\tnew\t12\n")
+        self.assertEqual(len(design_limits.baseline_growth(grown, base)), 2)
+        self.assertEqual(design_limits.baseline_growth(design_limits.parse_baseline(""), base), [])
+
+    def test_bad_baseline_line_refused(self):
+        with self.assertRaises(ValueError):
+            design_limits.parse_baseline("complexity\tsrc/a.py\tparse\n")
+
+    def test_baseline_round_trips(self):
+        text = design_limits.baseline_text([self.problem()])
+        self.assertEqual(design_limits.parse_baseline(text), {("complexity", "src/a.py", "parse"): 14})
+
+
+class CliTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.cwd = os.getcwd()
+        os.chdir(self.root)
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        self.tmp.cleanup()
+
+    def run_gate(self, args, paths):
+        out = io.StringIO()
+        with mock.patch("sys.stdin", io.StringIO("\0".join(paths))), mock.patch("sys.stdout", out):
+            code = design_gate.main(args)
+        return code, out.getvalue()
+
+    def test_clean_repo_passes(self):
+        Path("a.py").write_text("def f():\n    return 1\n\nf()\n")
+        self.assertEqual(self.run_gate(["complexity", "--stdin"], ["a.py"]), (0, ""))
+
+    def test_violation_fails_with_location(self):
+        Path("a.py").write_text("def f(a, b, c, d, e, g):\n    return a\n\nf(1, 2, 3, 4, 5, 6)\n")
+        code, out = self.run_gate(["complexity", "--stdin"], ["a.py"])
+        self.assertEqual(code, 1)
+        self.assertIn("a.py:1: f has 6 parameters, limit 5.", out)
+
+    def test_paths_outside_repo_and_symlinks_skipped(self):
+        outside = Path(self.tmp.name).parent / "outside_design_gate.py"
+        Path("link.py").symlink_to(self.root / "real.py")
+        Path("real.py").write_text("def f(a, b, c, d, e, g):\n    return a\n")
+        code, out = self.run_gate(["complexity", "--stdin"], ["../" + outside.name, str(outside), "link.py"])
+        self.assertEqual((code, out), (0, ""))
+
+    def test_excluded_glob_skipped(self):
+        Path(".agent").mkdir()
+        Path(".agent/design-limits").write_text("exclude: gen/*\n")
+        Path("gen").mkdir()
+        Path("gen/a.py").write_text("def f(a, b, c, d, e, g):\n    return a\n")
+        self.assertEqual(self.run_gate(["complexity", "--stdin"], ["gen/a.py"]), (0, ""))
+
+    def test_base_dir_blocks_loosened_limits_and_grown_baseline(self):
+        Path(".agent").mkdir()
+        Path("base").mkdir()
+        Path("base/design-limits").write_text("max-params: 3\n")
+        Path("base/design-baseline").write_text("")
+        Path(".agent/design-limits").write_text("max-params: 9\n")
+        Path(".agent/design-baseline").write_text("complexity\ta.py\tf\t20\n")
+        Path("a.py").write_text("def f():\n    return 1\n\nf()\n")
+        code, out = self.run_gate(["complexity", "--stdin", "--base-dir", "base"], ["a.py"])
+        self.assertEqual(code, 1)
+        self.assertIn("max-params", out)
+        self.assertIn("baseline grew", out)
+
+    def test_files_the_base_lacks_are_being_adopted(self):
+        Path(".agent").mkdir()
+        Path("base").mkdir()
+        Path(".agent/design-limits").write_text("max-complexity: 12\nexclude: scripts/agent/*\n")
+        Path(".agent/design-baseline").write_text("params\ta.py\tf\t6\n")
+        Path("a.py").write_text("def f(a, b, c, d, e, g):\n    return a\n\nf(1, 2, 3, 4, 5, 6)\n")
+        self.assertEqual(self.run_gate(["complexity", "--stdin", "--base-dir", "base"], ["a.py"]), (0, ""))
+
+    def test_base_dir_blocks_removed_boundary_rule(self):
+        Path(".agent").mkdir()
+        Path("base").mkdir()
+        Path("base/boundaries").write_text("src/domain/*\tsrc/infra/*\tkeep it\n")
+        code, out = self.run_gate(["boundaries", "--stdin", "--base-dir", "base"], [])
+        self.assertEqual(code, 1)
+        self.assertIn("boundary rule removed", out)
+
+    def test_baseline_command_prints_current_debt(self):
+        Path("a.py").write_text("def f(a, b, c, d, e, g):\n    return a\n\nf(1, 2, 3, 4, 5, 6)\n")
+        code, out = self.run_gate(["baseline", "--stdin"], ["a.py"])
+        self.assertEqual(code, 0)
+        self.assertEqual(out, "params\ta.py\tf\t6\n")
+
+    def test_unknown_check_is_usage_error(self):
+        self.assertEqual(self.run_gate(["nope", "--stdin"], [])[0], 2)
+
+
+class RubricLedgerTests(unittest.TestCase):
+    def form(self, **extra):
+        finding = {"rating": "Medium", "file": "src/a.ts", "line": 4, "problem": "Two jobs in one class",
+                   "evidence": "src/a.ts:4 parses input and src/a.ts:30 writes the row", "fix": "split it"}
+        finding.update(extra)
+        import json
+        return json.dumps({"reviewer": "quality", "round": 1, "findings": [finding]})
+
+    def test_rubric_finding_with_file_line_kept(self):
+        ledger = review_ledger.empty_ledger()
+        review_ledger.add(ledger, self.form(rule="D1"), "abc1234")
+        self.assertEqual(ledger["findings"][0]["rule"], "D1")
+
+    def test_rubric_finding_without_file_line_refused(self):
+        with self.assertRaises(ValueError):
+            review_ledger.add(review_ledger.empty_ledger(), self.form(rule="D1", evidence="this class does too much"), "abc1234")
+
+    def test_unknown_rule_refused(self):
+        with self.assertRaises(ValueError):
+            review_ledger.add(review_ledger.empty_ledger(), self.form(rule="SOLID"), "abc1234")
+
+    def test_rule_is_frozen(self):
+        self.assertIn("rule", review_ledger.FROZEN)
+
+
+if __name__ == "__main__":
+    unittest.main()

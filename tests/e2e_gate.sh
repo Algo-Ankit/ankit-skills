@@ -24,6 +24,7 @@ lint: python3 -m py_compile src/cart.py
 types: python3 -m py_compile src/cart.py
 boundaries: python3 -c "import pathlib, sys; sys.exit('tests' in pathlib.Path('src/cart.py').read_text())"
 complexity: python3 -m py_compile src/cart.py
+duplication: python3 -m py_compile src/cart.py
 dead-code: python3 -m py_compile src/cart.py
 deps-audit: python3 -c "import pathlib, sys; sys.exit(pathlib.Path('requirements.txt').exists())"
 tests: python3 -m unittest discover -s tests -q

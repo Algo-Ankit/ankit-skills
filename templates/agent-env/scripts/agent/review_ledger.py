@@ -21,9 +21,9 @@ DEFAULT_SENSITIVE = ("*auth*", "*login*", "*session*", "*token*", "*secret*", "*
                      "*invoice*", "*money*", "*wallet*", "*ledger*", "*checkout*", "*refund*", "*payout*", "*charge*",
                      "*currency*", "*stock*", "*inventory*", "*vendor*", "*purchase*", "*migration*", "*.sql", "*schema*",
                      "*[/_.-]order*", "order*", "*[/_.-]tax[/_.s-]*", "tax[/_.s-]*", "*[/_.-]cart[/_.s-]*", "cart[/_.s-]*", "*[/_.-]role[/_.s-]*", "role[/_.s-]*",
-                     "*[/_.-]pric*", "pric*")
+                     "*[/_.-]pric*", "pric*", ".agent/design-*", ".agent/boundaries")
 SHA = re.compile(r"^[0-9a-f]{7,64}$")
-DEFAULT_REQUIRED = ("lint", "types", "boundaries", "tests", "secrets", "deps-audit", "dead-code", "complexity", "size", "no-new-comments")
+DEFAULT_REQUIRED = ("lint", "types", "boundaries", "tests", "secrets", "deps-audit", "dead-code", "complexity", "duplication", "size", "no-new-comments")
 MAX_ROUNDS = 3
 MAX_FINDINGS = 50
 MAX_TEXT = 2000
@@ -31,6 +31,7 @@ MAX_PATH = 300
 MAX_REVIEW_BYTES = 256 * 1024
 MAX_FILE_BYTES = 1024 * 1024
 MIN_EVIDENCE = 15
+RUBRIC_RULE = re.compile(r"^D[1-8]$")
 
 
 def empty_ledger() -> dict:
@@ -81,9 +82,21 @@ def parse_finding(raw: object, reviewer: str) -> dict | None:
     }
     if item["kind"] not in ("quality", "security"):
         raise ValueError("a combined reviewer's finding needs kind: quality or security")
+    item.update(rubric_fields(raw, item))
     if len(item["evidence"]) < MIN_EVIDENCE and not item["failing_test"]:
         return None
     return item
+
+
+def rubric_fields(raw: dict, item: dict) -> dict:
+    if "rule" not in raw:
+        return {}
+    rule = raw["rule"]
+    if not isinstance(rule, str) or not RUBRIC_RULE.match(rule):
+        raise ValueError("rule must be a design rubric id from D1 to D8 (.agent/checklists/design.md)")
+    if not re.search(re.escape(item["file"]) + r":\d", item["evidence"]):
+        raise ValueError(f"rule {rule}: evidence must cite {item['file']}:<line> for the code it judges")
+    return {"rule": rule}
 
 
 def reopen(ledger: dict, ids: object, seq: int) -> None:
@@ -220,7 +233,7 @@ def globs(root: Path, name: str, default) -> list[str]:
     return [s.strip() for s in read_capped(path).splitlines() if s.strip() and not s.startswith("#")]
 
 
-FROZEN = ("reviewer", "round", "rating", "file", "line", "problem", "evidence", "failing_test", "fix", "kind")
+FROZEN = ("reviewer", "round", "rating", "file", "line", "problem", "evidence", "failing_test", "fix", "kind", "rule")
 
 
 def append_only(old: dict, new: dict) -> list[str]:

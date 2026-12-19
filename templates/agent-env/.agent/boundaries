@@ -1,0 +1,4 @@
+# Import rules for design-check.sh boundaries, one per line, tab-separated:
+# files matching the first glob may not import a path or package matching the second; the message says what to do instead.
+# src/domain/*	src/infra/*	Domain code gets infrastructure through an interface passed in.
+# src/domain/*	axios	No HTTP in the domain: call a port the infra layer implements.

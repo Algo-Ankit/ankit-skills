@@ -12,7 +12,7 @@ Scripts are free; model turns cost. agent-check and `review_gate.py` decide ever
 
 | Role | Model (Claude) | Gets only |
 | --- | --- | --- |
-| Reviewers | Opus, fresh each round: two on the first pass and on sensitive or security fixes, one checker on small fixes (`$G plan` decides) | ticket, diff, checklist, findings form |
+| Reviewers | Opus, fresh each round: two on the first pass and on sensitive or security fixes, one checker on small fixes (`$G plan` decides) | ticket, diff, checklist (quality also gets `design.md`), findings form |
 | Owner: build and fix | `review_gate.py route` decides: Sonnet, or Opus when a changed path is in `.agent/sensitive-paths` | ticket, AGENTS.md, files found by graph or `rg -l` |
 | Fixing one finding | `review_gate.py route --finding <ID>`: Opus for Critical, security, your corrections, sensitive files, or a fix reopened once | the finding's `fix`, `file:line` and failing test |
 
@@ -49,8 +49,8 @@ Below, `G=python3 scripts/agent/review_gate.py` and `export AGENT_FINDINGS="$(ba
 Scripts decide, not you.
 1. Commit, then `bash scripts/agent/agent-check.sh` until green on that commit (it records HEAD and whether the tree is clean).
 2. Ask the script who reviews next. First `P=.agent/evidence/paths; bash scripts/agent/review-paths.sh origin/<default> HEAD "$AGENT_FINDINGS" $P` (the same paths CI judges), then `$G plan --head "$(bash scripts/agent/gate-head.sh)" --changed $P/changed --fix-changed $P/fix-changed`. It prints one of:
-   - `quality+security`: two fresh Opus reviewers, each with the ticket, the diff (the whole PR in round 1, else since that kind last reviewed), one checklist and the findings form. Round 1 always, and again when a Critical, a security finding, your correction or a sensitive path is in play; the verdict enforces the same rule.
-   - `combined`: one fresh Opus checker with both checklists and only the fix diff; each finding names its `kind`.
+   - `quality+security`: two fresh Opus reviewers, each with the ticket, the diff (the whole PR in round 1, else since that kind last reviewed), one checklist (quality adds the `design.md` rubric) and the findings form. Round 1 always, and again when a Critical, a security finding, your correction or a sensitive path is in play; the verdict enforces the same rule.
+   - `combined`: one fresh Opus checker with both checklists, the `design.md` rubric and only the fix diff; each finding names its `kind`.
    - `fix`: apply the open findings first. `none`: go to the verdict. `human`: all 3 rounds used.
    Each reviewer writes `.agent/review/r<N>-<name>.json` and never edits. Light mode starts at `combined`.
 3. `$G add .agent/review/r<N>-<name>.json --head "$(bash scripts/agent/gate-head.sh)"` for each: the code commit the reviewer saw, not a later ledger commit. It refuses a malformed form or a finding without a fix, and drops findings without evidence. Commit the ledger after every `add`, `resolve` or `correct`: CI refuses any ledger commit that drops or rewrites what was recorded, and never force-push the branch.

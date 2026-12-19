@@ -8,5 +8,6 @@ secrets
 deps-audit
 dead-code
 complexity
+duplication
 size
 no-new-comments

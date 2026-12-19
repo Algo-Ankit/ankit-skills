@@ -42,3 +42,5 @@ cart[/_.s-]*
 role[/_.s-]*
 *[/_.-]pric*
 pric*
+.agent/design-*
+.agent/boundaries

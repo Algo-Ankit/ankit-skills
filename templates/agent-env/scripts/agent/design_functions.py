@@ -1,0 +1,325 @@
+from __future__ import annotations
+
+import ast
+import bisect
+import re
+from dataclasses import dataclass
+
+from design_limits import Limits, Problem
+
+BRACE_LANGS = {".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".kt", ".swift", ".c", ".h",
+               ".cc", ".cpp", ".cs", ".scala", ".dart", ".php"}
+CHAR_QUOTE_LANGS = {".go", ".rs", ".java", ".kt", ".c", ".h", ".cc", ".cpp", ".cs", ".scala", ".swift"}
+LITERAL_COMMON = r"//[^\n]*|/\*.*?(?:\*/|\Z)|`(?:\\.|[^\\`])*(?:`|\Z)|\"(?:\\.|[^\\\"\n])*(?:\"|$)"
+LITERALS = re.compile(LITERAL_COMMON + r"|'(?:\\.|[^\\'\n])*(?:'|$)", re.S | re.M)
+LITERALS_CHAR = re.compile(LITERAL_COMMON + r"|'(?:\\.|[^\\'\n])'", re.S | re.M)
+OPENERS, CLOSERS = "([{<", ")]}>"
+PY_BRANCHES = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.IfExp, ast.ExceptHandler, ast.match_case)
+PY_BLOCKS = (ast.If, ast.For, ast.AsyncFor, ast.While, ast.With, ast.AsyncWith, ast.Try, ast.Match)
+PY_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+NOT_PARAMS = {"self", "cls", "&self", "&mut self", "mut self", "this"}
+TOKEN = re.compile(r"[A-Za-z_$][\w$]*|&&|\|\||\?\?|(?<=\s)\?(?=\s)|.|\n", re.S)
+DECISIONS = {"if", "for", "while", "case", "catch", "&&", "||", "??", "?"}
+CONTROL = re.compile(r"^\s*(?:else|if|for|while|switch|catch|with|when|match|loop|do|try|finally|select|unsafe)\b")
+TYPE_DECL = re.compile(r"^\s*(?:(?:export|public|private|protected|internal|abstract|data|sealed|final|static|default|declare|unsafe|pub(?:\([^()]*\))?)\s+)*(?:class|interface|struct|enum|impl|trait|namespace|object|record|module)\b")
+KEYWORD_FN = re.compile(r"\b(?:function\b\s*\*?\s*([\w$]*)|func\b\s*(?:\([^()]*\)\s*)?([\w$]*)|(?:fn|fun)\s+(?:<[^()]*?>\s*)?([\w$]+))\s*(?:<[^()]*?>|\[[^()]*?\])?\s*\(")
+METHOD = re.compile(r"(?:^|[^\w$.])([\w$]+)\s*(?:<[^()]*>)?\s*\($")
+ARROW_NAME = re.compile(r"([\w$]+)\s*(?::\s*[^=()]+)?\s*(?:=(?![=>])|:)\s*(?:async\b\s*)?(?:\(|[\w$]+\s*=>|function\b)")
+SUFFIX = re.compile(r"^[\w$<>\[\],.?&*|:\-\s]*$")
+SEG_LIMIT = 400
+
+
+@dataclass(frozen=True)
+class Function:
+    name: str
+    line: int
+    lines: int
+    complexity: int
+    params: int
+    nesting: int
+
+
+def _own_nodes(node: ast.AST):
+    stack = list(ast.iter_child_nodes(node))
+    while stack:
+        child = stack.pop()
+        yield child
+        if not isinstance(child, PY_SCOPES):
+            stack.extend(ast.iter_child_nodes(child))
+
+
+def _py_complexity(node: ast.AST) -> int:
+    total = 1
+    for child in _own_nodes(node):
+        if isinstance(child, PY_BRANCHES):
+            total += 1
+        elif isinstance(child, ast.BoolOp):
+            total += len(child.values) - 1
+        elif isinstance(child, ast.comprehension):
+            total += 1 + len(child.ifs)
+    return total
+
+
+def _inner_bodies(stmt: ast.stmt) -> list[list[ast.stmt]]:
+    bodies = [getattr(stmt, "body", []), getattr(stmt, "finalbody", [])]
+    return bodies + [h.body for h in getattr(stmt, "handlers", [])] + [c.body for c in getattr(stmt, "cases", [])]
+
+
+def _is_elif(stmt: ast.stmt) -> bool:
+    orelse = getattr(stmt, "orelse", [])
+    return isinstance(stmt, ast.If) and len(orelse) == 1 and isinstance(orelse[0], ast.If)
+
+
+def _py_nesting(statements: list[ast.stmt], depth: int = 0) -> int:
+    deepest = depth
+    for stmt in statements:
+        if not isinstance(stmt, PY_BLOCKS):
+            continue
+        inner = [_py_nesting(body, depth + 1) for body in _inner_bodies(stmt)]
+        orelse = _py_nesting(getattr(stmt, "orelse", []), depth if _is_elif(stmt) else depth + 1)
+        deepest = max(deepest, depth + 1, orelse, *inner)
+    return deepest
+
+
+def _py_params(args: ast.arguments) -> int:
+    names = [a.arg for a in args.posonlyargs + args.args]
+    if names and names[0] in ("self", "cls"):
+        names = names[1:]
+    return len(names) + len(args.kwonlyargs) + (args.vararg is not None) + (args.kwarg is not None)
+
+
+def python_functions(source: str) -> list[Function]:
+    found: list[Function] = []
+
+    def visit(node: ast.AST, prefix: str) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = prefix + child.name
+                found.append(Function(name, child.lineno, child.end_lineno - child.lineno + 1, _py_complexity(child),
+                                      _py_params(child.args), _py_nesting(child.body)))
+                visit(child, name + ".")
+            elif isinstance(child, ast.ClassDef):
+                visit(child, prefix + child.name + ".")
+            else:
+                visit(child, prefix)
+
+    visit(ast.parse(source), "")
+    return sorted(found, key=lambda f: (f.line, f.name))
+
+
+def _blank(match: re.Match[str]) -> str:
+    return re.sub(r"[^\n]", " ", match.group(0))
+
+
+def strip_code(source: str, suffix: str) -> str:
+    pattern = LITERALS_CHAR if suffix in CHAR_QUOTE_LANGS else LITERALS
+    return pattern.sub(_blank, source)
+
+
+def _group(text: str, open_at: int) -> str:
+    depth = 0
+    for j in range(open_at, len(text)):
+        if text[j] == "(":
+            depth += 1
+        elif text[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return text[open_at + 1:j]
+    return text[open_at + 1:]
+
+
+def _group_before(text: str) -> tuple[str, int] | None:
+    close = text.rfind(")")
+    if close < 0:
+        return None
+    depth = 0
+    for j in range(close, -1, -1):
+        if text[j] == ")":
+            depth += 1
+        elif text[j] == "(":
+            depth -= 1
+            if depth == 0:
+                return text[j + 1:close], j
+    return None
+
+
+def _split_top(text: str) -> list[str]:
+    parts, depth, start = [], 0, 0
+    for i, ch in enumerate(text):
+        depth += (ch in OPENERS) - (ch in CLOSERS and depth > 0)
+        if ch == "," and depth == 0:
+            parts.append(text[start:i])
+            start = i + 1
+    return parts + [text[start:]]
+
+
+def count_params(text: str) -> int:
+    names = (p.strip() for p in _split_top(text))
+    return sum(1 for p in names if p and p not in NOT_PARAMS and not p.startswith("this:"))
+
+
+def _arrow_header(text: str) -> tuple[str, int] | None:
+    if not text.endswith("=>"):
+        return None
+    body = text[:-2].rstrip()
+    group = _group_before(body)
+    simple = group is None or not SUFFIX.match(body[body.rfind(")") + 1:])
+    name = ARROW_NAME.search(text)
+    return (name.group(1) if name else "", 1 if simple else count_params(group[0]))
+
+
+def _keyword_header(text: str) -> tuple[str, int] | None:
+    keyword = KEYWORD_FN.search(text)
+    if not keyword:
+        return None
+    name = next((g for g in keyword.groups() if g), "")
+    if not name:
+        alias = ARROW_NAME.search(text[:keyword.start()] + "function(")
+        name = alias.group(1) if alias else ""
+    return (name, count_params(_group(text, keyword.end() - 1)))
+
+
+def _method_header(text: str) -> tuple[str, int] | None:
+    if CONTROL.match(text) or TYPE_DECL.match(text):
+        return None
+    group = _group_before(text)
+    if not group or not SUFFIX.match(text[text.rfind(")") + 1:]):
+        return None
+    method = METHOD.search(text[:group[1] + 1])
+    if not method or CONTROL.match(method.group(1)) or text[:method.start(1)].rstrip().endswith("new"):
+        return None
+    return (method.group(1), count_params(group[0]))
+
+
+def header(seg: str) -> tuple[str, int] | None:
+    text = " ".join(seg.split())
+    for read in (_arrow_header, _keyword_header, _method_header):
+        found = read(text)
+        if found is not None:
+            return found
+    return None
+
+
+@dataclass
+class _Frame:
+    kind: str
+    saved: list
+    saved_parens: list
+    inline: bool
+    name: str = ""
+    line: int = 0
+    params: int = 0
+    decisions: int = 0
+    depth: int = 0
+    deepest: int = 0
+
+
+class _Scanner:
+    def __init__(self, text: str) -> None:
+        self.starts = [0] + [m.end() for m in re.finditer("\n", text)]
+        self.found: list[Function] = []
+        self.stack: list[_Frame] = []
+        self.buf: list[str] = []
+        self.parens: list[int] = []
+        self.anonymous = 0
+
+    def line(self, offset: int) -> int:
+        return bisect.bisect_right(self.starts, offset)
+
+    def innermost(self) -> _Frame | None:
+        return next((f for f in reversed(self.stack) if f.kind == "fn"), None)
+
+    def feed(self, word: str, offset: int) -> None:
+        fn = self.innermost()
+        if fn and word in DECISIONS:
+            fn.decisions += 1
+        if word == "{":
+            self.open(offset)
+        elif word == "}":
+            self.close(offset)
+        elif word == ";" and not self.parens:
+            self.buf = []
+        else:
+            self.track(word)
+
+    def track(self, word: str) -> None:
+        if word == "(":
+            self.parens.append(len(self.buf))
+        elif word == ")" and self.parens:
+            self.parens.pop()
+        self.buf.append(word)
+
+    def open(self, offset: int) -> None:
+        start = self.parens[-1] + 1 if self.parens else 0
+        seg = "".join(self.buf[max(start, len(self.buf) - SEG_LIMIT):])
+        self.stack.append(self.frame_for(seg, offset))
+        self.buf, self.parens = [], []
+
+    def frame_for(self, seg: str, offset: int) -> _Frame:
+        saved = (self.buf, self.parens, bool(self.parens))
+        found = header(seg)
+        if found is not None:
+            return _Frame("fn", *saved, name=self.name(found[0]), line=self.line(offset), params=found[1])
+        if not CONTROL.match(seg):
+            return _Frame("block", *saved)
+        self.deepen(1)
+        return _Frame("control", *saved)
+
+    def name(self, raw: str) -> str:
+        if raw:
+            return raw
+        self.anonymous += 1
+        return f"<anonymous#{self.anonymous}>"
+
+    def deepen(self, step: int) -> None:
+        fn = self.innermost()
+        if fn:
+            fn.depth += step
+            fn.deepest = max(fn.deepest, fn.depth)
+
+    def close(self, offset: int) -> None:
+        if not self.stack:
+            self.buf = []
+            return
+        frame = self.stack.pop()
+        if frame.kind == "fn":
+            lines = self.line(offset) - frame.line + 1
+            self.found.append(Function(frame.name, frame.line, lines, 1 + frame.decisions, frame.params, frame.deepest))
+        elif frame.kind == "control":
+            self.deepen(-1)
+        self.buf, self.parens = (frame.saved + ["{}"], frame.saved_parens) if frame.inline else ([], [])
+
+
+def brace_functions(source: str, suffix: str) -> list[Function]:
+    text = strip_code(source, suffix)
+    scanner = _Scanner(text)
+    for token in TOKEN.finditer(text):
+        scanner.feed(token.group(0), token.start())
+    return sorted(scanner.found, key=lambda f: (f.line, f.name))
+
+
+def _problems(rel: str, functions: list[Function], limits: Limits) -> list[Problem]:
+    problems = []
+    for f in functions:
+        checks = (
+            ("function-lines", f.lines, limits.function_lines, f"{f.name} has {f.lines} lines, limit {limits.function_lines}. Split it into smaller functions that each do one step."),
+            ("complexity", f.complexity, limits.complexity, f"{f.name} has complexity {f.complexity}, limit {limits.complexity}. Pull branches into named functions or a lookup table."),
+            ("params", f.params, limits.params, f"{f.name} has {f.params} parameters, limit {limits.params}. Group related ones into one typed object."),
+            ("nesting", f.nesting, limits.nesting, f"{f.name} nests {f.nesting} blocks deep, limit {limits.nesting}. Return early or extract the inner block."),
+        )
+        problems += [Problem(check, rel, f.line, f.name, value, limit, message) for check, value, limit, message in checks if value > limit]
+    return problems
+
+
+def function_problems(rel: str, source: str, limits: Limits) -> list[Problem]:
+    suffix = rel[rel.rfind("."):] if "." in rel else ""
+    if suffix == ".py":
+        try:
+            functions = python_functions(source)
+        except (SyntaxError, ValueError) as err:
+            line = getattr(err, "lineno", 1) or 1
+            return [Problem("parse", rel, line, "parse", 1, 0, f"cannot parse this file ({err.__class__.__name__}), so it cannot be measured.")]
+        return _problems(rel, functions, limits)
+    if suffix in BRACE_LANGS:
+        return _problems(rel, brace_functions(source, suffix), limits)
+    return []
