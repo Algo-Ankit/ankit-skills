@@ -132,11 +132,46 @@ code=0
 bash scripts/agent/ci-gate.sh main "$(git rev-parse HEAD)" other-branch "$work/pr.md" success > "$work/verdict.txt" 2>&1 || code=$?
 expect 1 "$code" "no review ledger" "CI gate refuses a PR with no review ledger"
 
+code=0
+AGENT_GATE_PR_BASE=release AGENT_GATE_DEFAULT_BRANCH=main bash scripts/agent/ci-gate.sh main "$(git rev-parse HEAD)" "$branch" "$work/pr.md" success > "$work/verdict.txt" 2>&1 || code=$?
+expect 1 "$code" "only passes PRs into main" "CI gate refuses a PR into a side branch"
+code=0
+AGENT_GATE_FORCE_PUSHES=1 bash scripts/agent/ci-gate.sh main "$(git rev-parse HEAD)" "$branch" "$work/pr.md" success > "$work/verdict.txt" 2>&1 || code=$?
+expect 1 "$code" "force-pushed" "CI gate refuses a force-pushed branch"
+
+git rm -q "$AGENT_FINDINGS"
+git commit -qm "drop the ledger"
+code=0
+AGENT_GATE_SKIP_NO_LEDGER=true bash scripts/agent/ci-gate.sh main "$(git rev-parse HEAD)" "$branch" "$work/pr.md" success > "$work/verdict.txt" 2>&1 || code=$?
+expect 1 "$code" "no review ledger" "the human-PR skip never covers a branch that deleted its ledger"
+git reset -q --hard "$reviewed"
+
+git switch -q main
+printf 'def total(price, qty):\n    return price * qty * 2\n' > src/cart.py
+git commit -qam "main edits the same line"
+git switch -q "$branch"
+git merge -q main > /dev/null 2>&1 || true
+git checkout -q --theirs src/cart.py
+git add -A
+git commit -qm "resolve by taking main"
+expect 1 "$(cigate "$(git rev-parse HEAD)" success)" "not HEAD" "a conflict resolved by throwing away the reviewed fix makes reviews stale"
+git reset -q --hard "$reviewed"
+git switch -q main
+git reset -q --hard HEAD~1
+git switch -q "$branch"
+
+cp "$AGENT_FINDINGS" .agent/findings/copy.txt
+ln -sf copy.txt "$AGENT_FINDINGS"
+git add -A .agent/findings
+git commit -qm "ledger becomes a symlink"
+expect 1 "$(cigate "$(git rev-parse HEAD)" success)" "is a symlink" "CI gate refuses a ledger that is a symlink"
+git reset -q --hard "$reviewed"
+
 git switch -q main
 printf 'more notes\n' >> NOTES.md
 git commit -qam "main moves again"
 git switch -q "$branch"
-git merge -q --no-commit main > /dev/null
+git merge -q --no-commit main > /dev/null 2>&1
 printf 'HIDDEN = 1\n' >> src/cart.py
 git add -A
 git commit -qm "merge main, with a hidden edit"

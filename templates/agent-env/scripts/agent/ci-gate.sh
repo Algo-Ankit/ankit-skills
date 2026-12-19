@@ -3,6 +3,10 @@
 # required checks and sensitive paths are the ones that count. The PR is read
 # only as data (git archive and git show); none of its code runs here.
 # usage: ci-gate.sh BASE_REF HEAD_SHA BRANCH BODY_FILE CHECKS_CONCLUSION
+# Optional env: AGENT_GATE_PR_BASE and AGENT_GATE_DEFAULT_BRANCH (a PR must
+# target the default branch), AGENT_GATE_FORCE_PUSHES (count from the PR
+# timeline), AGENT_GATE_SKIP_NO_LEDGER ("true" lets human PRs with no ledger
+# through, never agent/ branches or a branch that once had a ledger).
 # Exit 0 ready, 1 not ready, 2 blocked for the human, 3 usage error.
 set -euo pipefail
 [ "$#" -eq 5 ] || { echo "usage: ci-gate.sh BASE_REF HEAD_SHA BRANCH BODY_FILE CHECKS_CONCLUSION" >&2; exit 3; }
@@ -17,8 +21,15 @@ problem() { printf -- '- %s\n' "$1" >> "$problems"; }
 
 ledger="$(bash "$kit/ledger-path.sh" "$branch")"
 merge_base="$(git merge-base "$base" "$head")"
+if [ -n "${AGENT_GATE_PR_BASE:-}" ] && [ "${AGENT_GATE_PR_BASE}" != "${AGENT_GATE_DEFAULT_BRANCH:-}" ]; then
+  problem "the PR targets ${AGENT_GATE_PR_BASE}; the gate only passes PRs into ${AGENT_GATE_DEFAULT_BRANCH:-the default branch}"
+fi
+if [ "${AGENT_GATE_FORCE_PUSHES:-0}" != "0" ]; then
+  problem "the branch was force-pushed ${AGENT_GATE_FORCE_PUSHES} time(s), so its ledger history cannot be trusted: the human reviews it"
+fi
 if [ -z "$(git ls-tree --name-only "$head" -- "$ledger")" ]; then
-  if [ "${AGENT_GATE_SKIP_NO_LEDGER:-}" = "true" ]; then
+  if [ "${AGENT_GATE_SKIP_NO_LEDGER:-}" = "true" ] && [[ "$branch" != agent/* ]] \
+      && [ -z "$(git rev-list -1 "$merge_base..$head" -- "$ledger")" ]; then
     echo "Verdict: not enforced (no review ledger, and AGENT_GATE_SKIP_NO_LEDGER is true)"
     exit 0
   fi
@@ -50,12 +61,14 @@ done
 tree="$work/tree"
 mkdir -p "$tree"
 git archive "$head" | tar -x -C "$tree"
+find "$tree" -type l -delete
 status=0
 AGENT_FINDINGS="$tree/$ledger" python3 -I "$kit/review_gate.py" verdict --head "$head" \
   --code-head "$(bash "$kit/gate-head.sh" "$head" "$ledger")" --checks-conclusion "$conclusion" \
   --body "$body" --root "$tree" --required "$root/.agent/required-checks" \
   --sensitive "$root/.agent/sensitive-paths" > "$work/verdict.txt" 2>&1 || status=$?
 
+echo "Reviews in the ledger are self-reported by the owner agent; the gate checks they are consistent, not that they ran." >> "$work/verdict.txt"
 if [ -s "$problems" ]; then
   echo "Verdict: needs changes"
   cat "$problems"

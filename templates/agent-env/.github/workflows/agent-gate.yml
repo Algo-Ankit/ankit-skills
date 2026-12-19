@@ -3,9 +3,11 @@ name: agent-gate
 # The review gate, recomputed by CI. It runs only base-branch code: this file
 # and scripts/agent/ci-gate.sh come from the default branch (workflow_run and
 # pull_request_target never use the PR's copies), and the PR is read as data.
-# It posts the commit status "agent-gate" on the PR head; make that status
-# required in branch protection. It fails any PR that changes CI, guards,
-# skills or agent instructions, so a PR cannot add a workflow that fakes it.
+# It reports a check run named "agent-gate" on the PR head. Only GitHub Apps
+# can create check runs, so a personal token cannot fake it; require it in
+# branch protection with GitHub Actions as its source. A PR that adds its own
+# workflow could still report under that name, which is why the gate fails
+# any PR that edits CI: review .github/ changes yourself (CODEOWNERS helps).
 # A PR without a review ledger fails unless AGENT_GATE_SKIP_NO_LEDGER is "true".
 
 on:
@@ -18,11 +20,11 @@ on:
 permissions:
   contents: read
   pull-requests: read
-  checks: read
-  statuses: write
+  checks: write
+  actions: read
 
 concurrency:
-  group: agent-gate-${{ github.event.pull_request.number || github.event.workflow_run.head_sha }}
+  group: agent-gate-${{ github.event.pull_request.head.sha || github.event.workflow_run.head_sha }}
   cancel-in-progress: true
 
 jobs:
@@ -36,6 +38,7 @@ jobs:
       RUN_EVENT: ${{ github.event.workflow_run.event }}
       RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
       AGENT_GATE_SKIP_NO_LEDGER: ${{ vars.AGENT_GATE_SKIP_NO_LEDGER }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,19 +56,35 @@ jobs:
           fi
           gh api "repos/$REPO/pulls/$pr" > "$RUNNER_TEMP/pr.json"
           head="$(jq -r .head.sha "$RUNNER_TEMP/pr.json")"
+          run_id="$(gh api -X POST "repos/$REPO/check-runs" -f name=agent-gate -f head_sha="$head" -f status=in_progress --jq .id)"
+          finish() {
+            gh api -X PATCH "repos/$REPO/check-runs/$run_id" -f status=completed -f conclusion="$1" \
+              -f "output[title]=$2" -f "output[summary]=$3" > /dev/null
+          }
+          trap 'finish failure "agent-gate could not run" "The gate stopped before a verdict; see the job log."' ERR
           branch="$(jq -r .head.ref "$RUNNER_TEMP/pr.json")"
-          base_ref="$(jq -r .base.ref "$RUNNER_TEMP/pr.json")"
+          export AGENT_GATE_PR_BASE AGENT_GATE_DEFAULT_BRANCH AGENT_GATE_FORCE_PUSHES
+          AGENT_GATE_PR_BASE="$(jq -r .base.ref "$RUNNER_TEMP/pr.json")"
+          AGENT_GATE_DEFAULT_BRANCH="$DEFAULT_BRANCH"
           jq -r '.body // ""' "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/body.md"
-          git fetch -q origin "$base_ref" "pull/$pr/head"
-          conclusion="$(gh api "repos/$REPO/commits/$head/check-runs?check_name=checks&per_page=100" \
-            --jq '[.check_runs[] | select(.app.slug == "github-actions")] | sort_by(.started_at) | last | (.conclusion // .status // "missing")')"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q origin "$DEFAULT_BRANCH" "pull/$pr/head"
+          AGENT_GATE_FORCE_PUSHES="$(gh api --paginate "repos/$REPO/issues/$pr/timeline?per_page=100" \
+            --jq '[.[] | select(.event == "head_ref_force_pushed")] | length' | awk '{n += $1} END {print n + 0}')"
+          wf_run="$(gh api "repos/$REPO/actions/workflows/agent-pr.yml/runs?head_sha=$head&event=pull_request&per_page=20" \
+            --jq '.workflow_runs | sort_by(.created_at) | last | .id // empty')"
+          conclusion=missing
+          if [ -n "$wf_run" ]; then
+            conclusion="$(gh api "repos/$REPO/actions/runs/$wf_run/jobs" \
+              --jq '[.jobs[] | select(.name == "checks")] | last | (.conclusion // .status // "missing")')"
+          fi
           status=0
-          bash scripts/agent/ci-gate.sh "origin/$base_ref" "$head" "$branch" "$RUNNER_TEMP/body.md" "${conclusion:-missing}" \
-            > "$RUNNER_TEMP/verdict.txt" 2>&1 || status=$?
+          env -u GH_TOKEN bash scripts/agent/ci-gate.sh "origin/$DEFAULT_BRANCH" "$head" "$branch" "$RUNNER_TEMP/body.md" \
+            "${conclusion:-missing}" > "$RUNNER_TEMP/verdict.txt" 2>&1 || status=$?
+          trap - ERR
           cat "$RUNNER_TEMP/verdict.txt"
           { echo "## Review gate for PR #$pr"; cat "$RUNNER_TEMP/verdict.txt"; } >> "$GITHUB_STEP_SUMMARY"
           state=failure
           [ "$status" -eq 0 ] && state=success
-          gh api -X POST "repos/$REPO/statuses/$head" -f state="$state" -f context=agent-gate \
-            -f description="$(head -1 "$RUNNER_TEMP/verdict.txt" | cut -c1-120)" > /dev/null
+          finish "$state" "$(head -1 "$RUNNER_TEMP/verdict.txt" | cut -c1-120)" "$(head -c 60000 "$RUNNER_TEMP/verdict.txt")"
           exit "$status"
