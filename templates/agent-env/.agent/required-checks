@@ -10,3 +10,5 @@ dead-code
 complexity
 size
 no-new-comments
+threat-model
+auth-matrix

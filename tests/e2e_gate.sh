@@ -27,7 +27,11 @@ complexity: python3 -m py_compile src/cart.py
 dead-code: python3 -m py_compile src/cart.py
 deps-audit: python3 -c "import pathlib, sys; sys.exit(pathlib.Path('requirements.txt').exists())"
 tests: python3 -m unittest discover -s tests -q
+threat-model: python3 scripts/agent/threat_model.py check
+auth-matrix: python3 scripts/agent/auth_matrix.py run --
 EOF
+printf '{"api": false, "roles": []}\n' > .agent/security-profile.json
+sed -i.bak 's/^- Tenant key: .*/- Tenant key: none/' .agent/project.md && rm .agent/project.md.bak
 mkdir -p src tests
 printf '__pycache__/\n' > .gitignore
 printf 'def total(price, qty):\n    return price * qty\n' > src/cart.py
@@ -35,6 +39,9 @@ printf 'import sys\nimport unittest\nsys.path.insert(0, "src")\nimport cart\n\n\
 git add -A
 git commit -qm "kit and app"
 git switch -q -c inv-1-cart-price
+mkdir -p .agent/threats
+printf '{"ticket": "INV-1", "summary": "cart total", "assets": ["order totals"], "actors": ["shopper"], "surfaces": ["src/cart.py", "tests/test_cart.py"], "threats": [{"id": "T1", "kind": "tampering", "who": "shopper", "what": "sends a negative price", "mitigation": "total refuses it", "test": "tests/test_cart.py::test_total"}]}\n' > .agent/threats/inv-1-cart-price.json
+git add -A && git commit -qm "inv-1: threat model"
 
 export AGENT_BASE=main
 AGENT_FINDINGS="$(bash scripts/agent/ledger-path.sh)"

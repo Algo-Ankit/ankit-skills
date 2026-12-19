@@ -136,6 +136,11 @@ class ProtectedTests(unittest.TestCase):
         numstat = "".join(f"1\t0\t{p}\0" for p in paths + [".agent/feature-map.md"])
         self.assertEqual([p.split(":")[0] for p in flow.protected(numstat)], paths)
 
+    def test_security_profile_is_protected(self):
+        paths = [".agent/security-profile.json", "pkg/.agent/security-profile.json", ".Agent/Security-Profile.json"]
+        numstat = "".join(f"1\t0\t{p}\0" for p in paths + [".agent/threats/inv-12.json"])
+        self.assertEqual([p.split(":")[0] for p in flow.protected(numstat)], paths)
+
     def test_setup_step_is_protected(self):
         # .agent/setup runs before the agent with your environment.
         self.assertEqual(len(flow.protected("1\t0\t.agent/setup\0")), 1)

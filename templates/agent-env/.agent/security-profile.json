@@ -1,0 +1,41 @@
+{
+  "api": null,
+  "roles": [
+    "owner",
+    "staff",
+    "agent",
+    "anonymous"
+  ],
+  "anonymous_role": "anonymous",
+  "route_files": [
+    "src/*routes*"
+  ],
+  "guard_files": [
+    "src/*guard*",
+    "src/*middleware*"
+  ],
+  "route_pattern": "\\b\\w+\\.(?P<method>get|post|put|patch|delete)\\(\\s*['\"`](?P<path>/[^'\"`\\n]*)",
+  "public_routes": [
+    "GET /health"
+  ],
+  "cross_tenant_routes": [],
+  "deny": [
+    {
+      "role": "agent",
+      "methods": [
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE"
+      ],
+      "paths": [
+        "*stock*",
+        "*vendor*",
+        "*purchase*",
+        "*payment*",
+        "*refund*"
+      ]
+    }
+  ],
+  "not_route_files": []
+}
