@@ -12,12 +12,12 @@ Scripts are free; model turns cost. agent-check and `review_gate.py` decide ever
 
 | Role | Model (Claude) | Gets only |
 | --- | --- | --- |
-| Reviewers, every round | Opus, a fresh one each round | ticket, diff, one checklist, findings form |
+| Reviewers | Opus, fresh each round: two on the first pass and on sensitive or security fixes, one checker on small fixes (`$G plan` decides) | ticket, diff, checklist, findings form |
 | Owner: build and fix | `review_gate.py route` decides: Sonnet, or Opus when a changed path is in `.agent/sensitive-paths` | ticket, AGENTS.md, files found by graph or `rg -l` |
 | Fixing one finding | `review_gate.py route --finding <ID>`: Opus for Critical, security, your corrections, sensitive files, or a fix reopened once | the finding's `fix`, `file:line` and failing test |
 
-- Reviewers write the exact fix, so the builder only applies it.
-- Round 2 and 3 re-review only the kinds the verdict names, with only the fix diff. A round with a green gate and no findings ends the loop.
+- Reviewers prove the failure and suggest a fix. The fix is a hint: the builder fixes the proven failure and shows the regression test that now passes.
+- `$G plan` sizes each round; `none` ends the loop early. Before merge the gate needs the branch up to date with main, so CI re-runs the checks on what will merge.
 - Run the one failing check while fixing, then agent-check once before the verdict. Never paste whole files, logs or old rounds into an agent.
 - Other agent tools: same roles, their large model for reviewers.
 
@@ -48,10 +48,14 @@ Below, `G=python3 scripts/agent/review_gate.py` and `export AGENT_FINDINGS="$(ba
 ## Self-review loop, before the PR
 Scripts decide, not you.
 1. Commit, then `bash scripts/agent/agent-check.sh` until green on that commit (it records HEAD and whether the tree is clean).
-2. Round 1: two fresh reviewers, each given only the ticket, `git diff origin/<default>...HEAD`, one checklist (`.agent/checklists/quality.md` or `security.md` with project.md) and `.agent/checklists/findings-form.md`. Rounds 2 and 3: a fresh reviewer only for each kind the verdict names, given only the diff since that kind last reviewed (the verdict prints it) and the findings it closes. Each writes `.agent/review/r<N>-<name>.json` and never edits. Light mode: one `combined` reviewer with both checklists; each of its findings names `kind`, and security ones go to Opus.
-3. `$G add .agent/review/r<N>-<name>.json --head "$(git rev-parse HEAD)"` for each. It refuses a malformed form or a finding without a fix, and drops findings without evidence. Commit the ledger after every `add`, `resolve` or `correct`: CI refuses any ledger commit that drops or rewrites what was recorded, and never force-push the branch.
-4. For each Critical, High or Medium, on the model `$G route --finding <ID>` names: apply the `fix` test-first, then the check that stops it coming back (correction-to-check), then `$G resolve <ID> fixed --check <path>::<name> --mechanism test|type|lint|banned-pattern|check-step`. Not real: `$G resolve <ID> rejected --reason "<why, with file:line>"`; a fresh reviewer must confirm it. A user correction at any time: `$G correct "<their words>"`, handled the same way; only the user can drop it.
-5. Commit, rerun agent-check, then `$G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --body .agent/evidence/pr.md --write`, and commit the ledger. It prints `Verdict:` and writes the scorecard into the PR body. "needs changes" lists exactly what is missing: do that, back to step 2. After round 3, "blocked" keeps the PR draft and asks the human.
+2. Ask the script who reviews next. First `P=.agent/evidence/paths; bash scripts/agent/review-paths.sh origin/<default> HEAD "$AGENT_FINDINGS" $P` (the same paths CI judges), then `$G plan --head "$(bash scripts/agent/gate-head.sh)" --changed $P/changed --fix-changed $P/fix-changed`. It prints one of:
+   - `quality+security`: two fresh Opus reviewers, each with the ticket, the diff (the whole PR in round 1, else since that kind last reviewed), one checklist and the findings form. Round 1 always, and again when a Critical, a security finding, your correction or a sensitive path is in play; the verdict enforces the same rule.
+   - `combined`: one fresh Opus checker with both checklists and only the fix diff; each finding names its `kind`.
+   - `fix`: apply the open findings first. `none`: go to the verdict. `human`: all 3 rounds used.
+   Each reviewer writes `.agent/review/r<N>-<name>.json` and never edits. Light mode starts at `combined`.
+3. `$G add .agent/review/r<N>-<name>.json --head "$(bash scripts/agent/gate-head.sh)"` for each: the code commit the reviewer saw, not a later ledger commit. It refuses a malformed form or a finding without a fix, and drops findings without evidence. Commit the ledger after every `add`, `resolve` or `correct`: CI refuses any ledger commit that drops or rewrites what was recorded, and never force-push the branch.
+4. For each Critical, High or Medium, on the model `$G route --finding <ID>` names: make the finding's failing test pass (the `fix` is a hint), test-first, then the check that stops it coming back (correction-to-check), then `$G resolve <ID> fixed --check <path>::<name> --mechanism test|type|lint|banned-pattern|check-step`. Not real: `$G resolve <ID> rejected --reason "<why, with file:line>"`; a fresh reviewer must confirm it. A user correction at any time: `$G correct "<their words>"`, handled the same way; only the user can drop it.
+5. Commit, rerun agent-check, then rerun `review-paths.sh` as in step 2 and `$G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --changed $P/changed --fix-changed $P/fix-changed --body .agent/evidence/pr.md --write`, and commit the ledger. It prints `Verdict:` and writes the scorecard into the PR body. "needs changes" lists exactly what is missing: do that, back to step 2. After round 3, "blocked" keeps the PR draft and asks the human.
 
 ## PR
 - One draft PR into the default branch, title starting with the ticket ID. The `agent-gate` workflow recomputes the verdict from base-branch code and posts the `agent-gate` status; make that status required. Reviews in the ledger are recorded by the owner, so CI checks they are consistent and append-only, not that they happened: the human merge stays the last check.

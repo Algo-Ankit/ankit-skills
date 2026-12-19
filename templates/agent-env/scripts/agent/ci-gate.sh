@@ -6,7 +6,8 @@
 # Optional env: AGENT_GATE_OTHER_PRS (open PRs other than this one with the
 # same head commit), AGENT_GATE_PR_BASE and AGENT_GATE_DEFAULT_BRANCH (a PR must
 # target the default branch), AGENT_GATE_FORCE_PUSHES (count from the PR
-# timeline), AGENT_GATE_SKIP_NO_LEDGER ("true" lets human PRs with no ledger
+# timeline), AGENT_GATE_ALLOW_BEHIND ("true" skips the up-to-date-with-main
+# rule), AGENT_GATE_SKIP_NO_LEDGER ("true" lets human PRs with no ledger
 # through, never agent/ branches or a branch that once had a ledger).
 # Exit 0 ready, 1 not ready, 2 blocked for the human, 3 usage error.
 set -euo pipefail
@@ -30,6 +31,9 @@ if [ "${AGENT_GATE_FORCE_PUSHES:-0}" != "0" ]; then
 fi
 if [ "${AGENT_GATE_OTHER_PRS:-0}" != "0" ]; then
   problem "this commit is also the head of another open PR: the gate judges one PR per commit"
+fi
+if [ "${AGENT_GATE_ALLOW_BEHIND:-}" != "true" ] && ! git merge-base --is-ancestor "$base" "$head"; then
+  problem "the branch is behind main: update it from main so CI re-runs the checks on what will merge"
 fi
 skip=0
 if [ -z "$(git ls-tree --name-only "$head" -- "$ledger")" ]; then
@@ -76,13 +80,18 @@ tree="$work/tree"
 mkdir -p "$tree"
 git archive "$head" | tar -x -C "$tree"
 find "$tree" -type l -delete
+bash "$kit/review-paths.sh" "$merge_base" "$head" "$tree/$ledger" "$work/paths"
 status=0
 AGENT_FINDINGS="$tree/$ledger" python3 -I "$kit/review_gate.py" verdict --head "$head" \
   --code-head "$(bash "$kit/gate-head.sh" "$head" "$ledger" "$base")" --checks-conclusion "$conclusion" \
   --body "$body" --root "$tree" --required "$root/.agent/required-checks" \
-  --sensitive "$root/.agent/sensitive-paths" > "$work/verdict.txt" 2>&1 || status=$?
+  --sensitive "$root/.agent/sensitive-paths" --changed "$work/paths/changed" --fix-changed "$work/paths/fix-changed" > "$work/verdict.txt" 2>&1 || status=$?
 
-echo "Reviews in the ledger are self-reported by the owner agent; the gate checks they are consistent, not that they ran." >> "$work/verdict.txt"
+{
+  echo "This verdict is for PR head ${head:0:12} on base $(git rev-parse --short=12 "$base"); it expires when either moves."
+  bash "$kit/revert-rate.sh" "$base" 90
+  echo "Reviews in the ledger are self-reported by the owner agent; the gate checks they are consistent, not that they ran."
+} >> "$work/verdict.txt"
 if [ -s "$problems" ]; then
   echo "Verdict: needs changes"
   cat "$problems"

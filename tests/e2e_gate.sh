@@ -44,8 +44,10 @@ code_change() { printf '%s\n' "$1" >> src/cart.py; git add -A; git commit -qm "$
 checks() { bash scripts/agent/agent-check.sh > "$work/checks.log" 2>&1 || { cat "$work/checks.log"; fail "agent-check red: $1"; }; }
 form() { printf '{"reviewer": "%s", "round": %s, "findings": [%s], "reopens": [%s]}\n' "$1" "$2" "${3:-}" "${4:-}" > "$work/form.json"; $G add "$work/form.json" --head "$(git rev-parse HEAD)" > /dev/null; }
 verdict() {
-  local code=0
-  $G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --body "$work/pr.md" > "$work/verdict.txt" || code=$?
+  local code=0 paths="$work/paths"
+  bash scripts/agent/review-paths.sh main HEAD "$AGENT_FINDINGS" "$paths"
+  $G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --body "$work/pr.md" \
+    --changed "$paths/changed" --fix-changed "$paths/fix-changed" > "$work/verdict.txt" || code=$?
   echo "$code"
 }
 expect() {
@@ -92,12 +94,18 @@ cigate() {
 }
 expect 0 "$(cigate "$(git rev-parse HEAD)" success)" "" "CI gate agrees the reviewed PR is ready"
 expect 1 "$(cigate "$(git rev-parse HEAD)" failure)" "the checks job ended failure" "CI gate fails when CI's own checks failed"
+cigate "$(git rev-parse HEAD)" success > /dev/null
+grep -q "Revert rate, last 90 days" "$work/verdict.txt" || fail "no revert rate line"
+echo "ok   CI gate reports the revert rate"
+plan="$(git diff --name-only --no-renames main...HEAD | $G plan --head "$(bash scripts/agent/gate-head.sh HEAD "$AGENT_FINDINGS" main)")"
+case "$plan" in none:*) echo "ok   the plan ends early when nothing is left to confirm" ;; *) fail "plan: $plan" ;; esac
 
 git switch -q main
 printf 'notes\n' > NOTES.md
 git add NOTES.md
 git commit -qm "main moves on"
 git switch -q "$branch"
+expect 1 "$(cigate "$(git rev-parse HEAD)" success)" "behind main" "a branch behind main is re-checked before merge"
 git merge -q --no-edit main
 expect 0 "$(cigate "$(git rev-parse HEAD)" success)" "" "updating the branch from main keeps clean reviews"
 
@@ -206,6 +214,18 @@ code_change "DISCOUNT = 0" "inv-1: unreviewed change"
 checks "late change"
 expect 1 "$(verdict)" "not HEAD" "code added after the last review blocks"
 
+printf 'X = 1\n' > src/other.py
+git add src/other.py
+git commit -qm "fix round grows past its findings"
+checks "widened fix"
+form combined 3
+git add "$AGENT_FINDINGS"
+git commit -qm "record the lone checker"
+code="$(cigate "$(git rev-parse HEAD)" success)"
+[ "$code" != 0 ] || fail "a lone checker on a widened fix passed"
+grep -q "changed scope or a guardrail" "$work/verdict.txt" || { cat "$work/verdict.txt"; fail "widened fix not named"; }
+echo "ok   a fix that grows past its findings needs two fresh reviewers, not one checker"
+
 form quality 3 "$(printf '%s' "$critical" | sed 's/Total trusts a client price/Discount is never applied/')"
 form security 3
 expect 2 "$(verdict)" "all 3 rounds used" "an open Critical after 3 rounds is blocked for the human"
@@ -217,4 +237,25 @@ $G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate
 [ "$code" -ne 0 ] || fail "base required list ignored: exit 0"
 grep -q "required check missing from .agent/checks: mutation-tests" "$work/verdict.txt" || { cat "$work/verdict.txt"; fail "base required list ignored"; }
 echo "ok   CI's base-branch required list wins over the PR's"
+rr="$work/revert-repo"
+git init -q -b main "$rr"
+(
+  cd "$rr"
+  git config user.email gate@example.invalid
+  git config user.name gate
+  mkdir -p .agent/findings
+  for n in 1 2; do printf '{}\n' > ".agent/findings/pr-$n.json"; git add -A; git commit -qm "PR $n"; done
+  git revert --no-edit HEAD > /dev/null
+  git revert --no-edit HEAD > /dev/null
+  git commit -q --amend -m 'Reapply "PR 2"'
+  printf 'x\n' > human.txt; git add -A; git commit -qm "human PR"
+  git revert --no-edit HEAD > /dev/null
+)
+got="$(cd "$rr" && bash "$app/scripts/agent/revert-rate.sh" main 90)"
+[ "$got" = "Revert rate, last 90 days on the base: 1 reverts for 2 merged PRs with a ledger." ] || fail "revert rate: $got"
+echo "ok   the revert rate counts only reverts of ledger PRs, and not reverts or reapplies as merges"
+(cd "$rr" && git reset -q --hard HEAD~2 && git commit -q --amend -m 'Revert "Revert "PR 2""')
+got="$(cd "$rr" && bash "$app/scripts/agent/revert-rate.sh" main 90)"
+[ "$got" = "Revert rate, last 90 days on the base: 1 reverts for 2 merged PRs with a ledger." ] || fail "re-land counted: $got"
+echo "ok   a re-land titled Revert \"Revert ...\" is not a second revert"
 echo "e2e_gate: all scenarios passed"
