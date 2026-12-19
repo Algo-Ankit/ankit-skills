@@ -241,7 +241,10 @@ def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path
            logs: Path | None = None, base_app: str = "") -> tuple[str, list[str]]:
     reasons, stuck = review_problems(ledger, root, code_head or head, changed, sensitive, fix_changed)
     reasons = check_problems(checks, head, required) + no_op_required(root, required) + reasons
-    app = led.read_capped(root / ".agent/app") + "\n" + base_app
+    head_app = led.read_capped(root / ".agent/app")
+    app = head_app + "\n" + base_app
+    if pg.served(base_app) and not pg.served(head_app):
+        reasons.append("the PR stops serving the app (start removed from .agent/app), so no attack pass ran: the human reviews it")
     hold = pg.proof_problems(proof, acceptance, code_head or head, logs, app)
     hold += pg.evidence_problems(body, checks_steps(checks)[0], pg.passed_scenarios(proof, acceptance, code_head or head, logs, app))
     if stuck:
@@ -315,7 +318,7 @@ def run(argv: list[str], ledger_path: Path) -> int:
         if conclusion is not None:
             steps = check_steps(led.read_capped(root / ".agent/checks"))
             ran = conclusion == "success" and "acceptance" in required and "acceptance" in steps
-            proof, logs = pg.ci_proof(acceptance, code_head, ran, led.read_capped(root / ".agent/app") + "\n" + base_app), None
+            proof, logs = pg.ci_proof(acceptance, code_head, ran, led.read_capped(root / ".agent/app")), None
         else:
             proof = led.read_json(Path(proof_file)) if proof_file else None
             logs = Path(proof_file).parent / "proof" if proof_file else None

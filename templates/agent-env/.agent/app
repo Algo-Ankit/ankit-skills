@@ -7,8 +7,10 @@
 # it answers (local only), and routes is a command that prints one
 # "METHOD /path" per line, with "public" after a route anyone may call.
 # AGENT_ATTACK_AUTH="Authorization: Bearer ..." lets the hostile calls past sign-in.
-# Only the attack pass sees it, never setup, start or a scenario, so use a
-# throwaway credential that the app accepts for a local test user.
+# Only the attack pass inherits it, but PR code running as the same user can
+# read it, so use a throwaway credential for a local test user, never a real
+# or CI secret. Without it, a list of only signed-in routes fails: no hostile
+# call would reach the app.
 # setup: npm ci --silent
 # setup-timeout: 600
 # start: npm run start

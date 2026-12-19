@@ -9,8 +9,9 @@
 # routes, a command that prints the routes in scope ("METHOD /path [public]"),
 # and gets the attack pass (attack_app.py) after the scenarios. Each step gets
 # AGENT_SCENARIO_TIMEOUT seconds (default 300) and writes at most 64 MB.
-# Only the attack pass sees AGENT_ATTACK_AUTH: setup, start, the scenarios and
-# the routes command run without it.
+# Only the attack pass inherits AGENT_ATTACK_AUTH. PR code running as the same
+# user can still read it, so it must be a throwaway credential for a local
+# test user, never a real or CI secret.
 # usage: verify-app.sh [REV] [ACCEPTANCE_FILE]
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -50,7 +51,7 @@ if [ ! -f "$acceptance" ]; then
   exit 0
 fi
 key() { [ ! -f .agent/app ] || sed -n "s/^$1:[[:space:]]*//p" .agent/app | head -1; }
-probe() { timeout 5 bash -c "$1" > /dev/null 2>&1; }
+probe() { timeout 5 env -u AGENT_ATTACK_AUTH bash -c "$1" > /dev/null 2>&1; }
 seconds() { local value; value="$(key "$1")"; [[ "$value" =~ ^[0-9]+$ ]] && echo "$value" || echo "$2"; }
 setup="$(key setup)"
 if [ -n "$setup" ]; then

@@ -131,8 +131,13 @@ class VerdictTests(unittest.TestCase):
         served = "start: npm run start\nurl: http://127.0.0.1:3000\n"
         kw = proof_kw(HEAD)
         verdict, reasons = gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root, base_app=served, **kw)
-        self.assertEqual(verdict, "hold")
+        self.assertEqual(verdict, "changes")
         self.assertTrue(any("attack has no proof" in r for r in reasons))
+        self.assertTrue(any("stops serving the app" in r for r in reasons))
+        kw["proof"] = gate.pg.ci_proof(ACCEPT, HEAD, True, "")
+        verdict, reasons = gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root, base_app=served, **kw)
+        self.assertNotEqual(verdict, "ready")
+        (self.root / ".agent/app").write_text(served)
         kw["proof"] = gate.pg.ci_proof(ACCEPT, HEAD, True, served)
         self.assertEqual(gate.decide(self.clean(), GREEN, HEAD, led.DEFAULT_REQUIRED, BODY, self.root, base_app=served, **kw)[0], "ready")
 

@@ -83,11 +83,25 @@ def fill_params(path: str) -> list[str]:
     return [PARAM.sub(quote(value, safe=""), path) for value in VALUES]
 
 
+def read_some(answer) -> str:
+    chunks, size = [], 0
+    try:
+        while size < MAX_READ:
+            chunk = answer.read1(MAX_READ - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except (TimeoutError, socket.timeout):
+        pass
+    return b"".join(chunks).decode("utf-8", "replace")
+
+
 def send(url: str, method: str, body: bytes | None, headers: dict) -> tuple[int, str, str]:
     request = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
         with OPENER.open(request, timeout=TIMEOUT) as answer:
-            return answer.status, answer.headers.get("Content-Type", ""), answer.read(MAX_READ).decode("utf-8", "replace")
+            return answer.status, answer.headers.get("Content-Type", ""), read_some(answer)
     except urllib.error.HTTPError as err:
         return err.code, err.headers.get("Content-Type", ""), err.read(MAX_READ).decode("utf-8", "replace")
     except (TimeoutError, socket.timeout):
@@ -99,7 +113,7 @@ def send(url: str, method: str, body: bytes | None, headers: dict) -> tuple[int,
 
 
 def env_secrets() -> tuple[str, ...]:
-    return tuple(value for name, value in os.environ.items() if pg.SECRET_NAME.search(name) and STRONG.fullmatch(value))
+    return tuple(value for value in pg.secret_values(os.environ) if STRONG.fullmatch(value))
 
 
 def judge(status: int, kind: str, text: str, secrets=(), dropped_ok: bool = False) -> str | None:
@@ -135,24 +149,30 @@ def attack(base: str, routes, auth: str | None = None) -> list[str]:
     if auth:
         name, _, value = auth.partition(":")
         header, secrets = {name.strip(): value.strip()}, (value.strip(),)
+    unknown = send(base + "/__agent_no_such_route__", "GET", None, header)
+
+    def missing(status: int, text: str) -> bool:
+        return status == 404 and unknown[0] == 404 and text == unknown[2]
+
     lines = []
     for method, path, public in routes:
-        label = f"{method} {path}"
+        label = f"{method} {path}" + (" (public)" if public else "")
         plain = base + PARAM.sub("1", path)
         body = b"{}" if method != "GET" else None
         status, kind, text = send(plain, method, body, {"Content-Type": "application/json"})
         problem = judge(status, kind, text, secrets)
+        if problem is None and (public or not header) and missing(status, text):
+            problem = "route not found: the routes list or url does not match the app"
         if not public and problem is None and status not in DENY:
             problem = f"answers without auth ({status})"
-        if public and problem is None and status == 404:
-            problem = "route not found: the routes list or url does not match the app"
         lines.append(f"{'FAIL' if problem else 'ok'} {label} no credentials: {problem or status}")
         if not public and not header:
-            lines.append(f"ok {label} hostile values: skipped, set AGENT_ATTACK_AUTH to reach past sign-in")
+            lines.append(f"skip {label} hostile values: set AGENT_ATTACK_AUTH to reach past sign-in")
             continue
         if not public:
             status, kind, text = send(plain, method, body, {"Content-Type": "application/json", **header})
-            problem = judge(status, kind, text, secrets) or ("route not found: the routes list or url does not match the app" if status == 404 else None)
+            problem = judge(status, kind, text, secrets) or ("route not found: the routes list or url does not match the app"
+                                                             if missing(status, text) else None)
             lines.append(f"{'FAIL' if problem else 'ok'} {label} signed in: {problem or status}")
         for name, target, payload in probes(method, path):
             status, kind, text = send(base + target, method, payload, {"Content-Type": "application/json", **header})
@@ -163,7 +183,7 @@ def attack(base: str, routes, auth: str | None = None) -> list[str]:
 
 def alive(base: str) -> bool:
     check_target(base)
-    return send(base, "GET", None, {})[0] > 0
+    return 0 < send(base, "GET", None, {})[0] < 500
 
 
 def main(argv: list[str]) -> int:
@@ -183,6 +203,9 @@ def main(argv: list[str]) -> int:
         return 1
     print("\n".join(lines))
     failed = sum(line.startswith("FAIL") for line in lines)
+    if not any(" hostile value " in line for line in lines):
+        print("attack_app: no hostile call reached the app: set AGENT_ATTACK_AUTH or list a public route")
+        return 1
     print(f"attack_app: {len(lines) - failed} of {len(lines)} probes passed on {len(routes)} routes")
     return 1 if failed else 0
 

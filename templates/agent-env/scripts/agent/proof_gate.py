@@ -175,10 +175,14 @@ def evidence_problems(body: str, passed_checks, passed_scenarios_) -> list[str]:
     return problems
 
 
+def secret_values(env) -> list[str]:
+    return [value for name, value in env.items()
+            if SECRET_NAME.search(name) and len(value) >= 8 and (not name.upper().endswith("_URL") or "@" in value)]
+
+
 def redact(text: str, env=os.environ) -> str:
-    for name, value in env.items():
-        if SECRET_NAME.search(name) and len(value) >= 8 and (not name.upper().endswith("_URL") or "@" in value):
-            text = text.replace(value, "[redacted]")
+    for value in secret_values(env):
+        text = text.replace(value, "[redacted]")
     return SECRET_VALUE.sub("[redacted]", text)
 
 

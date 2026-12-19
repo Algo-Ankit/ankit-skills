@@ -35,8 +35,20 @@ def make_handler(flaws: set[str]):
             body = self.rfile.read(length) if length else b""
             if url.path == "/health":
                 return self.reply(200, "ok", "text/plain")
-            if "all-404" in flaws:
+            if "all-404" in flaws or url.path.startswith("/__agent"):
                 return self.reply(404, '{"error": "no such route"}')
+            if "missing-record" in flaws and url.path.rstrip("/").split("/")[-1] == "1":
+                return self.reply(404, '{"error": "no such order"}')
+            if "stream" in flaws and url.path == "/events":
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                self.wfile.write(b"data: hi\n\n")
+                self.wfile.flush()
+                __import__("time").sleep(aa.TIMEOUT + 2)
+                return None
+            if "broken" in flaws:
+                return self.reply(500, "Traceback (most recent call last):", "text/plain")
             if self.headers.get("Authorization") != TOKEN and "no-auth" not in flaws:
                 return self.reply(401, '{"error": "sign in"}')
             if "redirect" in flaws and self.headers.get("Authorization") != TOKEN:
@@ -52,6 +64,8 @@ def make_handler(flaws: set[str]):
                         return self.reply(500, "Traceback (most recent call last):\n  File app.py, line 3", "text/plain")
                     return self.reply(400, '{"error": "bad json"}')
             query = " ".join(v for vals in parse_qs(url.query).values() for v in vals) + " " + url.path
+            if "own-url" in flaws:
+                return self.reply(200, '{"next": "http://127.0.0.1:3000/orders?page=2"}')
             if "word" in flaws:
                 return self.reply(200, '{"store": "database"}')
             if "reflect" in flaws:
@@ -70,6 +84,11 @@ def make_handler(flaws: set[str]):
 
 
 class AttackTests(unittest.TestCase):
+    def setUp(self):
+        patcher = unittest.mock.patch.object(aa, "TIMEOUT", 2)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def serve(self, flaws=()):
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), make_handler(set(flaws)))
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -98,7 +117,7 @@ class AttackTests(unittest.TestCase):
     def test_without_an_auth_header_only_the_unauthenticated_probes_run(self):
         lines = self.attack(self.serve(), auth=None)
         self.assertFalse(any(line.startswith("FAIL") for line in lines), lines)
-        self.assertTrue(any("skipped" in line for line in lines))
+        self.assertTrue(any(line.startswith("skip") for line in lines))
 
     def test_only_the_local_app_is_a_target(self):
         for url in ("http://example.com", "https://10.0.0.5:3000", "http://127.0.0.1.evil.com", "file:///etc/passwd"):
@@ -172,15 +191,38 @@ class AttackTests(unittest.TestCase):
         lines = self.attack(self.serve({"all-404"}), routes="POST /orders\nGET /feed public\n")
         self.assertTrue(any("route not found" in line for line in lines), lines)
 
+    def test_ordinary_apps_do_not_fail(self):
+        cases = {"missing-record": "GET /orders/:id\nDELETE /orders/:id\nGET /products/:id public\n", "stream": "GET /events public\n"}
+        for flaw, routes in cases.items():
+            with self.subTest(flaw=flaw):
+                lines = self.attack(self.serve({flaw}), routes=routes)
+                self.assertFalse(any(line.startswith("FAIL") for line in lines), lines)
+        with unittest.mock.patch.dict(os.environ, {"APP_URL": "http://127.0.0.1:3000"}):
+            lines = self.attack(self.serve({"own-url"}))
+        self.assertFalse(any(line.startswith("FAIL") for line in lines), lines)
+
+    def test_without_a_credential_a_missing_route_or_an_empty_pass_fails(self):
+        lines = self.attack(self.serve({"all-404"}), routes="POST /orders\nDELETE /orders/:id\n", auth=None)
+        self.assertTrue(any("route not found" in line for line in lines), lines)
+        routes = Path(tempfile.mkdtemp()) / "routes.txt"
+        routes.write_text("POST /cart\n")
+        with unittest.mock.patch.dict(os.environ, {"AGENT_ATTACK_AUTH": ""}):
+            self.assertEqual(aa.main([self.serve(), str(routes)]), 1)
+
+    def test_public_routes_are_named_in_the_log(self):
+        lines = self.attack(self.serve())
+        self.assertTrue(any("GET /health (public)" in line for line in lines), lines)
+
     def test_alive_asks_the_app_itself(self):
         self.assertEqual(aa.main(["alive", self.serve()]), 0)
+        self.assertEqual(aa.main(["alive", self.serve({"broken"})]), 1)
         self.assertEqual(aa.main(["alive", "http://127.0.0.1:1"]), 1)
         self.assertEqual(aa.main(["alive", "http://example.com"]), 3)
 
     def test_main_exits_non_zero_on_a_flaw(self):
         url = self.serve({"no-auth"})
         routes = Path(tempfile.mkdtemp()) / "routes.txt"
-        routes.write_text("GET /orders/:id\n")
+        routes.write_text("GET /orders/:id\nGET /health public\n")
         self.assertEqual(aa.main([url, str(routes)]), 1)
         self.assertEqual(aa.main([self.serve(), str(routes)]), 0)
 

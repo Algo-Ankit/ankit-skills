@@ -43,3 +43,4 @@ role[/_.s-]*
 *[/_.-]pric*
 pric*
 .agent/app
+.agent/routes*

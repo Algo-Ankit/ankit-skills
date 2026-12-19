@@ -89,7 +89,7 @@
       "kind": "spoofing",
       "who": "builder agent",
       "what": "Lists no routes, a wrong url or routes the app does not have, so every probe passes without reaching a handler.",
-      "mitigation": "An empty list, no answer, or a 404 where the call should reach the route fails.",
+      "mitigation": "An empty list, no answer, a 404 the same as an unknown path's, or a pass where no hostile call reached the app fails.",
       "test": "tests/test_attack_app.py::test_a_pass_that_never_reaches_the_app_fails"
     },
     {
@@ -97,8 +97,16 @@
       "kind": "info-disclosure",
       "who": "attacker with push access",
       "what": "PR code in setup, start, a scenario or the routes command reads AGENT_ATTACK_AUTH and sends it out.",
-      "mitigation": "Only the attack pass gets the credential; every PR-controlled step runs without it.",
-      "test": "tests/e2e_attack_pass.sh::only the attack pass sees AGENT_ATTACK_AUTH"
+      "mitigation": "Only the attack pass inherits the credential, and the docs say it must be a throwaway credential for a local test user, never a real or CI secret, because same-user PR code can still read it from the process table.",
+      "test": "tests/e2e_attack_pass.sh::only the attack pass inherits AGENT_ATTACK_AUTH"
+    },
+    {
+      "id": "T11",
+      "kind": "elevation",
+      "who": "builder agent",
+      "what": "Marks an open route public, or leaves it out of the routes list, so the no-credentials probe never fails it.",
+      "mitigation": ".agent/app and .agent/routes* are sensitive paths, so the change needs a separate security review, and the attack log names every route it treated as public.",
+      "test": "tests/test_attack_app.py::test_public_routes_are_named_in_the_log"
     }
   ]
 }
