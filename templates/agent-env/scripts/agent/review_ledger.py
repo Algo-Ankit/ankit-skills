@@ -176,7 +176,7 @@ def route_paths(paths: list[str], globs) -> str:
 
 def route_finding(ledger: dict, fid: str, globs=DEFAULT_SENSITIVE) -> str:
     item = find(ledger, fid)
-    hard = item.get("attempts", 0) >= ESCALATE_AFTER or item["rating"] == "Critical" or item["reviewer"] == "human" or item.get("kind") == "security"
+    hard = item.get("attempts", 0) >= ESCALATE_AFTER or item["rating"] == "Critical" or item["reviewer"] == "human" or item.get("kind", item["reviewer"]) == "security"
     return ESCALATED_MODEL if hard or (item["file"] and route_paths([item["file"]], globs) == ESCALATED_MODEL) else BUILDER_MODEL
 
 
@@ -212,3 +212,22 @@ def globs(root: Path, name: str, default) -> list[str]:
     if not path.is_file():
         return list(default)
     return [s.strip() for s in read_capped(path).splitlines() if s.strip() and not s.startswith("#")]
+
+
+FROZEN = ("reviewer", "round", "rating", "file", "line", "problem", "evidence", "failing_test", "fix", "kind")
+
+
+def append_only(old: dict, new: dict) -> list[str]:
+    problems = []
+    if new["reviews"][:len(old["reviews"])] != old["reviews"]:
+        problems.append("a recorded review was changed or removed")
+    current = {f["id"]: f for f in new["findings"]}
+    for f in old["findings"]:
+        now = current.get(f["id"])
+        if now is None:
+            problems.append(f"{f['id']} was removed from the ledger")
+        elif any(now.get(k) != f.get(k) for k in FROZEN):
+            problems.append(f"{f['id']}: what the reviewer wrote was changed")
+        elif f["reviewer"] == "human" and now["status"] not in ("open", "fixed"):
+            problems.append(f"{f['id']} is the human's correction and can only be fixed")
+    return problems

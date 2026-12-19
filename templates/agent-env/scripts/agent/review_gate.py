@@ -6,7 +6,9 @@ resolve ID rejected --reason TEXT     close a finding; fixed ones must name the 
 correct TEXT                          record a human correction as an open High
 route [--finding ID]                  builder model: changed paths on stdin vs .agent/sensitive-paths,
                                       or one finding (Critical, security, human, sensitive file, failed fix) -> opus, else sonnet
-verdict --head SHA [--code-head SHA] [--checks F] [--body F] [--root D] [--required F] [--write]
+history OLD NEW                       refuse a ledger change that rewrites or drops what was recorded
+verdict --head SHA [--code-head SHA] [--checks F | --checks-conclusion C] [--body F] [--root D]
+        [--required F] [--sensitive F] [--write]
                                       ready (0) | changes (1) | blocked (2); usage error 3
 
 The ledger is $AGENT_FINDINGS; ship-ticket commits it as .agent/findings/<branch>.json for CI.
@@ -201,6 +203,14 @@ def write_block(body: str, card: str) -> str:
     return body.rstrip("\n") + "\n\n" + card
 
 
+def ci_checks(root: Path, head: str, conclusion: str) -> str:
+    if conclusion != "success":
+        return f"# Checks\n\nhead: {head}\ndirty: no\n\n- FAIL: the checks job ended {conclusion or 'missing'}\n"
+    path = root / ".agent/checks"
+    steps = check_steps(led.read_capped(path)) if path.is_file() else {}
+    return f"# Checks\n\nhead: {head}\ndirty: no\n\n" + "".join(f"- ok: {name} (ci)\n" for name in steps)
+
+
 def option(args: list[str], name: str) -> str | None:
     if name in args:
         i = args.index(name)
@@ -217,17 +227,25 @@ def run(argv: list[str], ledger_path: Path) -> int:
         root = Path(option(args, "--root") or ".")
         checks_path = Path(option(args, "--checks") or root / os.environ.get("AGENT_EVIDENCE_DIR", ".agent/evidence") / "checks.md")
         body_path = Path(option(args, "--body") or root / ".agent/evidence/pr.md")
-        ledger, checks, body = led.load(ledger_path), led.read_capped(checks_path), led.read_capped(body_path)
+        conclusion = option(args, "--checks-conclusion")
+        checks = ci_checks(root, head, conclusion) if conclusion is not None else led.read_capped(checks_path)
+        ledger, body = led.load(ledger_path), led.read_capped(body_path)
         required_file = option(args, "--required")
         required = led.globs(Path(required_file).parent, Path(required_file).name, led.DEFAULT_REQUIRED) if required_file else led.globs(root, ".agent/required-checks", led.DEFAULT_REQUIRED)
         verdict, reasons = decide(ledger, checks, head, required, body, root, option(args, "--code-head"))
-        card = scorecard(verdict, reasons, ledger, checks, led.globs(root, ".agent/sensitive-paths", led.DEFAULT_SENSITIVE))
+        sensitive_file = Path(option(args, "--sensitive") or root / ".agent/sensitive-paths")
+        card = scorecard(verdict, reasons, ledger, checks, led.globs(sensitive_file.parent, sensitive_file.name, led.DEFAULT_SENSITIVE))
         if "--write" in args:
             body_path.write_text(write_block(body, card), encoding="utf-8")
         print(f"Verdict: {VERDICT_TEXT[verdict]}")
         for reason in reasons:
             print(f"- {reason}")
         return EXIT[verdict]
+    if command == "history" and len(args) == 2:
+        problems = led.append_only(led.load(Path(args[0])), led.load(Path(args[1])))
+        for problem in problems:
+            print(problem)
+        return 1 if problems else 0
     ledger = led.load(ledger_path)
     if command == "route":
         fid = option(args, "--finding")

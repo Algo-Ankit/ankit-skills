@@ -54,7 +54,7 @@ Scripts decide, not you.
 5. Commit, rerun agent-check, then `$G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --body .agent/evidence/pr.md --write`, and commit the ledger. It prints `Verdict:` and writes the scorecard into the PR body. "needs changes" lists exactly what is missing: do that, back to step 2. After round 3, "blocked" keeps the PR draft and asks the human.
 
 ## PR
-- One draft PR into the default branch, title starting with the ticket ID. CI's `gate` job recomputes the verdict and fails a PR taken out of draft unless it is ready; make `gate` a required check.
+- One draft PR into the default branch, title starting with the ticket ID. The `agent-gate` workflow recomputes the verdict from base-branch code and posts the `agent-gate` status; make that status required. Reviews in the ledger are recorded by the owner, so CI checks they are consistent and append-only, not that they happened: the human merge stays the last check.
 - Body: `.agent/evidence/pr.md` with the Evidence section (prove-it), the review-gate scorecard, and open questions about behaviour, money or sensitive writes. Open it only after the verdict says ready for you, or blocked with the question.
 - Never merge, force-push or deploy unless the human says so for this PR.
 - In an interactive run, set the ticket's row in `.claude/TICKETS.md` to in-review with the PR link. Unattended runs leave that file alone.

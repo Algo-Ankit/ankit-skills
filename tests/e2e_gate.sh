@@ -84,6 +84,65 @@ git commit -qm "inv-1: record reviews"
 checks "ledger commit"
 expect 0 "$(verdict)" "" "a ledger-only commit does not make reviews stale"
 
+branch="$(git branch --show-current)"
+cigate() {
+  local code=0
+  bash scripts/agent/ci-gate.sh main "$1" "$branch" "$work/pr.md" "$2" > "$work/verdict.txt" 2>&1 || code=$?
+  echo "$code"
+}
+expect 0 "$(cigate "$(git rev-parse HEAD)" success)" "" "CI gate agrees the reviewed PR is ready"
+expect 1 "$(cigate "$(git rev-parse HEAD)" failure)" "the checks job ended failure" "CI gate fails when CI's own checks failed"
+
+git switch -q main
+printf 'notes\n' > NOTES.md
+git add NOTES.md
+git commit -qm "main moves on"
+git switch -q "$branch"
+git merge -q --no-edit main
+expect 0 "$(cigate "$(git rev-parse HEAD)" success)" "" "updating the branch from main keeps clean reviews"
+
+reviewed="$(git rev-parse HEAD)"
+python3 - "$AGENT_FINDINGS" <<'PY'
+import json, sys
+path = sys.argv[1]
+data = json.load(open(path))
+data["findings"] = [f for f in data["findings"] if f["id"] != "Q1-1"]
+json.dump(data, open(path, "w"))
+PY
+git commit -qam "hide the Critical"
+expect 1 "$(cigate "$(git rev-parse HEAD)" success)" "Q1-1 was removed from the ledger" "CI gate refuses a ledger that drops a finding"
+git reset -q --hard "$reviewed"
+
+printf '{}\n' > .agent/findings/someone-else.json
+printf 'X = 1\n' > .agent/findings/notes.py
+git add .agent/findings
+git commit -qm "touch other ledgers"
+expect 1 "$(cigate "$(git rev-parse HEAD)" success)" "may change only its own ledger" "CI gate refuses changes to other ledgers or files beside them"
+git reset -q --hard "$reviewed"
+
+mkdir -p .github/workflows
+printf 'name: fake\non: push\njobs: {}\n' > .github/workflows/fake.yml
+git add .github
+git commit -qm "add a workflow"
+expect 1 "$(cigate "$(git rev-parse HEAD)" success)" "agent branches may not change CI" "CI gate refuses a PR that edits CI"
+git reset -q --hard "$reviewed"
+
+
+code=0
+bash scripts/agent/ci-gate.sh main "$(git rev-parse HEAD)" other-branch "$work/pr.md" success > "$work/verdict.txt" 2>&1 || code=$?
+expect 1 "$code" "no review ledger" "CI gate refuses a PR with no review ledger"
+
+git switch -q main
+printf 'more notes\n' >> NOTES.md
+git commit -qam "main moves again"
+git switch -q "$branch"
+git merge -q --no-commit main > /dev/null
+printf 'HIDDEN = 1\n' >> src/cart.py
+git add -A
+git commit -qm "merge main, with a hidden edit"
+expect 1 "$(cigate "$(git rev-parse HEAD)" success)" "not HEAD" "a code edit hidden in a merge makes reviews stale"
+git reset -q --hard "$reviewed"
+
 code_change "DISCOUNT = 0" "inv-1: unreviewed change"
 checks "late change"
 expect 1 "$(verdict)" "not HEAD" "code added after the last review blocks"
@@ -93,8 +152,10 @@ form security 3
 expect 2 "$(verdict)" "all 3 rounds used" "an open Critical after 3 rounds is blocked for the human"
 
 printf 'lint\ntypes\nmutation-tests\n' > "$work/base-required"
+code=0
 $G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --body "$work/pr.md" \
-  --required "$work/base-required" > "$work/verdict.txt" || true
+  --required "$work/base-required" > "$work/verdict.txt" || code=$?
+[ "$code" -ne 0 ] || fail "base required list ignored: exit 0"
 grep -q "required check missing from .agent/checks: mutation-tests" "$work/verdict.txt" || { cat "$work/verdict.txt"; fail "base required list ignored"; }
 echo "ok   CI's base-branch required list wins over the PR's"
 echo "e2e_gate: all scenarios passed"

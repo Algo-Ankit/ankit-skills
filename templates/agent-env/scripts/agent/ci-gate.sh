@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# The CI review gate. Run it from a checkout of the base branch: its scripts,
+# required checks and sensitive paths are the ones that count. The PR is read
+# only as data (git archive and git show); none of its code runs here.
+# usage: ci-gate.sh BASE_REF HEAD_SHA BRANCH BODY_FILE CHECKS_CONCLUSION
+# Exit 0 ready, 1 not ready, 2 blocked for the human, 3 usage error.
+set -euo pipefail
+[ "$#" -eq 5 ] || { echo "usage: ci-gate.sh BASE_REF HEAD_SHA BRANCH BODY_FILE CHECKS_CONCLUSION" >&2; exit 3; }
+base="$1" head="$2" branch="$3" body="$4" conclusion="$5"
+kit="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+root="$(git rev-parse --show-toplevel)"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work:?}"' EXIT
+problems="$work/problems.txt"
+: > "$problems"
+problem() { printf -- '- %s\n' "$1" >> "$problems"; }
+
+ledger="$(bash "$kit/ledger-path.sh" "$branch")"
+merge_base="$(git merge-base "$base" "$head")"
+if [ -z "$(git ls-tree --name-only "$head" -- "$ledger")" ]; then
+  if [ "${AGENT_GATE_SKIP_NO_LEDGER:-}" = "true" ]; then
+    echo "Verdict: not enforced (no review ledger, and AGENT_GATE_SKIP_NO_LEDGER is true)"
+    exit 0
+  fi
+  problem "no review ledger at $ledger: ship the PR through ship-ticket, or set AGENT_GATE_SKIP_NO_LEDGER for human PRs"
+fi
+[ "$(git ls-tree --format='%(objectmode)' "$head" -- "$ledger")" != "120000" ] || problem "$ledger is a symlink"
+
+if ! git -c core.quotePath=false diff --text -z --numstat --no-renames "$merge_base" "$head" \
+    | python3 -I "$kit/agent_flow.py" protected > "$work/lane.txt"; then
+  while IFS= read -r line; do problem "$line"; done < "$work/lane.txt"
+fi
+while IFS= read -r -d '' other; do
+  problem "$other: this PR may change only its own ledger"
+done < <(git diff -z --name-only "$merge_base" "$head" -- .agent/findings ":(exclude)$ledger")
+
+previous="$work/previous.json"
+printf '{"seq": 0, "reviews": [], "findings": []}\n' > "$previous"
+for commit in $(git rev-list --reverse "$merge_base..$head" -- "$ledger"); do
+  if git show "$commit:$ledger" > "$work/next.json" 2>/dev/null; then
+    if ! python3 -I "$kit/review_gate.py" history "$previous" "$work/next.json" > "$work/history.txt" 2>&1; then
+      while IFS= read -r line; do problem "ledger history at ${commit:0:12}: $line"; done < "$work/history.txt"
+    fi
+    cp "$work/next.json" "$previous"
+  else
+    problem "ledger was deleted at ${commit:0:12}"
+  fi
+done
+
+tree="$work/tree"
+mkdir -p "$tree"
+git archive "$head" | tar -x -C "$tree"
+status=0
+AGENT_FINDINGS="$tree/$ledger" python3 -I "$kit/review_gate.py" verdict --head "$head" \
+  --code-head "$(bash "$kit/gate-head.sh" "$head" "$ledger")" --checks-conclusion "$conclusion" \
+  --body "$body" --root "$tree" --required "$root/.agent/required-checks" \
+  --sensitive "$root/.agent/sensitive-paths" > "$work/verdict.txt" 2>&1 || status=$?
+
+if [ -s "$problems" ]; then
+  echo "Verdict: needs changes"
+  cat "$problems"
+  sed '1d' "$work/verdict.txt"
+  [ "$status" -eq 2 ] && exit 2
+  exit 1
+fi
+cat "$work/verdict.txt"
+exit "$status"

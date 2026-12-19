@@ -152,6 +152,17 @@ class CliTests(unittest.TestCase):
             self.assertEqual(gate.main(args, ledger_path=ledger_path), 0)
             self.assertEqual(gate.main(args + ["--required", str(root / "base-required")], ledger_path=ledger_path), 1)
 
+    def test_ci_builds_check_results_from_the_checks_job_conclusion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".agent").mkdir()
+            (root / ".agent/checks").write_text("".join(f"{n}: run-{n}\n" for n in led.DEFAULT_REQUIRED))
+            text = gate.ci_checks(root, HEAD, "success")
+            self.assertEqual(gate.check_problems(text, HEAD, led.DEFAULT_REQUIRED), [])
+            for conclusion in ("failure", "cancelled", "missing", ""):
+                with self.subTest(conclusion=conclusion):
+                    self.assertTrue(gate.check_problems(gate.ci_checks(root, HEAD, conclusion), HEAD, led.DEFAULT_REQUIRED))
+
     def test_usage_error_is_not_ready(self):
         self.assertEqual(gate.main([], ledger_path=Path("unused.json")), 3)
 

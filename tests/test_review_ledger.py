@@ -128,8 +128,51 @@ class FixAndRouteTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             led.add(led.empty_ledger(), review("combined", findings=[finding(kind="style")]), HEAD)
 
+    def test_older_security_findings_without_kind_still_go_to_the_large_builder(self):
+        ledger = ledger_with(review("security", findings=[finding(rating="Low", file="src/ui/a.ts")]))
+        del ledger["findings"][0]["kind"]
+        self.assertEqual(led.route_finding(ledger, "S1-1"), "opus")
+
     def test_reviewers_always_use_the_large_model(self):
         self.assertEqual(led.REVIEWER_MODEL, "opus")
+
+
+class AppendOnlyTests(unittest.TestCase):
+    def setUp(self):
+        self.old = ledger_with(review("quality", 1, [finding()]), review("security", 1))
+        led.correct(self.old, "Use integer paise")
+
+    def grow(self):
+        new = json.loads(json.dumps(self.old))
+        led.resolve(new, "Q1-1", "fixed", check="tests/cart.test.ts::rejects client price", mechanism="test")
+        led.add(new, review("quality", 2), HEAD)
+        return new
+
+    def test_closing_and_adding_reviews_is_allowed(self):
+        self.assertEqual(led.append_only(self.old, self.grow()), [])
+
+    def test_deleting_a_finding_or_review_is_refused(self):
+        new = self.grow()
+        new["findings"] = [f for f in new["findings"] if f["id"] != "Q1-1"]
+        self.assertTrue(any("Q1-1" in p for p in led.append_only(self.old, new)))
+        new = self.grow()
+        new["reviews"] = new["reviews"][1:]
+        self.assertTrue(led.append_only(self.old, new))
+
+    def test_rewriting_what_a_reviewer_said_is_refused(self):
+        for field, value in (("rating", "Low"), ("problem", "fine"), ("evidence", "x" * 20), ("file", "src/other.ts")):
+            with self.subTest(field=field):
+                new = self.grow()
+                led.find(new, "Q1-1")[field] = value
+                self.assertTrue(any("Q1-1" in p for p in led.append_only(self.old, new)))
+
+    def test_a_human_correction_cannot_be_dropped_or_reopened_as_rejected(self):
+        new = self.grow()
+        new["findings"] = [f for f in new["findings"] if f["id"] != "H-1"]
+        self.assertTrue(any("H-1" in p for p in led.append_only(self.old, new)))
+        new = self.grow()
+        led.find(new, "H-1")["status"] = "rejected"
+        self.assertTrue(any("H-1" in p for p in led.append_only(self.old, new)))
 
 
 class TemplateTests(unittest.TestCase):

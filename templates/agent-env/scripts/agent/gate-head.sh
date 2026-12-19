@@ -1,5 +1,19 @@
 #!/usr/bin/env bash
-# Prints the newest commit that changed anything other than the findings
-# ledgers, so a commit that only records reviews does not make them stale.
+# Prints the commit the reviews must have seen: the newest commit on the
+# branch's own line that changed anything other than this branch's ledger.
+# A merge of the base counts only if its own resolution changed code, so
+# updating the branch from main does not make clean reviews stale.
+# usage: gate-head.sh [REV] [LEDGER]
 set -euo pipefail
-git log -1 --format=%H -- . ':(exclude).agent/findings'
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+rev="${1:-HEAD}"
+ledger="${2:-$(bash "$here/ledger-path.sh")}"
+code="$(git log -1 --first-parent --no-merges --format=%H "$rev" -- . ":(exclude)$ledger")"
+[ -n "$code" ] || code="$(git rev-parse "$rev")"
+for merge in $(git rev-list --first-parent --merges "$code..$rev"); do
+  if [ -n "$(git show --cc --format= "$merge" -- . ":(exclude)$ledger")" ]; then
+    code="$merge"
+    break
+  fi
+done
+echo "$code"
