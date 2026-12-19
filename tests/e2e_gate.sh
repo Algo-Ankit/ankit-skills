@@ -44,8 +44,10 @@ code_change() { printf '%s\n' "$1" >> src/cart.py; git add -A; git commit -qm "$
 checks() { bash scripts/agent/agent-check.sh > "$work/checks.log" 2>&1 || { cat "$work/checks.log"; fail "agent-check red: $1"; }; }
 form() { printf '{"reviewer": "%s", "round": %s, "findings": [%s], "reopens": [%s]}\n' "$1" "$2" "${3:-}" "${4:-}" > "$work/form.json"; $G add "$work/form.json" --head "$(git rev-parse HEAD)" > /dev/null; }
 verdict() {
-  local code=0
-  $G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --body "$work/pr.md" > "$work/verdict.txt" || code=$?
+  local code=0 paths="$work/paths"
+  bash scripts/agent/review-paths.sh main HEAD "$AGENT_FINDINGS" "$paths"
+  $G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate-head.sh)" --body "$work/pr.md" \
+    --changed "$paths/changed" --fix-changed "$paths/fix-changed" > "$work/verdict.txt" || code=$?
   echo "$code"
 }
 expect() {
@@ -252,4 +254,8 @@ git init -q -b main "$rr"
 got="$(cd "$rr" && bash "$app/scripts/agent/revert-rate.sh" main 90)"
 [ "$got" = "Revert rate, last 90 days on the base: 1 reverts for 2 merged PRs with a ledger." ] || fail "revert rate: $got"
 echo "ok   the revert rate counts only reverts of ledger PRs, and not reverts or reapplies as merges"
+(cd "$rr" && git reset -q --hard HEAD~2 && git commit -q --amend -m 'Revert "Revert "PR 2""')
+got="$(cd "$rr" && bash "$app/scripts/agent/revert-rate.sh" main 90)"
+[ "$got" = "Revert rate, last 90 days on the base: 1 reverts for 2 merged PRs with a ledger." ] || fail "re-land counted: $got"
+echo "ok   a re-land titled Revert \"Revert ...\" is not a second revert"
 echo "e2e_gate: all scenarios passed"

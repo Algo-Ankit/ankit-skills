@@ -117,6 +117,8 @@ def add(ledger: dict, raw_text: str, head: str) -> list[str]:
         raise ValueError(f"findings must be a list of at most {MAX_FINDINGS}")
     if any(r["reviewer"] == reviewer and r["round"] == round_ for r in ledger["reviews"]):
         raise ValueError(f"{reviewer} round {round_} is already recorded; a new round needs a fresh reviewer")
+    if round_ < max((r["round"] for r in ledger["reviews"]), default=1):
+        raise ValueError(f"round {round_} is lower than a round already recorded")
     parsed = [parse_finding(item, reviewer) for item in raw]
     seq = next_seq(ledger)
     reopen(ledger, doc.get("reopens", []), seq)
@@ -203,7 +205,11 @@ def well_formed(ledger: object) -> bool:
         return False
     review_types = {"reviewer": str, "round": int, "seq": int, "head": str}
     finding_types = {"id": str, "status": str, "rating": str, "reviewer": str, "round": int, "file": str, "problem": str}
-    return all(isinstance(r, dict) and all(isinstance(r.get(k), t) for k, t in review_types.items()) for r in ledger["reviews"]) and all(
+    if not all(isinstance(r, dict) and all(isinstance(r.get(k), t) for k, t in review_types.items()) and SHA.match(r["head"])
+               for r in ledger["reviews"]):
+        return False
+    rounds = [r["round"] for r in sorted(ledger["reviews"], key=lambda r: r["seq"])]
+    return rounds == sorted(rounds) and all(
         isinstance(f, dict) and all(isinstance(f.get(k), t) for k, t in finding_types.items()) for f in ledger["findings"])
 
 
@@ -231,3 +237,26 @@ def append_only(old: dict, new: dict) -> list[str]:
         elif f["reviewer"] == "human" and now["status"] not in ("open", "fixed"):
             problems.append(f"{f['id']} is the human's correction and can only be fixed")
     return problems
+
+
+def read_paths(name: str | None) -> list[str]:
+    text = read_capped(Path(name)) if name else ""
+    return [p for p in (text.split("\0") if "\0" in text else text.splitlines()) if p]
+
+
+def read_fix_records(name: str | None) -> list[tuple[int, str]]:
+    records = []
+    for item in read_paths(name):
+        seq, sep, path = item.partition("\t")
+        if sep and seq.isdigit() and path:
+            records.append((int(seq), path))
+    return records
+
+
+def option(args: list[str], name: str) -> str | None:
+    if name in args:
+        i = args.index(name)
+        if i + 1 < len(args):
+            return args[i + 1]
+        raise ValueError(f"{name} needs a value")
+    return None

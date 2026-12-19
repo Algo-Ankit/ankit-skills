@@ -65,6 +65,12 @@ class GateWorkflowContract(unittest.TestCase):
         self.assertRegex(self.text, r"push:\n\s+branches: \[main\]")
         self.assertIn("bash scripts/agent/gate-pr.sh", self.text)
 
+    def test_a_push_to_main_resets_every_open_pr_before_judging(self):
+        reset = self.text.index("-f status=in_progress")
+        judge = self.text.index("bash scripts/agent/gate-pr.sh \"$pr\" || failed")
+        self.assertLess(reset, judge)
+        self.assertNotIn("timeout-minutes: 5\n", self.text)
+
     def test_agent_pr_no_longer_holds_a_gate_job(self):
         self.assertNotIn("\n  gate:\n", PR_WORKFLOW.read_text(encoding="utf-8"))
 

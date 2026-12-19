@@ -76,30 +76,16 @@ for commit in $(git rev-list --reverse "$merge_base..$head" -- "$ledger"); do
   fi
 done
 
-git diff --name-only --no-renames "$merge_base" "$head" > "$work/changed.txt"
 tree="$work/tree"
 mkdir -p "$tree"
 git archive "$head" | tar -x -C "$tree"
 find "$tree" -type l -delete
-: > "$work/fix-changed.txt"
-if [ -f "$tree/$ledger" ]; then
-  read -r fix_from fix_to < <(python3 -I -c '
-import json, sys
-reviews = sorted(json.load(open(sys.argv[1])).get("reviews", []), key=lambda r: r.get("seq", 0))
-if len(reviews) > 1 and reviews[-1].get("reviewer") == "combined":
-    print(reviews[-2].get("head", "-"), reviews[-1].get("head", "-"))
-else:
-    print("- -")
-' "$tree/$ledger" 2>/dev/null || echo "- -") || true
-  if [ "${fix_from:--}" != "-" ] && git cat-file -e "${fix_from}^{commit}" 2>/dev/null && git cat-file -e "${fix_to:--}^{commit}" 2>/dev/null; then
-    git diff --name-only --no-renames "$fix_from" "$fix_to" > "$work/fix-changed.txt"
-  fi
-fi
+bash "$kit/review-paths.sh" "$merge_base" "$head" "$tree/$ledger" "$work/paths"
 status=0
 AGENT_FINDINGS="$tree/$ledger" python3 -I "$kit/review_gate.py" verdict --head "$head" \
   --code-head "$(bash "$kit/gate-head.sh" "$head" "$ledger" "$base")" --checks-conclusion "$conclusion" \
   --body "$body" --root "$tree" --required "$root/.agent/required-checks" \
-  --sensitive "$root/.agent/sensitive-paths" --changed "$work/changed.txt" --fix-changed "$work/fix-changed.txt" > "$work/verdict.txt" 2>&1 || status=$?
+  --sensitive "$root/.agent/sensitive-paths" --changed "$work/paths/changed" --fix-changed "$work/paths/fix-changed" > "$work/verdict.txt" 2>&1 || status=$?
 
 {
   echo "This verdict is for PR head ${head:0:12} on base $(git rev-parse --short=12 "$base"); it expires when either moves."

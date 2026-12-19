@@ -124,8 +124,13 @@ class ScorecardTests(unittest.TestCase):
 class PlanTests(unittest.TestCase):
     SENSITIVE = led.DEFAULT_SENSITIVE
 
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        (self.root / "tests").mkdir()
+        (self.root / "tests/x.test.ts").write_text("it('y', () => {})\n")
+
     def plan(self, ledger, changed=("src/ui/list.ts",), head=HEAD):
-        return gate.plan(ledger, list(changed), head, self.SENSITIVE)
+        return gate.plan(ledger, list(changed), head, self.SENSITIVE, self.root)
 
     def test_first_pass_is_two_strong_reviewers(self):
         self.assertEqual(self.plan(led.empty_ledger())[0], "quality+security")
@@ -152,6 +157,11 @@ class PlanTests(unittest.TestCase):
     def test_no_rounds_left_goes_to_the_human(self):
         ledger = ledger_with(review("quality", 1), review("security", 1), review("combined", 2), review("combined", 3), head="c" * 40)
         self.assertEqual(self.plan(ledger)[0], "human")
+
+    def test_a_missing_check_plans_fix_not_a_review(self):
+        ledger = ledger_with(review("quality", 1, [finding(file="src/ui/list.ts")]), review("security", 1))
+        led.resolve(ledger, "Q1-1", "fixed", check="tests/x.test.ts::does not exist", mechanism="test")
+        self.assertEqual(self.plan(ledger)[0], "fix")
 
     def test_a_closed_critical_needs_its_own_kind_not_a_combined_checker(self):
         root = Path(tempfile.mkdtemp())
@@ -217,32 +227,70 @@ class EnforcedPlanTests(unittest.TestCase):
 
 
 class WideningTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        (self.root / "tests").mkdir()
+        (self.root / "tests/cart.test.ts").write_text("it('rejects client price', () => {})\n")
+
     def ledger(self):
         ledger = ledger_with(review("quality", 1, [finding(rating="Medium", file="src/ui/list.ts")]), review("security", 1), head="c" * 40)
         led.resolve(ledger, "Q1-1", "fixed", check="tests/cart.test.ts::rejects client price", mechanism="test")
         return ledger
 
+    def plan(self, ledger, pending):
+        return gate.plan(ledger, [], HEAD, led.DEFAULT_SENSITIVE, self.root, [(0, p) for p in pending])[0]
+
+    def problems(self, ledger, records):
+        return gate.review_problems(ledger, self.root, HEAD, [], led.DEFAULT_SENSITIVE, records)[0]
+
     def test_fix_inside_the_finding_and_its_tests_stays_one_checker(self):
-        self.assertEqual(gate.widening(self.ledger(), ["src/ui/list.ts", "tests/list.test.ts"]), [])
-        self.assertEqual(gate.plan(self.ledger(), [], HEAD, led.DEFAULT_SENSITIVE, Path("."), ["src/ui/list.ts"])[0], "combined")
+        self.assertEqual(gate.widening(self.ledger(), ["src/ui/list.ts", "tests/list.test.ts", "src/ui/test_list.py"]), [])
+        self.assertEqual(self.plan(self.ledger(), ["src/ui/list.ts"]), "combined")
 
     def test_fix_that_changes_scope_or_a_guardrail_widens_to_two_reviewers(self):
         for path in ("src/billing/other.ts", "src/ui/new_feature.ts", ".github/workflows/ci.yml", "scripts/agent/agent-check.sh",
-                     ".agent/checks", "AGENTS.md", ".claude/settings.json"):
+                     ".agent/checks", "AGENTS.md", ".claude/settings.json", "src/api/test-mode.ts", "src/spec/router.ts",
+                     gate.UNKNOWN_RANGE):
             with self.subTest(path=path):
                 self.assertTrue(gate.widening(self.ledger(), ["src/ui/list.ts", path]))
-                self.assertEqual(gate.plan(self.ledger(), [], HEAD, led.DEFAULT_SENSITIVE, Path("."), ["src/ui/list.ts", path])[0], "quality+security")
+                self.assertEqual(self.plan(self.ledger(), ["src/ui/list.ts", path]), "quality+security")
 
     def test_verdict_refuses_a_lone_checker_on_a_widened_fix(self):
-        root = Path(tempfile.mkdtemp())
-        (root / "tests").mkdir()
-        (root / "tests/cart.test.ts").write_text("it('rejects client price', () => {})\n")
         ledger = self.ledger()
         led.add(ledger, review("combined", 2), HEAD)
-        ok, _ = gate.review_problems(ledger, root, HEAD, [], led.DEFAULT_SENSITIVE, ["src/ui/list.ts"])
-        self.assertEqual(ok, [])
-        bad, _ = gate.review_problems(ledger, root, HEAD, [], led.DEFAULT_SENSITIVE, ["src/ui/list.ts", "AGENTS.md"])
-        self.assertTrue(any("scope or a guardrail" in p for p in bad))
+        seq = ledger["reviews"][-1]["seq"]
+        self.assertEqual(self.problems(ledger, [(seq, "src/ui/list.ts")]), [])
+        self.assertTrue(any("scope or a guardrail" in p for p in self.problems(ledger, [(seq, "src/ui/list.ts"), (seq, "AGENTS.md")])))
+
+    def test_a_widened_fix_stays_widened_after_a_later_lone_checker(self):
+        ledger = self.ledger()
+        led.add(ledger, review("combined", 2), HEAD)
+        widened = ledger["reviews"][-1]["seq"]
+        led.add(ledger, review("combined", 3), HEAD)
+        later = ledger["reviews"][-1]["seq"]
+        records = [(widened, "src/orders.ts"), (later, "src/ui/list.ts")]
+        self.assertTrue(any("scope or a guardrail" in p for p in self.problems(ledger, records)))
+
+    def test_two_fresh_reviewers_after_the_widened_fix_clear_it(self):
+        ledger = self.ledger()
+        led.add(ledger, review("combined", 2), HEAD)
+        records = [(ledger["reviews"][-1]["seq"], "src/orders.ts")]
+        led.add(ledger, review("quality", 3), HEAD)
+        led.add(ledger, review("security", 3), HEAD)
+        self.assertEqual(self.problems(ledger, records), [])
+
+    def test_round_labels_cannot_go_back(self):
+        ledger = self.ledger()
+        led.add(ledger, review("combined", 2), HEAD)
+        with self.assertRaisesRegex(ValueError, "lower than a round"):
+            led.add(ledger, review("combined", 1), HEAD)
+        ledger["reviews"].append({"reviewer": "combined", "round": 1, "seq": 99, "head": HEAD})
+        self.assertFalse(led.well_formed(ledger))
+
+    def test_review_heads_must_be_commit_ids(self):
+        ledger = self.ledger()
+        ledger["reviews"][0]["head"] = "HEAD~1"
+        self.assertFalse(led.well_formed(ledger))
 
 
 class CliTests(unittest.TestCase):

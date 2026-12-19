@@ -9,8 +9,10 @@ name: agent-gate
 # workflow could still report under that name, which is why the gate fails
 # any PR that edits CI: review .github/ changes yourself (CODEOWNERS helps).
 # A push to main re-judges every open PR, so a verdict holds only for the
-# exact pair of PR head and main it was made on. Also turn on "Require
-# branches to be up to date before merging" (or a merge queue).
+# exact pair of PR head and main it was made on. Every open PR's check is set
+# back to in progress first, so one this run never reaches cannot merge on the
+# old verdict. Also turn on "Require branches to be up to date before merging"
+# (or a merge queue): that setting is the real guard.
 # A PR without a review ledger fails unless AGENT_GATE_SKIP_NO_LEDGER is "true".
 # Fork PRs stay red: GitHub lists no pull request on a fork's workflow runs.
 # Anyone with write access can still push a workflow on a branch that is never
@@ -39,7 +41,7 @@ concurrency:
 jobs:
   gate:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 30
     env:
       GH_TOKEN: ${{ github.token }}
       REPO: ${{ github.repository }}
@@ -60,10 +62,17 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "push" ]; then
-            for pr in $(gh api --paginate "repos/$REPO/pulls?state=open&base=$DEFAULT_BRANCH&per_page=100" --jq '.[].number'); do
-              bash scripts/agent/gate-pr.sh "$pr" || true
-            done
-            echo "Re-judged the open PRs against the new $DEFAULT_BRANCH."
+            gh api --paginate "repos/$REPO/pulls?state=open&base=$DEFAULT_BRANCH&per_page=100" \
+              --jq '.[] | "\(.number) \(.head.sha)"' > open-prs.txt
+            while read -r _ sha; do
+              gh api -X POST "repos/$REPO/check-runs" -f name=agent-gate -f head_sha="$sha" -f status=in_progress \
+                -f "output[title]=Waiting for a fresh verdict" -f "output[summary]=$DEFAULT_BRANCH moved; the old verdict no longer counts." > /dev/null
+            done < open-prs.txt
+            failed=0
+            while read -r pr _; do
+              bash scripts/agent/gate-pr.sh "$pr" || failed=$((failed + 1))
+            done < open-prs.txt
+            echo "Re-judged $(wc -l < open-prs.txt) open PRs against the new $DEFAULT_BRANCH; $failed not ready or not judged."
             exit 0
           fi
           pr="$EVENT_PR"

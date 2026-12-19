@@ -6,8 +6,9 @@ resolve ID rejected --reason TEXT     close a finding; fixed ones must name the 
 correct TEXT                          record a human correction as an open High
 route [--finding ID]                  builder model: changed paths on stdin vs .agent/sensitive-paths,
                                       or one finding (Critical, security, human, sensitive file, failed fix) -> opus, else sonnet
-plan --head SHA                       next review: quality+security, combined, fix, none or human
-                                      (every path the PR changes on stdin; --fix-changed F: paths since the last review)
+plan --head SHA [--changed F] [--fix-changed F]
+                                      next review: quality+security, combined, fix, none or human
+                                      (review-paths.sh writes both files; without --changed, paths come on stdin)
 history OLD NEW                       refuse a ledger change that rewrites or drops what was recorded
 verdict --head SHA [--code-head SHA] [--checks F | --checks-conclusion C] [--body F] [--root D]
         [--required F] [--sensitive F] [--changed F] [--fix-changed F] [--write]
@@ -153,6 +154,10 @@ def sensitive_touched(changed: list[str], sensitive) -> list[str]:
 GUARDRAILS = (".github/", "scripts/agent/", ".agent/", ".claude/", "AGENTS.md", "CLAUDE.md", "GEMINI.md", ".mcp.json")
 
 
+TEST_FILE = re.compile(r"(^(tests?|spec)/|(^|/)__tests__/|(^|/)test_[^/]*\.py$|_test\.[^/]+$|\.(test|spec)\.[^/]+$)")
+UNKNOWN_RANGE = "(unknown fix range)"
+
+
 def widening(ledger: dict, fix_changed: list[str], sensitive=led.DEFAULT_SENSITIVE) -> list[str]:
     named = {f["file"] for f in ledger["findings"] if f["file"]}
     found = []
@@ -163,9 +168,23 @@ def widening(ledger: dict, fix_changed: list[str], sensitive=led.DEFAULT_SENSITI
             found.append(f"{path} (guardrail)")
         elif sensitive_touched([path], sensitive):
             found.append(f"{path} (sensitive)")
-        elif path not in named and not TEST_PATH.search(path.lower()):
+        elif path not in named and not TEST_FILE.search(path.lower()):
             found.append(f"{path} (outside the findings)")
     return found
+
+
+def unconfirmed_widening(ledger: dict, fix_records, sensitive=led.DEFAULT_SENSITIVE) -> list[str]:
+    by_seq: dict[int, list[str]] = {}
+    for seq, path in fix_records:
+        by_seq.setdefault(seq, []).append(path)
+    reviews = ledger["reviews"]
+    wide: list[str] = []
+    for r in reviews:
+        found = widening(ledger, by_seq.get(r["seq"], []), sensitive) if r["reviewer"] == "combined" else []
+        later = {x["reviewer"] for x in reviews if x["seq"] > r["seq"]}
+        if found and not {"quality", "security"} <= later:
+            wide += [p for p in found if p not in wide]
+    return wide
 
 
 def plan(ledger: dict, changed: list[str], head: str, sensitive, root: Path = Path("."), fix_changed=()) -> tuple[str, str]:
@@ -174,9 +193,14 @@ def plan(ledger: dict, changed: list[str], head: str, sensitive, root: Path = Pa
         return "quality+security", "first pass: two fresh strong reviewers, the whole diff"
     if any(f["status"] == "open" and f["rating"] in led.BLOCKING for f in ledger["findings"]):
         return "fix", "fix the open Critical, High and Medium findings first"
-    problems, stuck = review_problems(ledger, root, head, changed, sensitive)
-    wide = widening(ledger, list(fix_changed), sensitive)
-    if not problems and not wide:
+    unreal = [f["id"] for f in ledger["findings"] if f["status"] == "fixed" and f.get("mechanism") != "prose"
+              and not check_exists(f.get("check", ""), f.get("mechanism", ""), root)]
+    if unreal:
+        return "fix", "make the checks real for " + ", ".join(unreal[:5]) + ": no reviewer can clear that"
+    problems, stuck = review_problems(ledger, root, head, changed, sensitive, fix_changed)
+    pending = widening(ledger, [path for seq, path in fix_changed if seq == 0], sensitive)
+    wide = unconfirmed_widening(ledger, fix_changed, sensitive) + pending
+    if not problems and not pending:
         return "none", "nothing to confirm and the reviews saw HEAD: run the verdict"
     if stuck or max(r["round"] for r in reviews) >= led.MAX_ROUNDS:
         return "human", "all rounds used: the human reviews what changed"
@@ -213,9 +237,8 @@ def review_problems(ledger: dict, root: Path, head: str, changed=(), sensitive=l
         if newest_security is None or newest_security["head"] != head:
             stuck = stuck or last >= led.MAX_ROUNDS
             problems.append(f"the PR touches sensitive paths ({', '.join(touched[:3])}): a separate security review must have seen HEAD")
-    newest = max(reviews, key=lambda r: r["seq"], default=None)
-    wide = widening(ledger, list(fix_changed), sensitive)
-    if newest and newest["reviewer"] == "combined" and newest["round"] > 1 and wide:
+    wide = unconfirmed_widening(ledger, fix_changed, sensitive)
+    if wide:
         stuck = stuck or last >= led.MAX_ROUNDS
         problems.append("the last fix changed scope or a guardrail (" + ", ".join(wide[:3]) + "): two fresh reviewers must confirm it")
     open_blocking = [f for f in ledger["findings"] if f["status"] == "open" and f["rating"] in led.BLOCKING]
@@ -287,34 +310,23 @@ def ci_checks(root: Path, head: str, conclusion: str) -> str:
     return f"# Checks\n\nhead: {head}\ndirty: no\n\n" + "".join(f"- ok: {name} (ci)\n" for name in steps)
 
 
-def option(args: list[str], name: str) -> str | None:
-    if name in args:
-        i = args.index(name)
-        if i + 1 < len(args):
-            return args[i + 1]
-        raise ValueError(f"{name} needs a value")
-    return None
-
-
 def run(argv: list[str], ledger_path: Path) -> int:
     command, args = argv[0], argv[1:]
     if command == "verdict":
-        head = option(args, "--head") or ""
-        root = Path(option(args, "--root") or ".")
-        checks_path = Path(option(args, "--checks") or root / os.environ.get("AGENT_EVIDENCE_DIR", ".agent/evidence") / "checks.md")
-        body_path = Path(option(args, "--body") or root / ".agent/evidence/pr.md")
-        conclusion = option(args, "--checks-conclusion")
+        head = led.option(args, "--head") or ""
+        root = Path(led.option(args, "--root") or ".")
+        checks_path = Path(led.option(args, "--checks") or root / os.environ.get("AGENT_EVIDENCE_DIR", ".agent/evidence") / "checks.md")
+        body_path = Path(led.option(args, "--body") or root / ".agent/evidence/pr.md")
+        conclusion = led.option(args, "--checks-conclusion")
         checks = ci_checks(root, head, conclusion) if conclusion is not None else led.read_capped(checks_path)
         ledger, body = led.load(ledger_path), led.read_capped(body_path)
-        required_file = option(args, "--required")
+        required_file = led.option(args, "--required")
         required = led.globs(Path(required_file).parent, Path(required_file).name, led.DEFAULT_REQUIRED) if required_file else led.globs(root, ".agent/required-checks", led.DEFAULT_REQUIRED)
-        changed_file = option(args, "--changed")
-        changed = [p for p in led.read_capped(Path(changed_file)).splitlines() if p] if changed_file else []
-        sensitive_file = Path(option(args, "--sensitive") or root / ".agent/sensitive-paths")
+        changed = led.read_paths(led.option(args, "--changed"))
+        sensitive_file = Path(led.option(args, "--sensitive") or root / ".agent/sensitive-paths")
         sensitive = led.globs(sensitive_file.parent, sensitive_file.name, led.DEFAULT_SENSITIVE)
-        fix_file = option(args, "--fix-changed")
-        fix_changed = [p for p in led.read_capped(Path(fix_file)).splitlines() if p] if fix_file else []
-        verdict, reasons = decide(ledger, checks, head, required, body, root, option(args, "--code-head"), changed, sensitive, fix_changed)
+        fix_changed = led.read_fix_records(led.option(args, "--fix-changed"))
+        verdict, reasons = decide(ledger, checks, head, required, body, root, led.option(args, "--code-head"), changed, sensitive, fix_changed)
         card = scorecard(verdict, reasons, ledger, checks, sensitive)
         if "--write" in args:
             body_path.write_text(write_block(body, card), encoding="utf-8")
@@ -325,10 +337,10 @@ def run(argv: list[str], ledger_path: Path) -> int:
     if command == "plan":
         ledger = led.load(ledger_path)
         sensitive = led.globs(Path("."), ".agent/sensitive-paths", led.DEFAULT_SENSITIVE)
-        changed = [p for p in re.split(r"[\0\n]", sys.stdin.read()) if p and not p.startswith(".agent/findings/")]
-        fix_file = option(args, "--fix-changed")
-        fix_changed = [p for p in led.read_capped(Path(fix_file)).splitlines() if p] if fix_file else []
-        choice, why = plan(ledger, changed, option(args, "--head") or "", sensitive, Path("."), fix_changed)
+        listed = led.read_paths(led.option(args, "--changed")) if "--changed" in args else re.split(r"[\0\n]", sys.stdin.read())
+        changed = [p for p in listed if p and not p.startswith(".agent/findings/")]
+        fix_changed = led.read_fix_records(led.option(args, "--fix-changed"))
+        choice, why = plan(ledger, changed, led.option(args, "--head") or "", sensitive, Path("."), fix_changed)
         print(f"{choice}: {why}")
         return 0
     if command == "history" and len(args) == 2:
@@ -338,16 +350,16 @@ def run(argv: list[str], ledger_path: Path) -> int:
         return 1 if problems else 0
     ledger = led.load(ledger_path)
     if command == "route":
-        fid = option(args, "--finding")
+        fid = led.option(args, "--finding")
         paths = re.split(r"[\0\n]", sys.stdin.read()) if fid is None else []
         sensitive = led.globs(Path("."), ".agent/sensitive-paths", led.DEFAULT_SENSITIVE)
         print(led.route_finding(ledger, fid, sensitive) if fid else led.route_paths([p for p in paths if p], sensitive))
         return 0
     if command == "add" and len(args) == 3:
-        for note in led.add(ledger, led.read_capped(Path(args[0])), option(args, "--head") or ""):
+        for note in led.add(ledger, led.read_capped(Path(args[0])), led.option(args, "--head") or ""):
             print(note)
     elif command == "resolve" and len(args) >= 2:
-        led.resolve(ledger, args[0], args[1], option(args, "--check"), option(args, "--mechanism"), option(args, "--reason"))
+        led.resolve(ledger, args[0], args[1], led.option(args, "--check"), led.option(args, "--mechanism"), led.option(args, "--reason"))
     elif command == "correct" and len(args) == 1:
         led.correct(ledger, args[0])
     else:

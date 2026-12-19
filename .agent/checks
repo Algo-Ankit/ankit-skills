@@ -9,3 +9,4 @@ e2e-local: bash tests/e2e_local_loop.sh
 e2e-hooks: bash tests/e2e_hooks.sh
 e2e-setup: bash tests/e2e_setup.sh
 e2e-gate: bash tests/e2e_gate.sh
+e2e-gate-attacks: bash tests/e2e_gate_attacks.sh
