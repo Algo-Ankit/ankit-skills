@@ -76,6 +76,7 @@ for commit in $(git rev-list --reverse "$merge_base..$head" -- "$ledger"); do
   fi
 done
 
+git diff --name-only --no-renames "$merge_base" "$head" > "$work/changed.txt"
 tree="$work/tree"
 mkdir -p "$tree"
 git archive "$head" | tar -x -C "$tree"
@@ -84,11 +85,9 @@ status=0
 AGENT_FINDINGS="$tree/$ledger" python3 -I "$kit/review_gate.py" verdict --head "$head" \
   --code-head "$(bash "$kit/gate-head.sh" "$head" "$ledger" "$base")" --checks-conclusion "$conclusion" \
   --body "$body" --root "$tree" --required "$root/.agent/required-checks" \
-  --sensitive "$root/.agent/sensitive-paths" > "$work/verdict.txt" 2>&1 || status=$?
+  --sensitive "$root/.agent/sensitive-paths" --changed "$work/changed.txt" > "$work/verdict.txt" 2>&1 || status=$?
 
-merged="$(git log --first-parent --since=90.days --format=%H "$base" -- .agent/findings | wc -l | tr -d ' ')"
-reverts="$(git log --first-parent --since=90.days --grep='^Revert "' --format=%H "$base" | wc -l | tr -d ' ')"
-echo "Revert rate, last 90 days on the base: $reverts reverts for $merged merged PRs with a ledger." >> "$work/verdict.txt"
+bash "$kit/revert-rate.sh" "$base" 90 >> "$work/verdict.txt"
 echo "Reviews in the ledger are self-reported by the owner agent; the gate checks they are consistent, not that they ran." >> "$work/verdict.txt"
 if [ -s "$problems" ]; then
   echo "Verdict: needs changes"

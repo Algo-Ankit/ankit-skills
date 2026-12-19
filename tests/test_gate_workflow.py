@@ -57,6 +57,9 @@ class GateWorkflowContract(unittest.TestCase):
     def test_counts_other_open_prs_on_the_same_head(self):
         self.assertIn("AGENT_GATE_OTHER_PRS=", self.text)
 
+    def test_behind_main_opt_out_reaches_the_gate(self):
+        self.assertIn("AGENT_GATE_ALLOW_BEHIND: ${{ vars.AGENT_GATE_ALLOW_BEHIND }}", self.text)
+
     def test_agent_pr_no_longer_holds_a_gate_job(self):
         self.assertNotIn("\n  gate:\n", PR_WORKFLOW.read_text(encoding="utf-8"))
 

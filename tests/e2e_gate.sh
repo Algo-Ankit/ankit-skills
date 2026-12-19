@@ -95,7 +95,7 @@ expect 1 "$(cigate "$(git rev-parse HEAD)" failure)" "the checks job ended failu
 cigate "$(git rev-parse HEAD)" success > /dev/null
 grep -q "Revert rate, last 90 days" "$work/verdict.txt" || fail "no revert rate line"
 echo "ok   CI gate reports the revert rate"
-plan="$(git diff --name-only HEAD~1 HEAD | $G plan --head "$(bash scripts/agent/gate-head.sh HEAD "$AGENT_FINDINGS" main)")"
+plan="$(git diff --name-only --no-renames main...HEAD | $G plan --head "$(bash scripts/agent/gate-head.sh HEAD "$AGENT_FINDINGS" main)")"
 case "$plan" in none:*) echo "ok   the plan ends early when nothing is left to confirm" ;; *) fail "plan: $plan" ;; esac
 
 git switch -q main
@@ -223,4 +223,21 @@ $G verdict --head "$(git rev-parse HEAD)" --code-head "$(bash scripts/agent/gate
 [ "$code" -ne 0 ] || fail "base required list ignored: exit 0"
 grep -q "required check missing from .agent/checks: mutation-tests" "$work/verdict.txt" || { cat "$work/verdict.txt"; fail "base required list ignored"; }
 echo "ok   CI's base-branch required list wins over the PR's"
+rr="$work/revert-repo"
+git init -q -b main "$rr"
+(
+  cd "$rr"
+  git config user.email gate@example.invalid
+  git config user.name gate
+  mkdir -p .agent/findings
+  for n in 1 2; do printf '{}\n' > ".agent/findings/pr-$n.json"; git add -A; git commit -qm "PR $n"; done
+  git revert --no-edit HEAD > /dev/null
+  git revert --no-edit HEAD > /dev/null
+  git commit -q --amend -m 'Reapply "PR 2"'
+  printf 'x\n' > human.txt; git add -A; git commit -qm "human PR"
+  git revert --no-edit HEAD > /dev/null
+)
+got="$(cd "$rr" && bash "$app/scripts/agent/revert-rate.sh" main 90)"
+[ "$got" = "Revert rate, last 90 days on the base: 1 reverts for 2 merged PRs with a ledger." ] || fail "revert rate: $got"
+echo "ok   the revert rate counts only reverts of ledger PRs, and not reverts or reapplies as merges"
 echo "e2e_gate: all scenarios passed"

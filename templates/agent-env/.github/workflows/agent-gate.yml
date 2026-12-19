@@ -8,6 +8,9 @@ name: agent-gate
 # branch protection with GitHub Actions as its source. A PR that adds its own
 # workflow could still report under that name, which is why the gate fails
 # any PR that edits CI: review .github/ changes yourself (CODEOWNERS helps).
+# The gate runs again only when the PR changes, so also turn on "Require
+# branches to be up to date before merging" (or a merge queue): then a PR
+# that passed before main moved must update and pass again.
 # A PR without a review ledger fails unless AGENT_GATE_SKIP_NO_LEDGER is "true".
 # Fork PRs stay red: GitHub lists no pull request on a fork's workflow runs.
 # Anyone with write access can still push a workflow on a branch that is never
@@ -42,6 +45,7 @@ jobs:
       RUN_EVENT: ${{ github.event.workflow_run.event }}
       RUN_HEAD: ${{ github.event.workflow_run.head_sha }}
       AGENT_GATE_SKIP_NO_LEDGER: ${{ vars.AGENT_GATE_SKIP_NO_LEDGER }}
+      AGENT_GATE_ALLOW_BEHIND: ${{ vars.AGENT_GATE_ALLOW_BEHIND }}
       DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/checkout@v4

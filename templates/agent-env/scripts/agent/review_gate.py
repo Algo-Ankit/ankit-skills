@@ -7,10 +7,10 @@ correct TEXT                          record a human correction as an open High
 route [--finding ID]                  builder model: changed paths on stdin vs .agent/sensitive-paths,
                                       or one finding (Critical, security, human, sensitive file, failed fix) -> opus, else sonnet
 plan --head SHA                       next review: quality+security, combined, fix, none or human
-                                      (paths changed since the last review on stdin)
+                                      (every path the PR changes on stdin, from git diff --no-renames)
 history OLD NEW                       refuse a ledger change that rewrites or drops what was recorded
 verdict --head SHA [--code-head SHA] [--checks F | --checks-conclusion C] [--body F] [--root D]
-        [--required F] [--sensitive F] [--write]
+        [--required F] [--sensitive F] [--changed F] [--write]
                                       ready (0) | changes (1) | blocked (2); usage error 3
 
 The ledger is $AGENT_FINDINGS; ship-ticket commits it as .agent/findings/<branch>.json for CI.
@@ -132,70 +132,87 @@ def check_exists(check: str, mechanism: str, root: Path) -> bool:
 
 
 def confirming_kinds(f: dict) -> set[str]:
+    kind = f.get("kind") or f["reviewer"]
     if f["reviewer"] == "human":
-        return set(led.REVIEWERS)
-    if f["rating"] == "Critical" and f["reviewer"] != "combined":
-        return {f["reviewer"]}
-    return {f["reviewer"], "combined"}
+        return {"quality", "security"}
+    if kind == "security":
+        return {"security"}
+    if f["rating"] == "Critical":
+        return {kind}
+    return {kind, "combined"}
 
 
-def unconfirmed(ledger: dict) -> list[dict]:
-    return [f for f in ledger["findings"] if f["status"] != "open" and f["rating"] in led.BLOCKING
-            and not any(r["reviewer"] in confirming_kinds(f) and r["seq"] > f.get("closed_seq", 0) for r in ledger["reviews"])]
+def is_confirmed(f: dict, reviews: list[dict]) -> bool:
+    return any(r["reviewer"] in confirming_kinds(f) and r["seq"] > f.get("closed_seq", 0) for r in reviews)
 
 
-def plan(ledger: dict, changed: list[str], head: str, sensitive) -> tuple[str, str]:
+def sensitive_touched(changed: list[str], sensitive) -> list[str]:
+    return [p for p in changed if not p.startswith(".agent/findings/") and led.route_paths([p], sensitive) == led.ESCALATED_MODEL]
+
+
+def plan(ledger: dict, changed: list[str], head: str, sensitive, root: Path = Path(".")) -> tuple[str, str]:
     reviews = ledger["reviews"]
     if not reviews:
         return "quality+security", "first pass: two fresh strong reviewers, the whole diff"
     if any(f["status"] == "open" and f["rating"] in led.BLOCKING for f in ledger["findings"]):
         return "fix", "fix the open Critical, High and Medium findings first"
-    pending = unconfirmed(ledger)
-    stale = any(r["head"] != head for r in reviews if r["seq"] == max(x["seq"] for x in reviews))
-    if not pending and not stale:
+    problems, stuck = review_problems(ledger, root, head, changed, sensitive)
+    if not problems:
         return "none", "nothing to confirm and the reviews saw HEAD: run the verdict"
-    if max(r["round"] for r in reviews) >= led.MAX_ROUNDS:
+    if stuck or max(r["round"] for r in reviews) >= led.MAX_ROUNDS:
         return "human", "all rounds used: the human reviews what changed"
-    hard = [f["id"] for f in pending if f["rating"] == "Critical" or f.get("kind", f["reviewer"]) in ("security", "human")]
-    touched = [p for p in changed if led.route_paths([p], sensitive) == led.ESCALATED_MODEL]
-    if hard or touched:
-        return "quality+security", "two fresh strong reviewers: " + ", ".join(hard + touched)[:300]
+    need: set[str] = set()
+    for f in ledger["findings"]:
+        if f["status"] != "open" and f["rating"] in led.BLOCKING and not is_confirmed(f, reviews) and "combined" not in confirming_kinds(f):
+            need |= confirming_kinds(f)
+    reviewers = {r["reviewer"] for r in reviews}
+    if not reviewers & {"quality", "combined"} or not reviewers & {"security", "combined"}:
+        need |= {"quality", "security"}
+    touched = sensitive_touched(changed, sensitive)
+    if need or touched:
+        return "quality+security", "two fresh strong reviewers: " + ", ".join(sorted(need) + touched)[:300]
     return "combined", "one fresh strong checker on the fix diff, with both checklists"
 
 
-def review_problems(ledger: dict, root: Path, head: str) -> tuple[list[str], bool]:
+def review_problems(ledger: dict, root: Path, head: str, changed=(), sensitive=led.DEFAULT_SENSITIVE) -> tuple[list[str], bool]:
     reviews = ledger["reviews"]
     reviewers = {r["reviewer"] for r in reviews}
     problems, stuck = [], False
+    last = max((r["round"] for r in reviews), default=0)
     if "combined" not in reviewers:
         problems += [f"no {name} review recorded" for name in ("quality", "security") if name not in reviewers]
     kinds = ["combined"] if "combined" in reviewers and not reviewers & {"quality", "security"} else ["quality", "security"]
     for kind in kinds:
         newest = max((r for r in reviews if r["reviewer"] in {kind, "combined"}), key=lambda r: r["seq"], default=None)
         if newest and newest["head"] != head:
+            stuck = stuck or last >= led.MAX_ROUNDS
             problems.append(f"the {kind} review saw {newest['head'][:12]}, not HEAD: a fresh {kind} reviewer gets git diff {newest['head'][:12]}..HEAD")
-    last = max((r["round"] for r in reviews), default=0)
+    touched = sensitive_touched(list(changed), sensitive)
+    if touched and reviews:
+        newest_security = max((r for r in reviews if r["reviewer"] == "security"), key=lambda r: r["seq"], default=None)
+        if newest_security is None or newest_security["head"] != head:
+            stuck = stuck or last >= led.MAX_ROUNDS
+            problems.append(f"the PR touches sensitive paths ({', '.join(touched[:3])}): a separate security review must have seen HEAD")
     open_blocking = [f for f in ledger["findings"] if f["status"] == "open" and f["rating"] in led.BLOCKING]
     problems += [f"open {f['rating']}: {f['id']}" for f in open_blocking]
-    stuck = bool(open_blocking) and last >= led.MAX_ROUNDS
+    stuck = stuck or (bool(open_blocking) and last >= led.MAX_ROUNDS)
     for f in ledger["findings"]:
         if f["status"] == "fixed" and f.get("mechanism") != "prose" and not check_exists(f.get("check", ""), f.get("mechanism", ""), root):
             problems.append(f"{f['id']} is fixed but its check {f.get('check')!r} is not a real {f.get('mechanism')} in the repo")
-        if f["status"] == "open" or f["rating"] not in led.BLOCKING:
+        if f["status"] == "open" or f["rating"] not in led.BLOCKING or is_confirmed(f, reviews):
             continue
-        kinds = confirming_kinds(f)
-        if any(r["reviewer"] in kinds and r["seq"] > f.get("closed_seq", 0) for r in reviews):
-            continue
+        who = " or ".join(sorted(confirming_kinds(f)))
         if last >= led.MAX_ROUNDS:
             stuck = True
             problems.append(f"{f['id']} was closed after the last round: the human reviews it")
         else:
-            problems.append(f"{f['id']} was closed: a fresh {'reviewer' if f['reviewer'] == 'human' else f['reviewer']} review must confirm it")
+            problems.append(f"{f['id']} was closed: a fresh {who} review must confirm it")
     return problems, stuck
 
 
-def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path, code_head: str | None = None) -> tuple[str, list[str]]:
-    reasons, stuck = review_problems(ledger, root, code_head or head)
+def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path, code_head: str | None = None,
+           changed=(), sensitive=led.DEFAULT_SENSITIVE) -> tuple[str, list[str]]:
+    reasons, stuck = review_problems(ledger, root, code_head or head, changed, sensitive)
     reasons = check_problems(checks, head, required) + no_op_required(root, required) + reasons
     if not has_proof(body):
         reasons.append("no proof in the PR body's Evidence section")
@@ -266,9 +283,12 @@ def run(argv: list[str], ledger_path: Path) -> int:
         ledger, body = led.load(ledger_path), led.read_capped(body_path)
         required_file = option(args, "--required")
         required = led.globs(Path(required_file).parent, Path(required_file).name, led.DEFAULT_REQUIRED) if required_file else led.globs(root, ".agent/required-checks", led.DEFAULT_REQUIRED)
-        verdict, reasons = decide(ledger, checks, head, required, body, root, option(args, "--code-head"))
+        changed_file = option(args, "--changed")
+        changed = [p for p in led.read_capped(Path(changed_file)).splitlines() if p] if changed_file else []
         sensitive_file = Path(option(args, "--sensitive") or root / ".agent/sensitive-paths")
-        card = scorecard(verdict, reasons, ledger, checks, led.globs(sensitive_file.parent, sensitive_file.name, led.DEFAULT_SENSITIVE))
+        sensitive = led.globs(sensitive_file.parent, sensitive_file.name, led.DEFAULT_SENSITIVE)
+        verdict, reasons = decide(ledger, checks, head, required, body, root, option(args, "--code-head"), changed, sensitive)
+        card = scorecard(verdict, reasons, ledger, checks, sensitive)
         if "--write" in args:
             body_path.write_text(write_block(body, card), encoding="utf-8")
         print(f"Verdict: {VERDICT_TEXT[verdict]}")
@@ -279,7 +299,7 @@ def run(argv: list[str], ledger_path: Path) -> int:
         ledger = led.load(ledger_path)
         sensitive = led.globs(Path("."), ".agent/sensitive-paths", led.DEFAULT_SENSITIVE)
         changed = [p for p in re.split(r"[\0\n]", sys.stdin.read()) if p and not p.startswith(".agent/findings/")]
-        choice, why = plan(ledger, changed, option(args, "--head") or "", sensitive)
+        choice, why = plan(ledger, changed, option(args, "--head") or "", sensitive, Path("."))
         print(f"{choice}: {why}")
         return 0
     if command == "history" and len(args) == 2:

@@ -164,6 +164,58 @@ class PlanTests(unittest.TestCase):
         self.assertTrue(any("S1-1" in p for p in problems))
 
 
+class EnforcedPlanTests(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp())
+        (self.root / "tests").mkdir()
+        (self.root / "tests/cart.test.ts").write_text("it('rejects client price', () => {})\n")
+        self.check = "tests/cart.test.ts::rejects client price"
+
+    def problems(self, ledger, changed=()):
+        return gate.review_problems(ledger, self.root, HEAD, list(changed), led.DEFAULT_SENSITIVE)[0]
+
+    def test_confirmers_follow_the_finding_not_the_reviewer(self):
+        cases = [({"reviewer": "combined", "kind": "security", "rating": "Medium"}, {"security"}),
+                 ({"reviewer": "combined", "kind": "quality", "rating": "Critical"}, {"quality"}),
+                 ({"reviewer": "combined", "kind": "quality", "rating": "Medium"}, {"quality", "combined"}),
+                 ({"reviewer": "security", "kind": "security", "rating": "Low"}, {"security"}),
+                 ({"reviewer": "human", "kind": "", "rating": "High"}, {"quality", "security"})]
+        for finding_, kinds in cases:
+            with self.subTest(finding=finding_):
+                self.assertEqual(gate.confirming_kinds(finding_), kinds)
+
+    def test_combined_light_mode_finding_is_confirmed_by_the_escalated_reviewers(self):
+        ledger = ledger_with(review("combined", 1, [finding(rating="Medium", file="src/ui/a.ts", kind="security")]))
+        led.resolve(ledger, "C1-1", "fixed", check=self.check, mechanism="test")
+        self.assertEqual(gate.plan(ledger, [], HEAD, led.DEFAULT_SENSITIVE, self.root)[0], "quality+security")
+        led.add(ledger, review("quality", 2), HEAD)
+        led.add(ledger, review("security", 2), HEAD)
+        self.assertEqual(self.problems(ledger), [])
+        self.assertEqual(gate.plan(ledger, [], HEAD, led.DEFAULT_SENSITIVE, self.root)[0], "none")
+
+    def test_a_security_fix_needs_a_security_reviewer_not_a_combined_checker(self):
+        ledger = ledger_with(review("quality", 1), review("security", 1, [finding(rating="Medium", file="src/ui/a.ts")]))
+        led.resolve(ledger, "S1-1", "fixed", check=self.check, mechanism="test")
+        led.add(ledger, review("combined", 2), HEAD)
+        self.assertTrue(any("S1-1" in p for p in self.problems(ledger)))
+
+    def test_a_sensitive_pr_needs_a_separate_security_review_on_head(self):
+        ledger = ledger_with(review("combined", 1))
+        self.assertTrue(any("sensitive" in p for p in self.problems(ledger, ["src/payments/refund.ts"])))
+        self.assertEqual(self.problems(ledger, ["src/ui/list.ts"]), [])
+        ledger = ledger_with(review("quality", 1), review("security", 1))
+        self.assertEqual(self.problems(ledger, ["src/payments/refund.ts"]), [])
+
+    def test_plan_never_says_none_while_the_verdict_still_wants_a_review(self):
+        ledger = ledger_with(review("quality", 1))
+        self.assertEqual(gate.plan(ledger, [], HEAD, led.DEFAULT_SENSITIVE, self.root)[0], "quality+security")
+
+    def test_stale_reviews_after_the_last_round_block_for_the_human(self):
+        ledger = ledger_with(review("quality", 1), review("security", 1), review("combined", 2), review("combined", 3), head="c" * 40)
+        problems, stuck = gate.review_problems(ledger, self.root, HEAD, [], led.DEFAULT_SENSITIVE)
+        self.assertTrue(stuck)
+
+
 class CliTests(unittest.TestCase):
     def test_round_trip_through_files(self):
         with tempfile.TemporaryDirectory() as tmp:

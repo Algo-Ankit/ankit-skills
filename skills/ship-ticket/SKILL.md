@@ -48,8 +48,8 @@ Below, `G=python3 scripts/agent/review_gate.py` and `export AGENT_FINDINGS="$(ba
 ## Self-review loop, before the PR
 Scripts decide, not you.
 1. Commit, then `bash scripts/agent/agent-check.sh` until green on that commit (it records HEAD and whether the tree is clean).
-2. Ask the script who reviews next: `git diff --name-only <last-reviewed>..HEAD | $G plan --head "$(bash scripts/agent/gate-head.sh)"`. It prints one of:
-   - `quality+security`: two fresh Opus reviewers, each with the ticket, the diff (the whole PR in round 1, else since that kind last reviewed), one checklist and the findings form. Round 1 always, and again when a Critical, a security finding, your correction or a sensitive path is in play.
+2. Ask the script who reviews next: `git diff --name-only --no-renames origin/<default>...HEAD | $G plan --head "$(bash scripts/agent/gate-head.sh)"`. It prints one of:
+   - `quality+security`: two fresh Opus reviewers, each with the ticket, the diff (the whole PR in round 1, else since that kind last reviewed), one checklist and the findings form. Round 1 always, and again when a Critical, a security finding, your correction or a sensitive path is in play; the verdict enforces the same rule.
    - `combined`: one fresh Opus checker with both checklists and only the fix diff; each finding names its `kind`.
    - `fix`: apply the open findings first. `none`: go to the verdict. `human`: all 3 rounds used.
    Each reviewer writes `.agent/review/r<N>-<name>.json` and never edits. Light mode starts at `combined`.
