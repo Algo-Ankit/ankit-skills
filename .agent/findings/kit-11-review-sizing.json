@@ -1,0 +1,145 @@
+{
+ "seq": 2,
+ "reviews": [
+  {
+   "reviewer": "quality",
+   "round": 1,
+   "head": "a6505cdfac681d2a9a50893fd03dfeabe2919851",
+   "seq": 1
+  },
+  {
+   "reviewer": "security",
+   "round": 1,
+   "head": "a6505cdfac681d2a9a50893fd03dfeabe2919851",
+   "seq": 2
+  }
+ ],
+ "findings": [
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 134,
+   "problem": "A closed finding from a combined (light-mode) reviewer can never be confirmed once plan escalates: plan sends quality+security for a combined finding with kind security or rating Critical, but confirming_kinds for a combined finding returns only {'combined'}, so the quality/security reviews never confirm it and plan keeps returning quality+security until round 3, then human/blocked.",
+   "evidence": "Probe with tests/gate_fixtures: ledger_with(review('combined',1,[finding(rating='Medium',kind='security')])), resolve C1-1 fixed -> plan = quality+security; then led.add quality round 2 and security round 2 at HEAD -> unconfirmed = ['C1-1'] and plan still = quality+security. Same for a combined Critical (the Critical branch excludes combined, and the fallback set {reviewer,'combined'} is just {'combined'}).",
+   "failing_test": "tests/test_review_gate.py::PlanTests::test_light_mode_security_fix_is_confirmed_by_the_security_reviewer_plan_sends",
+   "fix": "review_gate.py:134 confirming_kinds: use the finding's kind. `if f['reviewer'] == 'human': return set(led.REVIEWERS)`; `kind = f.get('kind') or f['reviewer']`; `if f['rating'] == 'Critical': return {kind}`; `return {kind, 'combined'}`. Test: combined Medium kind=security fixed, add quality+security round 2 at HEAD, assert gate.unconfirmed(ledger) == [] and plan(...)[0] == 'none'; same for a combined Critical kind=quality confirmed by a quality review.",
+   "kind": "quality",
+   "id": "Q1-1",
+   "reviewer": "quality",
+   "round": 1,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 154,
+   "problem": "plan returns 'none' while the verdict still needs a review, so the loop never ends: plan only checks the newest review's head and never checks that both kinds were reviewed, while review_problems requires a quality and a security review (unless combined) and checks each kind's newest head.",
+   "evidence": "Probe: ledger_with(review('quality',1)) -> plan(...,[],HEAD) = 'none', but review_problems(...) = ['no security review recorded']. Verdict says needs changes, SKILL step 5 sends the agent to step 2, plan says none again: endless loop. Same shape if quality's newest review is on an old head and a later security review is on HEAD (plan looks only at max seq).",
+   "failing_test": "tests/test_review_gate.py::PlanTests::test_a_missing_kind_or_a_stale_kind_is_not_none",
+   "fix": "review_gate.py plan, after the `if not reviews` branch: `reviewers = {r['reviewer'] for r in reviews}`; `if 'combined' not in reviewers and not {'quality','security'} <= reviewers: return 'quality+security', 'a kind was never reviewed'`. Replace line 154 with the per-kind check review_problems uses, extracted into one helper `stale_kinds(ledger, head) -> list[str]` (kinds = ['combined'] if only combined reviewed else ['quality','security']; a kind is stale when its newest review in {kind,'combined'} is missing or its head != head) and call it from both plan and review_problems so they cannot drift. Test: quality-only ledger -> plan != 'none'; quality at 'c'*40 seq1 + security at HEAD seq2 -> plan != 'none'.",
+   "kind": "quality",
+   "id": "Q1-2",
+   "reviewer": "quality",
+   "round": 1,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/ci-gate.sh",
+   "line": 89,
+   "problem": "Revert rate is wrong: the denominator counts every first-parent commit touching .agent/findings, including the revert commit itself (reverting an agent PR deletes its ledger file) and any re-land; the numerator counts every revert on the base, including reverts of human PRs with no ledger.",
+   "evidence": "Scratch repo: init, one commit 'feat x' adding .agent/findings/agent-x.json, git revert HEAD, git revert HEAD (Reapply) -> merged=3 reverts=1, i.e. '1 reverts for 3 merged PRs' for one PR. With older git the re-land is titled Revert \"Revert ...\" and counts as a second revert. tests/e2e_gate.sh only greps that the line exists, so the counts are untested.",
+   "failing_test": "tests/e2e_gate.sh: on main, land a ledger commit, git revert it, run cigate, assert verdict.txt contains '1 reverts for 1 merged PRs with a ledger'",
+   "fix": "ci-gate.sh:89-90: `merged=\"$(git log --first-parent --since=90.days --invert-grep --grep='^Revert \"' --grep='^Reapply \"' --format=%H \"$base\" -- .agent/findings | wc -l | tr -d ' ')\"` and `reverts=\"$(git log --first-parent --since=90.days --grep='^Revert \"' --format=%H \"$base\" -- .agent/findings | wc -l | tr -d ' ')\"` (a revert of a ledger PR touches its ledger, so the pathspec limits the numerator to ledger PRs); add the e2e assertion above.",
+   "kind": "quality",
+   "id": "Q1-3",
+   "reviewer": "quality",
+   "round": 1,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 44,
+   "problem": "The behind-main rule holds only when the gate runs, and the gate does not re-run when main moves (triggers: workflow_run of agent-pr, pull_request_target opened/synchronize/reopened/edited/ready_for_review). A PR gated green before main moved stays green, so 'Before merge the gate needs the branch up to date with main' (SKILL.md line 20, README) is not guaranteed. The documented opt-out AGENT_GATE_ALLOW_BEHIND is also never passed to the job env (only AGENT_GATE_SKIP_NO_LEDGER is, line 44), so CI users cannot set it.",
+   "evidence": "agent-gate.yml lines 17-22 are the only triggers; line 44 is the only vars.* pass-through to ci-gate.sh; ci-gate.sh:35 reads AGENT_GATE_ALLOW_BEHIND from env. e2e covers only a branch that is already behind when the gate runs.",
+   "failing_test": "unknown: workflow wiring has no test; add a check that agent-gate.yml env names AGENT_GATE_ALLOW_BEHIND",
+   "fix": "agent-gate.yml env: add `AGENT_GATE_ALLOW_BEHIND: ${{ vars.AGENT_GATE_ALLOW_BEHIND }}` after line 44. In the ci-gate.sh header, SKILL.md line 20 and the README node, say the rule holds at merge only with branch protection 'Require branches to be up to date before merging' (or a merge queue) turned on; otherwise word it as 'when the gate last ran'.",
+   "kind": "quality",
+   "id": "Q1-4",
+   "reviewer": "quality",
+   "round": 1,
+   "status": "open"
+  },
+  {
+   "rating": "Low",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 180,
+   "problem": "After round 3, a review that is only stale (code changed after the last review, nothing pending) makes plan say 'human' but the verdict says 'needs changes', not 'blocked', so SKILL step 5's 'After round 3, blocked keeps the PR draft and asks the human' does not fire for that case.",
+   "evidence": "review_problems sets stuck only for open blocking findings (line 180) or unconfirmed closed ones; the 'review saw X, not HEAD' problem (line 176) never sets stuck, while plan returns 'human' for the same ledger (max round >= MAX_ROUNDS and stale).",
+   "failing_test": "tests/test_review_gate.py::DecideTests::test_stale_review_after_last_round_is_blocked",
+   "fix": "review_gate.py: compute `last` before the kinds loop and, where the stale problem is appended (line 176), also set `stuck = True` when `last >= led.MAX_ROUNDS`. Test: rounds 1-3 recorded at 'c'*40 with no findings, decide at HEAD -> 'blocked'.",
+   "kind": "quality",
+   "id": "Q1-5",
+   "reviewer": "quality",
+   "round": 1,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 167,
+   "problem": "The plan is advisory only: the verdict accepts a lone combined checker for a change to sensitive paths, so an owner can skip the two-reviewer pass the plan demands",
+   "evidence": "review_problems counts a combined review as fresh for both kinds (newest over {kind, 'combined'}) and skips the 'no quality/security review' rule when any combined review exists. Ledger: quality r1 + security r1 on commit A, then the owner edits src/payments/refund.ts, runs `printf '' | $G plan --head B` (stdin is owner-controlled, so touched=[] and plan prints combined), adds one combined r2 review on B: verdict is ready. Same in light mode: a PR whose only review is combined r1 on src/auth/login.ts passes with no security reviewer ever. `git diff --name-only` also lists only the new name of a rename, so moving src/auth/session.ts to src/ui/h.ts and editing it reads as non-sensitive even with honest stdin.",
+   "failing_test": "tests/test_review_gate.py::PlanTests::test_verdict_refuses_combined_only_review_of_sensitive_change",
+   "fix": "review_gate.py: add `--changed F` to verdict (NUL-separated paths). In review_problems, if any changed path matches the --sensitive globs via led.route_paths, require for each of quality and security a review with reviewer == kind exactly (combined does not count) and head == code_head, else append 'sensitive paths changed: a fresh <kind> reviewer must see HEAD'. ci-gate.sh: before the verdict, write `git -c core.quotePath=false diff -z --name-only --no-renames \"$merge_base\" \"$head\"` to $work/changed and pass --changed \"$work/changed\" (base-branch sensitive-paths already passed). plan: stop reading stdin; compute the same list itself with `git diff -z --name-only --no-renames <newest review head> <--head>` and exit 3 when --head is missing.",
+   "kind": "security",
+   "id": "S1-1",
+   "reviewer": "security",
+   "round": 1,
+   "status": "open"
+  },
+  {
+   "rating": "High",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 134,
+   "problem": "A Critical found by a combined checker can still be confirmed by another combined checker, so the new 'closed Criticals need their own kind' rule does not hold in light mode",
+   "evidence": "confirming_kinds: for reviewer 'combined', rating 'Critical' the first branch is skipped (reviewer != 'combined' is false) and it returns {'combined', 'combined'} = {'combined'}. Ledger: combined r1 finds C1-1 Critical kind security, owner resolves it fixed, adds combined r2: review_problems sees a combined review with seq > closed_seq and drops the problem; no security reviewer ever confirms. The new test only covers reviewer='security'.",
+   "failing_test": "tests/test_review_gate.py::PlanTests::test_a_closed_critical_from_a_combined_checker_needs_its_own_kind",
+   "fix": "review_gate.py:134-138: `if f[\"reviewer\"] == \"human\": return set(led.REVIEWERS)`; `if f[\"rating\"] == \"Critical\": return {f.get(\"kind\") or f[\"reviewer\"]}`; else `return {f.get(\"kind\") or f[\"reviewer\"], \"combined\"}`. In review_problems' message use f.get('kind') or f['reviewer'] instead of f['reviewer'] so it names security, not combined.",
+   "kind": "security",
+   "id": "S1-2",
+   "reviewer": "security",
+   "round": 1,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/scripts/agent/review_gate.py",
+   "line": 186,
+   "problem": "Closed security-kind High/Medium findings and human corrections are confirmed by a combined checker in the verdict, while plan says they need quality+security: the cheaper path passes the gate",
+   "evidence": "plan marks pending findings with kind security or reviewer human as hard and prints quality+security, but confirming_kinds returns {reviewer, 'combined'} for a non-Critical security finding and set(led.REVIEWERS), which includes 'combined', for a human correction. Ledger: S1-1 High security fixed, then one combined r2 review on HEAD: verdict ready although plan said two reviewers.",
+   "failing_test": "tests/test_review_gate.py::PlanTests::test_verdict_matches_plan_for_closed_security_and_human_findings",
+   "fix": "review_gate.py confirming_kinds: return {\"security\"} for any closed finding whose kind is security (any blocking rating); for reviewer == \"human\" require both quality and security, and in review_problems check that with all() over the two kinds (each with a review whose seq > closed_seq), not any(). Keep combined acceptable only for quality-kind High/Medium, the only case plan sends to combined.",
+   "kind": "security",
+   "id": "S1-3",
+   "reviewer": "security",
+   "round": 1,
+   "status": "open"
+  },
+  {
+   "rating": "Medium",
+   "file": "templates/agent-env/.github/workflows/agent-gate.yml",
+   "line": 17,
+   "problem": "The new behind-main rule is checked only when the PR's own workflows run, so a green agent-gate stays green after main moves and the PR can merge on an untested combination",
+   "evidence": "agent-gate triggers only on workflow_run of agent-pr and pull_request_target (opened, synchronize, reopened, edited, ready_for_review); a push to main fires neither for open PRs, so the check run on the head stays success after main gains commits. A repo search finds no instruction to enable 'Require branches to be up to date before merging' (strict status checks); unknown whether the user's repo sets it.",
+   "failing_test": "",
+   "fix": "templates/agent-env/.github/workflows/agent-gate.yml header comment and README's branch-protection setup: require agent-gate with 'Require branches to be up to date before merging' (strict: true) so GitHub blocks merge until the branch contains main and the gate re-runs; optionally add an `on: push: branches: [<default>]` job that re-marks open PR heads' agent-gate as failure with 'main moved: update the branch'.",
+   "kind": "security",
+   "id": "S1-4",
+   "reviewer": "security",
+   "round": 1,
+   "status": "open"
+  }
+ ]
+}
