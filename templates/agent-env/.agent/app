@@ -3,8 +3,14 @@
 # node_modules, .venv or .env. So setup installs and configures, and secrets
 # come from the environment, never from a file in the repo.
 # Leave start out for a library or CLI: the scenarios then run on their own.
+# A served app also gets the attack pass on the routes in scope: url is where
+# it answers (local only), and routes is a command that prints one
+# "METHOD /path" per line, with "public" after a route anyone may call.
+# AGENT_ATTACK_AUTH="Authorization: Bearer ..." lets the hostile calls past sign-in.
 # setup: npm ci --silent
 # setup-timeout: 600
 # start: npm run start
 # ready: curl -fsS --max-time 2 http://localhost:3000/health
 # ready-timeout: 60
+# url: http://localhost:3000
+# routes: cat .agent/routes-in-scope

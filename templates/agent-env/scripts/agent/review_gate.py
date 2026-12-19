@@ -241,8 +241,9 @@ def decide(ledger: dict, checks: str, head: str, required, body: str, root: Path
            logs: Path | None = None) -> tuple[str, list[str]]:
     reasons, stuck = review_problems(ledger, root, code_head or head, changed, sensitive, fix_changed)
     reasons = check_problems(checks, head, required) + no_op_required(root, required) + reasons
-    hold = pg.proof_problems(proof, acceptance, code_head or head, logs)
-    hold += pg.evidence_problems(body, checks_steps(checks)[0], [] if hold else list(pg.scenarios(acceptance)))
+    app = led.read_capped(root / ".agent/app")
+    hold = pg.proof_problems(proof, acceptance, code_head or head, logs, app)
+    hold += pg.evidence_problems(body, checks_steps(checks)[0], pg.passed_scenarios(proof, acceptance, code_head or head, logs, app))
     if stuck:
         return "blocked", reasons + hold + [f"all {led.MAX_ROUNDS} rounds used: keep the PR draft and ask the human"]
     if reasons:
@@ -312,7 +313,7 @@ def run(argv: list[str], ledger_path: Path) -> int:
         if conclusion is not None:
             steps = check_steps(led.read_capped(root / ".agent/checks"))
             ran = conclusion == "success" and "acceptance" in required and "acceptance" in steps
-            proof, logs = pg.ci_proof(acceptance, code_head, ran), None
+            proof, logs = pg.ci_proof(acceptance, code_head, ran, led.read_capped(root / ".agent/app")), None
         else:
             proof = led.read_json(Path(proof_file)) if proof_file else None
             logs = Path(proof_file).parent / "proof" if proof_file else None

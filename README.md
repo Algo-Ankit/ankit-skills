@@ -134,7 +134,7 @@ flowchart TD
     RT -- no --> B["Owner agent on Sonnet<br/>criteria, edge cases, failing tests, code<br/>L1 design, L3 tests"]
     RT -- money, auth, data --> BO["Owner agent on Opus"]
     BO --> C
-    B --> C{"agent-check on HEAD<br/>L2: lint, types, boundaries, complexity, size,<br/>dead code, no new comments, secrets, deps audit, tests<br/>L3: verify-app.sh runs each acceptance scenario on the real app"}
+    B --> C{"agent-check on HEAD<br/>L2: lint, types, boundaries, complexity, size,<br/>dead code, no new comments, secrets, deps audit, tests<br/>L3: verify-app.sh runs each acceptance scenario on the real app,<br/>then the attack pass on the routes in scope"}
     C -- red --> B
     C -- green --> PL{"review_gate.py plan"}
     PL -- "first pass, Critical, security, sensitive" --> R["Two fresh Opus reviewers: quality + security<br/>each reruns verify-app.sh, may read related code<br/>fixed form: rating, file:line, evidence, fix hint, failing test<br/>L5 review"]

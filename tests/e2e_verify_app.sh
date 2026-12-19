@@ -44,7 +44,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 socketserver.TCPServer.allow_reuse_address = True
 socketserver.TCPServer(("127.0.0.1", $port), Handler).serve_forever()
 PY
-printf 'start: python3 app.py\nready: curl -fsS http://127.0.0.1:%s/\nready-timeout: 20\n' "$port" > .agent/app
+printf 'start: python3 app.py\nready: curl -fsS http://127.0.0.1:%s/\nready-timeout: 20\nurl: http://127.0.0.1:%s\nroutes: printf "GET / public\\n"\n' "$port" "$port" > .agent/app
 mkdir -p .agent/acceptance
 acc="$(bash scripts/agent/acceptance-path.sh)"
 printf 'cart-total: curl -fsS http://127.0.0.1:%s/ | grep total=10 && echo "key ghp_abcdefghijklmnopqrstuvwxyz0123"\n' "$port" > "$acc"
@@ -56,7 +56,7 @@ python3 - "$(git rev-parse HEAD)" <<'PY' || fail "proof.json is wrong"
 import json, sys
 doc = json.load(open(".agent/evidence/proof.json"))
 assert doc["head"] == sys.argv[1], doc["head"]
-assert [(s["name"], s["exit"]) for s in doc["scenarios"]] == [("cart-total", 0)], doc
+assert [(s["name"], s["exit"]) for s in doc["scenarios"]] == [("cart-total", 0), ("attack", 0)], doc
 PY
 grep -q "total=10" .agent/evidence/proof/cart-total.log || fail "the log does not show the real app's answer"
 if grep -q ghp_ .agent/evidence/proof/cart-total.log; then fail "a token reached the log"; fi

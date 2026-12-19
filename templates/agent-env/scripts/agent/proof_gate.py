@@ -27,6 +27,8 @@ NO_OP = re.compile(r"^\s*(?:(?::|(?:echo|printf)\b)[^;&|]*|(?:((/usr)?/bin/)?tru
 START, END = "<!-- review-gate:start -->", "<!-- review-gate:end -->"
 CARD_LINE = re.compile(r"^(### Review gate: .+|\|.*\||Reviewers: .*|- (`[^`]*`)?|- [A-Z]\d-\d+ (Critical|High|Medium|Low) (open|fixed|rejected)\b.*|)$")
 MAX_SCENARIOS = 50
+ATTACK = "attack"
+ATTACK_COMMAND = "attack_app.py on the routes in scope"
 MAX_LOG_BYTES = 1_000_000
 SECRET_NAME = re.compile(r"TOKEN|SECRET|PASS|KEY|AUTH|CREDENTIAL|DSN|SESSION|COOKIE|_URL$", re.IGNORECASE)
 SECRET_VALUE = re.compile(r"(gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|sk-[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
@@ -48,6 +50,8 @@ def scenarios(text: str) -> dict[str, str]:
             raise ValueError(f"acceptance line is not 'name: command' with a lower-case name: {line[:80]}")
         if NO_OP.search(match.group(2)) or all(NO_OP_PART.match(part) for part in re.split(r"&&|\|\||;|\|", match.group(2))):
             raise ValueError(f"acceptance scenario {match.group(1)} does nothing: give it a command that drives the app")
+        if match.group(1) == ATTACK:
+            raise ValueError(f"{ATTACK} is the attack pass's own name: pick another scenario name")
         if match.group(1) in found:
             raise ValueError(f"acceptance scenario {match.group(1)} is listed twice")
         found[match.group(1)] = match.group(2)
@@ -56,10 +60,16 @@ def scenarios(text: str) -> dict[str, str]:
     return found
 
 
-def ci_proof(acceptance: str, head: str, passed: bool) -> dict | None:
+def served(app: str) -> bool:
+    return any(line.startswith("start:") and line[6:].strip() for line in app.splitlines())
+
+
+def ci_proof(acceptance: str, head: str, passed: bool, app: str = "") -> dict | None:
     if not passed:
         return None
     entries = [{"name": name, "command_sha256": sha256(command), "exit": 0} for name, command in scenarios(acceptance).items()]
+    if served(app):
+        entries.append({"name": ATTACK, "command_sha256": sha256(ATTACK_COMMAND), "exit": 0})
     return {"tool": "ci", "head": head, "acceptance_sha256": sha256(acceptance), "scenarios": entries}
 
 
@@ -71,7 +81,7 @@ def log_ok(entry: dict, logs: Path) -> bool:
     return path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == entry.get("log_sha256")
 
 
-def proof_problems(proof, acceptance: str, head: str, logs: Path | None) -> list[str]:
+def proof_problems(proof, acceptance: str, head: str, logs: Path | None, app: str = "") -> list[str]:
     try:
         wanted = scenarios(acceptance)
     except ValueError as err:
@@ -88,10 +98,12 @@ def proof_problems(proof, acceptance: str, head: str, logs: Path | None) -> list
     if proof.get("acceptance_sha256") != sha256(acceptance):
         problems.append("the acceptance file changed after the proof ran: rerun verify-app.sh")
     ran = {e.get("name"): e for e in proof["scenarios"] if isinstance(e, dict)}
+    if served(app):
+        wanted[ATTACK] = ATTACK_COMMAND
     for name, command in wanted.items():
         entry = ran.get(name)
         if entry is None:
-            problems.append(f"{name} has no proof")
+            problems.append(f"{name} has no proof" + (": a served app gets the attack pass" if name == ATTACK else ""))
         elif entry.get("command_sha256") != sha256(command):
             problems.append(f"{name} ran another command than the acceptance file lists")
         elif entry.get("exit") != 0:
@@ -101,10 +113,10 @@ def proof_problems(proof, acceptance: str, head: str, logs: Path | None) -> list
     return problems
 
 
-def passed_scenarios(proof, acceptance: str, head: str, logs: Path | None) -> list[str]:
-    if proof_problems(proof, acceptance, head, logs):
+def passed_scenarios(proof, acceptance: str, head: str, logs: Path | None, app: str = "") -> list[str]:
+    if proof_problems(proof, acceptance, head, logs, app):
         return []
-    return list(scenarios(acceptance))
+    return list(scenarios(acceptance)) + ([ATTACK] if served(app) else [])
 
 
 def without_scorecard(body: str) -> str:
@@ -183,7 +195,10 @@ def write(acceptance_file: Path, head: str, runs: Path, out: Path) -> int:
     logs = out / "proof"
     logs.mkdir(parents=True, exist_ok=True)
     entries, failed = [], 0
-    for name, command in scenarios(acceptance).items():
+    steps = dict(scenarios(acceptance))
+    if (runs / f"{ATTACK}.exit").is_file():
+        steps[ATTACK] = ATTACK_COMMAND
+    for name, command in steps.items():
         raw = tail(runs / f"{name}.raw")
         exit_text = (runs / f"{name}.exit").read_text().strip()
         code = int(exit_text) if exit_text.isdigit() else -1

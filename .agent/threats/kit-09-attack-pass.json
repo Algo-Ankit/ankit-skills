@@ -1,0 +1,25 @@
+{
+  "ticket": "KIT-09",
+  "summary": "A short attack pass against the running app on the routes in scope, run by verify-app.sh after the acceptance scenarios and required in the proof for any served app.",
+  "assets": [
+    "the gate's ready verdict, which a human trusts before merging",
+    "the projects' running apps and any secrets in their answers",
+    "machines outside the runner that a misconfigured target could reach"
+  ],
+  "actors": ["builder agent", "reviewer agent", "attacker with push access"],
+  "surfaces": [
+    "templates/agent-env/scripts/agent/attack_app.py",
+    "templates/agent-env/scripts/agent/verify-app.sh",
+    "templates/agent-env/scripts/agent/proof_gate.py",
+    "templates/agent-env/scripts/agent/review_gate.py",
+    "templates/agent-env/.agent/app"
+  ],
+  "threats": [
+    {"id": "T1", "kind": "tampering", "who": "builder agent", "what": "Drops the attack pass from the proof of a served app so a fragile route reads as ready.", "mitigation": "A served app's proof must hold a passing attack entry; CI only counts the checks job run.", "test": "tests/test_proof_gate.py::test_a_served_app_needs_a_clean_attack_pass"},
+    {"id": "T2", "kind": "spoofing", "who": "builder agent", "what": "Names an acceptance scenario attack that always passes, to stand in for the real pass.", "mitigation": "attack is a reserved scenario name.", "test": "tests/test_proof_gate.py::test_attack_is_a_reserved_scenario_name"},
+    {"id": "T3", "kind": "abuse", "who": "attacker with push access", "what": "Points url at another host so CI sends hostile traffic to a third party or the cloud metadata service.", "mitigation": "Only a loopback host is a target.", "test": "tests/test_attack_app.py::test_only_the_local_app_is_a_target"},
+    {"id": "T4", "kind": "info-disclosure", "who": "attacker with push access", "what": "The app's answers or the credential in AGENT_ATTACK_AUTH reach the logs and the uploaded evidence.", "mitigation": "Answers holding a secret fail the probe, and logs go through redaction; the credential is sent, never printed.", "test": "tests/test_attack_app.py::test_each_flaw_is_caught"},
+    {"id": "T5", "kind": "denial-of-service", "who": "attacker with push access", "what": "A routes command prints thousands of routes or an app never answers, to stall CI.", "mitigation": "At most 50 routes, 5 s per call, a time limit and an output cap on each step.", "test": "tests/test_attack_app.py::test_routes_are_parsed_strictly_and_bounded"},
+    {"id": "T6", "kind": "elevation", "who": "builder agent", "what": "A route that answers without credentials passes because the probe follows a redirect to a public page.", "mitigation": "Redirects are not followed; a 2xx without credentials fails unless the route is public.", "test": "tests/test_attack_app.py::test_each_flaw_is_caught"}
+  ]
+}

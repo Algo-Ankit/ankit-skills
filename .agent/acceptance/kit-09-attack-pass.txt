@@ -1,0 +1,3 @@
+# KIT-09: the attack pass drives a real server on a fresh sample repo.
+attack-pass-catches-flaws: bash tests/e2e_attack_pass.sh
+real-app-proof: bash tests/e2e_verify_app.sh

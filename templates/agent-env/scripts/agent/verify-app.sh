@@ -5,8 +5,10 @@
 # AGENT_PROOF_DIR (default .agent/evidence). The checker runs this itself; a
 # builder's own log is not proof. .agent/app may name setup (install and
 # configure the fresh checkout) with setup-timeout (default 600), start,
-# ready and ready-timeout. Each scenario gets AGENT_SCENARIO_TIMEOUT seconds
-# (default 300); every step writes at most 64 MB of output.
+# ready and ready-timeout. A served app (one with start) also names url and
+# routes, a command that prints the routes in scope ("METHOD /path [public]"),
+# and gets the attack pass (attack_app.py) after the scenarios. Each step gets
+# AGENT_SCENARIO_TIMEOUT seconds (default 300) and writes at most 64 MB.
 # usage: verify-app.sh [REV] [ACCEPTANCE_FILE]
 set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -81,21 +83,37 @@ if [ -n "$start" ]; then
 fi
 mkdir -p "$work/proof"
 limit="${AGENT_SCENARIO_TIMEOUT:-300}"
-python3 -I "$here/proof_gate.py" names "$acceptance" > "$work/names" || exit 1
-while IFS= read -r name; do
-  command="$(python3 -I "$here/proof_gate.py" command "$acceptance" "$name")"
-  code=0
-  (ulimit -f 65536; exec timeout "$limit" bash -c "$command") < /dev/null > "$work/proof/$name.raw" 2>&1 &
+run_step() {
+  local code=0
+  (ulimit -f 65536; exec timeout "$limit" "$@") < /dev/null > "$work/proof/$name.raw" 2>&1 &
   scenario_pid=$!
   wait "$scenario_pid" || code=$?
   scenario_pid=""
   printf '%s\n' "$code" > "$work/proof/$name.exit"
   echo "$( [ "$code" = 0 ] && echo ok || echo FAIL ) $name (exit $code)"
+}
+python3 -I "$here/proof_gate.py" names "$acceptance" > "$work/names" || exit 1
+while IFS= read -r name; do
+  run_step bash -c "$(python3 -I "$here/proof_gate.py" command "$acceptance" "$name")"
 done < "$work/names"
-if [ -n "$start" ] && ! kill -0 "$app_pid" 2> /dev/null; then
-  redacted_tail "$work/app.log"
-  echo "verify-app: the app stopped while the scenarios ran, so they did not test it"
-  exit 1
+if [ -n "$start" ]; then
+  url="$(key url)" routes="$(key routes)"
+  if [ -z "$url" ] || [ -z "$routes" ]; then
+    echo "verify-app: a served app needs url and routes in .agent/app for the attack pass"
+    exit 1
+  fi
+  if ! (ulimit -f 1024; exec timeout 60 bash -c "$routes") < /dev/null > "$work/routes.txt" 2> "$work/routes.err"; then
+    redacted_tail "$work/routes.err"
+    echo "verify-app: the routes command failed"
+    exit 1
+  fi
+  name=attack
+  run_step python3 -I "$here/attack_app.py" "$url" "$work/routes.txt"
+  if ! kill -0 "$app_pid" 2> /dev/null || { [ -n "$ready" ] && ! probe "$ready"; }; then
+    redacted_tail "$work/app.log"
+    echo "verify-app: the app stopped answering during the scenarios or the attack pass, so they did not test it"
+    exit 1
+  fi
 fi
 rm -rf -- "${out:?}/proof"
 mkdir -p "$out"
